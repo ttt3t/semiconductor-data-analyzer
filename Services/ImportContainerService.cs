@@ -6,6 +6,10 @@ namespace SemiconductorCsvAnalyzer.Services;
 public static class ImportContainerService
 {
     public static bool IsZip(string path) => path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+    public static bool IsTar(string path) => path.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) || IsCompressedTar(path);
+    internal static bool IsCompressedTar(string path) => path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
+    public static bool IsArchive(string path) => IsZip(path) || IsTar(path);
     public static bool IsSpreadsheet(string path) => path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".xlsm", StringComparison.OrdinalIgnoreCase);
     public static bool IsStdfName(string path) => new[] { ".std", ".stdf", ".std.gz", ".stdf.gz" }
@@ -21,6 +25,21 @@ public static class ImportContainerService
     public static string DisplayName(CsvImportSource source) => System.IO.Path.GetFileName(source.Path) +
         (source.ArchiveEntry == null ? "" : " ▸ " + source.ArchiveEntry) +
         (source.Worksheet == null ? "" : " ▸ " + source.Worksheet);
+
+    public static CsvImportSource[] Entries(string path, CancellationToken token = default) =>
+        IsTar(path) ? TarImportService.Entries(path, token) : ZipEntries(path, token);
+
+    internal static bool IsDataMember(string name)
+    {
+        var normalized = name.Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal)) normalized = normalized[2..];
+        string leaf = EntryName(normalized);
+        return IsSupportedEntry(normalized) && !normalized.StartsWith("__MACOSX/", StringComparison.Ordinal) &&
+            !leaf.StartsWith("~$", StringComparison.Ordinal) && !leaf.StartsWith("._", StringComparison.Ordinal);
+    }
+
+    internal static InvalidDataException NoDataMembers(string path) =>
+        new($"压缩包“{System.IO.Path.GetFileName(path)}”中没有可导入的 CSV、STDF 或 Excel 文件。");
 
     public static CsvImportSource[] ZipEntries(string path, CancellationToken token = default)
     {
@@ -38,7 +57,7 @@ public static class ImportContainerService
             sources.Add(new(path, ArchiveEntry: entry.FullName));
         }
         stamp.Validate(file);
-        if (sources.Count == 0) throw new InvalidDataException($"压缩包“{System.IO.Path.GetFileName(path)}”中没有可导入的 CSV、STDF 或 Excel 文件。");
+        if (sources.Count == 0) throw NoDataMembers(path);
         return sources.ToArray();
     }
 }
@@ -58,6 +77,10 @@ internal sealed class ImportTemporaryFile : IDisposable
         safe = safe.Trim().TrimEnd('.');
         if (safe.Length == 0) safe = "input.csv";
         if (safe.Length > 180) safe = safe[..140] + System.IO.Path.GetExtension(safe);
+        string stem = safe.Split('.', 2)[0].TrimEnd().ToUpperInvariant();
+        if (stem is "CON" or "PRN" or "AUX" or "NUL" ||
+            (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && "123456789¹²³".Contains(stem[3])))
+            safe = "_" + safe;
         return new(System.IO.Path.Combine(directory, safe), directory);
     }
 
@@ -66,10 +89,11 @@ internal sealed class ImportTemporaryFile : IDisposable
         token.ThrowIfCancellationRequested();
         if (entryName == null)
         {
-            if (ImportContainerService.IsZip(path)) throw new InvalidDataException("请在 ZIP 文件列表中选择要导入的内部文件。");
+            if (ImportContainerService.IsArchive(path)) throw new InvalidDataException("请在压缩包文件列表中选择要导入的内部文件。");
             return new(path);
         }
-        if (!ImportContainerService.IsZip(path)) throw new InvalidDataException("压缩包内部路径只能用于 ZIP 文件。");
+        if (ImportContainerService.IsTar(path)) return TarImportService.Extract(path, new[] { entryName }, token)[entryName];
+        if (!ImportContainerService.IsZip(path)) throw new InvalidDataException("压缩包内部路径只能用于 ZIP 或 TAR 文件。");
         var temporary = Create(entryName);
         try
         {
@@ -80,24 +104,31 @@ internal sealed class ImportTemporaryFile : IDisposable
             if (matches.Length != 1) throw new InvalidDataException($"ZIP 中的路径已不存在或不唯一：{entryName}");
             var entry = matches[0];
             if (entry.Name.Length == 0) throw new InvalidDataException("选择的 ZIP 项目是目录。");
-            using (ImportProgress.Stage(0, 1, "展开 " + entryName))
             using (var input = entry.Open())
-            using (var output = new FileStream(temporary.Path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
-            {
-                var buffer = new byte[65536];
-                long copied = 0;
-                int count;
-                while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                    output.Write(buffer, 0, count); copied += count;
-                    ImportProgress.Report((double)copied / Math.Max(1, entry.Length));
-                }
-            }
+                temporary.CopyMember(input, entry.Length, entryName, token);
             stamp.Validate(file);
             return temporary;
         }
         catch { temporary.Dispose(); throw; }
+    }
+
+    internal void CopyMember(Stream? input, long length, string name, CancellationToken token)
+    {
+        using var progress = ImportProgress.Stage(0, 1, "展开 " + name);
+        using var output = new FileStream(Path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536);
+        var buffer = new byte[65536];
+        long copied = 0;
+        while (input != null)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = input.Read(buffer, 0, buffer.Length);
+            if (count == 0) break;
+            output.Write(buffer, 0, count);
+            copied += count;
+            ImportProgress.Report((double)copied / Math.Max(1, length));
+        }
+        token.ThrowIfCancellationRequested();
+        if (copied != length) throw new InvalidDataException($"压缩包成员“{name}”的数据长度不完整。");
     }
 
     public void Dispose()

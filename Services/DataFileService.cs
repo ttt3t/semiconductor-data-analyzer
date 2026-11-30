@@ -6,11 +6,17 @@ namespace SemiconductorCsvAnalyzer.Services;
 /// <summary>Both formats enter the same dataset/analysis pipeline.</summary>
 public static class DataFileService
 {
-    public const string OpenFilter = "测试数据 (*.csv;*.std;*.stdf;*.std.gz;*.stdf.gz;*.xlsx;*.xlsm;*.zip)|*.csv;*.std;*.stdf;*.std.gz;*.stdf.gz;*.xlsx;*.xlsm;*.zip|Excel 工作簿 (*.xlsx;*.xlsm)|*.xlsx;*.xlsm|ZIP 压缩包 (*.zip)|*.zip|CSV 文件 (*.csv)|*.csv|STDF 文件 (*.std;*.stdf;*.std.gz;*.stdf.gz)|*.std;*.stdf;*.std.gz;*.stdf.gz|所有文件|*.*";
+    private const string StdfPatterns = "*.std;*.stdf;*.std.gz;*.stdf.gz";
+    private const string ArchivePatterns = "*.zip;*.tar;*.tar.gz;*.tgz";
+    public const string OpenFilter = "测试数据|*.csv;*.xlsx;*.xlsm;" + StdfPatterns + ";" + ArchivePatterns +
+        "|Excel 工作簿 (*.xlsx;*.xlsm)|*.xlsx;*.xlsm|压缩包 (*.zip;*.tar;*.tar.gz;*.tgz)|" + ArchivePatterns +
+        "|CSV 文件 (*.csv)|*.csv|STDF 文件|" + StdfPatterns + "|所有文件|*.*";
 
     public static bool NeedsLayout(CsvImportSource source)
     {
-        if (ImportContainerService.IsSpreadsheet(source.ArchiveEntry ?? source.Path)) return true;
+        string name = source.ArchiveEntry ?? source.Path;
+        if (ImportContainerService.IsStdfName(name)) return false;
+        if (ImportContainerService.IsSpreadsheet(name)) return true;
         using var resolved = ImportTemporaryFile.Resolve(source.Path, source.ArchiveEntry, AnalysisOperation.Token);
         return !IsStdf(resolved.Path) && !IntegratedCsvService.IsIntegrated(resolved.Path);
     }
@@ -30,6 +36,10 @@ public static class DataFileService
         string? archiveEntry = null, string? worksheet = null)
         => ParseContainer(path, config, progress, cancellationToken, stdfMode, false, archiveEntry, worksheet);
 
+    internal static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch) =>
+        ParseContainer(source.Path, config, null, AnalysisOperation.Token, source.StdfMode, false,
+            source.ArchiveEntry, source.Worksheet, () => tarBatch.PreparedPath(source));
+
     internal static CsvParseResult ReadForYield(string path, AnalyzerConfig config, CancellationToken cancellationToken,
         StdfImportMode stdfMode = StdfImportMode.Standard, string? archiveEntry = null, string? worksheet = null)
     {
@@ -39,21 +49,27 @@ public static class DataFileService
     }
 
     private static CsvParseResult ParseContainer(string path, AnalyzerConfig config, Action<string>? progress,
-        CancellationToken cancellationToken, StdfImportMode mode, bool yieldOnly, string? archiveEntry, string? worksheet)
+        CancellationToken cancellationToken, StdfImportMode mode, bool yieldOnly, string? archiveEntry, string? worksheet,
+        Func<string?>? prepareMember = null)
     {
         if (!cancellationToken.CanBeCanceled) cancellationToken = AnalysisOperation.Token;
         using var overall = ImportProgress.Stage(0, 1, ImportContainerService.DisplayName(new(path, ArchiveEntry: archiveEntry, Worksheet: worksheet)));
-        ImportTemporaryFile resolved;
+        ImportTemporaryFile? resolved;
+        string inputPath;
         using (ImportProgress.Stage(0, archiveEntry == null ? 0 : .15, "读取源文件"))
-            resolved = ImportTemporaryFile.Resolve(path, archiveEntry, cancellationToken);
+        {
+            string? prepared = prepareMember?.Invoke();
+            resolved = prepared == null ? ImportTemporaryFile.Resolve(path, archiveEntry, cancellationToken) : null;
+            inputPath = prepared ?? resolved!.Path;
+        }
         using (resolved)
         using (ImportProgress.Stage(archiveEntry == null ? 0 : .15, 1, ""))
         {
             CsvParseResult data;
-            if (ImportContainerService.IsSpreadsheet(resolved.Path))
+            if (ImportContainerService.IsSpreadsheet(inputPath))
             {
                 SpreadsheetImportService.Converted converted;
-                using (ImportProgress.Stage(0, .35, "读取 Excel")) converted = SpreadsheetImportService.Convert(resolved.Path, worksheet, cancellationToken);
+                using (ImportProgress.Stage(0, .35, "读取 Excel")) converted = SpreadsheetImportService.Convert(inputPath, worksheet, cancellationToken);
                 using (converted)
                 using (ImportProgress.Stage(.35, 1, "分析 Excel 数据"))
                 {
@@ -66,8 +82,8 @@ public static class DataFileService
                             $"{converted.UncachedFormulas} 个公式没有保存的计算结果，已按缺失数据导入；可在 Excel 中重算并保存后再导入。";
                 }
             }
-            else data = ParseCore(resolved.Path, config, progress, cancellationToken, mode, yieldOnly);
-            if (archiveEntry != null) data.SourceDescription = $"ZIP：{Path.GetFileName(path)} ▸ {archiveEntry}" +
+            else data = ParseCore(inputPath, config, progress, cancellationToken, mode, yieldOnly);
+            if (archiveEntry != null) data.SourceDescription = $"{(ImportContainerService.IsTar(path) ? "TAR" : "ZIP")}：{Path.GetFileName(path)} ▸ {archiveEntry}" +
                 (data.SourceDescription.Length > 0 ? " | " + data.SourceDescription : "");
             return data;
         }

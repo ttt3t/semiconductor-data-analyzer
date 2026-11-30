@@ -32,8 +32,7 @@ public partial class ImportDataWindow : Window
         CmbTargetWafer.ItemsSource = wafers;
         CmbTargetWafer.SelectedIndex = wafers.Count > 0 ? 0 : -1;
         // No pre-scan: import already reads WIR/WRR during its definition pass.
-        AutoWafer.IsChecked = files.Any(source => new[] { ".std", ".stdf", ".std.gz", ".stdf.gz" }
-            .Any(extension => (source.ArchiveEntry ?? source.Path).EndsWith(extension, StringComparison.OrdinalIgnoreCase)));
+        AutoWafer.IsChecked = files.Any(source => ImportContainerService.IsStdfName(source.ArchiveEntry ?? source.Path));
         if (initialImport)
         {
             Title = "打开 / 批量导入";

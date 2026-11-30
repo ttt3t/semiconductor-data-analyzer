@@ -292,7 +292,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.0.25 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.0.26 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -345,7 +345,7 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog
         {
             Filter = DataFileService.OpenFilter,
-            Title = "打开 CSV / STDF / Excel / ZIP（支持批量选择）",
+            Title = "打开 CSV / STDF / Excel / ZIP / TAR（支持批量选择）",
             Multiselect = true
         };
 

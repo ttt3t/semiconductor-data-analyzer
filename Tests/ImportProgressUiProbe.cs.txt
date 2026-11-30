@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 using System.Windows;
@@ -59,6 +61,50 @@ static class Probe
         for (int row = 0; row < chips; row++) writer.WriteLine($"{Path.GetFileNameWithoutExtension(name)}-{row},{row},0,{row % 2 + 1},1,1,W{row % 3}" + values);
         return path;
     }
+    static void CheckTarPicker(MainWindow main, string first, string second)
+    {
+        string archive = Path.Combine(folder, "ui-batch.tgz");
+        using (var file = File.Create(archive))
+        using (var gzip = new GZipStream(file, CompressionLevel.Fastest))
+        using (var tar = new TarWriter(gzip))
+        {
+            tar.WriteEntry(first, "a/test.csv");
+            tar.WriteEntry(second, "b/test.csv");
+        }
+        var opening = (Task)Call(main, "OpenSelectedFilesAsync", (object)new[] { archive })!;
+        var watch = Stopwatch.StartNew();
+        T Until<T>(Func<T?> find) where T : class
+        {
+            while (true)
+            {
+                Pump();
+                if (find() is { } found) return found;
+                if (opening.IsCompleted) opening.GetAwaiter().GetResult();
+                if (watch.Elapsed.TotalSeconds > 30) throw new TimeoutException("TAR picker");
+                Thread.Sleep(3);
+            }
+        }
+        var picker = Until(() => Application.Current.Windows.OfType<Window>()
+            .FirstOrDefault(window => window.Title == "选择压缩包内部文件" &&
+                Field(window, "_open") is Button { IsEnabled: true }));
+        Check(((TextBlock)Field(picker, "_status")!).Text.Contains("已勾选 2 项"),
+            "TAR picker lists and preselects both supported members");
+        ((TextBox)Field(picker, "_search")!).Text = "b/test.csv"; Pump();
+        Check(((DataGrid)Field(picker, "_grid")!).Items.Count == 1, "TAR picker searches complete member paths");
+        ((Button)Field(picker, "_open")!).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        var rules = Until(() => Application.Current.Windows.OfType<ImportDataWindow>().SingleOrDefault());
+        Check(rules.SelectedSources.Select(source => source.ArchiveEntry).SequenceEqual(new[] { "a/test.csv", "b/test.csv" }),
+            "the batch options retain selected TAR members hidden by search");
+        ((ListBox)rules.FindName("FileList")).SelectedIndex = 1;
+        Call(rules, "MoveUp_Click", rules, new RoutedEventArgs());
+        Call(rules, "BtnImport_Click", rules, new RoutedEventArgs());
+        Wait(opening, main);
+        var data = (CsvParseResult)Field(main, "_data")!;
+        Check(data.Records.Count == 800 && data.Records[0].SerialNumber == "next-0" &&
+            ((List<CsvImportSource>)Field(main, "_sources")!).Select(source => source.ArchiveEntry)
+                .SequenceEqual(new[] { "b/test.csv", "a/test.csv" }),
+            "the real analyzer imports both TAR members in the user's reordered sequence");
+    }
     [STAThread] static int Main(string[] args)
     {
         try
@@ -114,6 +160,7 @@ static class Probe
             Wait(Task.WhenAll(first, second), main);
             Check(((CsvParseResult)Field(main, "_data")!).Records.Count == 30000 && ((CsvParseResult)Field(other, "_data")!).Records.Count == 400 &&
                 ((ProgressBar)other.FindName("ImportProgressBar")).Value == 100 && bar.Value == 100, "simultaneous analyzer windows complete their own imports independently");
+            CheckTarPicker(main, small, next);
             main.Close(); other.Close(); Pump();
             Check(failures.Count == 0, "progress, cancellation, recalculation and close have no dispatcher exceptions");
             app.Shutdown(); Console.WriteLine($"PASS {checks} import progress UI checks"); return 0;

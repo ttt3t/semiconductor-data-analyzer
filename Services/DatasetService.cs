@@ -270,6 +270,7 @@ public static partial class DatasetService
         }).ToArray();
         double total = weights.Sum(), consumed = 0, readEnd = merge ? .9 : 1;
         var result = existing;
+        using var tarBatch = new TarImportBatch(sources);
         for (int i = 0; i < sources.Count; i++)
         {
             var source = sources[i];
@@ -279,7 +280,7 @@ public static partial class DatasetService
                 using var fileProgress = ImportProgress.Stage(readEnd * consumed / total,
                     i + 1 == sources.Count ? readEnd : readEnd * (consumed + weights[i]) / total, $"文件 {i + 1}/{sources.Count}");
                 CsvParseResult incoming;
-                using (ImportProgress.Stage(0, .96, "")) incoming = ParseSource(source, config);
+                using (ImportProgress.Stage(0, .96, "")) incoming = ParseSource(source, config, tarBatch);
                 using (ImportProgress.Stage(.96, 1, "合并文件定义"))
                     result = result == null ? incoming : MergeDefinitions(result, incoming, source.Options ??
                         throw new InvalidDataException("追加文件缺少导入选项。"));
@@ -553,7 +554,7 @@ public static partial class DatasetService
         return merged;
     }
 
-    private static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config)
+    private static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch)
     {
         var layout = source.ConfigText.Length > 0 ? ConfigLoader.Parse(source.ConfigText) : config;
         if (source.ConfigText.Length > 0)
@@ -563,8 +564,7 @@ public static partial class DatasetService
             layout.PassSBins = config.PassSBins; layout.PartialPassSBins = config.PartialPassSBins;
             layout.MissingTokens = config.MissingTokens; layout.NotApplicableTokens = config.NotApplicableTokens;
         }
-        var data = DataFileService.Parse(source.Path, layout, cancellationToken: AnalysisOperation.Token, stdfMode: source.StdfMode,
-            archiveEntry: source.ArchiveEntry, worksheet: source.Worksheet);
+        var data = DataFileService.ParseSource(source, layout, tarBatch);
         if (source.WaferOverride is { Length: > 0 } && data.Devices.Select(d => d.WaferId).Distinct().Skip(1).Any())
             throw new InvalidDataException("含多晶圆的文件不能整体覆盖为一个片号，请在登记中清空晶圆覆盖值。");
         if (source.WaferOverride != null || source.LotOverride != null || source.ShowLotInWafer)

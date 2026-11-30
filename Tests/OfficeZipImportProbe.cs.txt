@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -42,10 +43,13 @@ static class Probe
         if (name.EndsWith(".xlsm")) Entry(zip, "xl/vbaProject.bin", "not executed");
         return path;
     }
-    static string CompressedStdf(string directory)
+    static string WriteStdf(string directory, string name = "test.stdf.gz", string lot = "LOT-ZIP",
+        string? wafer = null, float value = 2.25f, ushort bin = 1)
     {
-        string path = Path.Combine(directory, "test.stdf.gz");
-        using var file = File.Create(path); using var gzip = new GZipStream(file, CompressionLevel.Fastest); using var output = new BinaryWriter(gzip);
+        string path = Path.Combine(directory, name);
+        using var file = File.Create(path);
+        using var gzip = name.EndsWith(".gz", StringComparison.Ordinal) ? new GZipStream(file, CompressionLevel.Fastest, leaveOpen: true) : null;
+        using var output = new BinaryWriter((Stream?)gzip ?? file, Encoding.ASCII, leaveOpen: true);
         void C(BinaryWriter writer, string value) { byte[] bytes = Encoding.ASCII.GetBytes(value); writer.Write((byte)bytes.Length); writer.Write(bytes); }
         void R(byte type, byte sub, Action<BinaryWriter> fill)
         {
@@ -53,12 +57,81 @@ static class Probe
             output.Write((ushort)body.Length); output.Write(type); output.Write(sub); output.Write(body.ToArray());
         }
         R(0, 10, w => { w.Write((byte)2); w.Write((byte)4); });
-        R(1, 10, w => { w.Write(0u); w.Write(0u); w.Write((byte)1); w.Write((byte)'P'); w.Write((byte)' '); w.Write((byte)' '); w.Write((ushort)0); w.Write((byte)' '); foreach (var s in new[] { "LOT-ZIP", "PRODUCT", "NODE", "TESTER", "JOB", "REV" }) C(w, s); });
+        R(1, 10, w => { w.Write(0u); w.Write(0u); w.Write((byte)1); w.Write((byte)'P'); w.Write((byte)' '); w.Write((byte)' '); w.Write((ushort)0); w.Write((byte)' '); foreach (var s in new[] { lot, "PRODUCT", "NODE", "TESTER", "JOB", "REV" }) C(w, s); });
+        if (wafer != null) R(2, 10, w => { w.Write((byte)1); w.Write((byte)1); w.Write(1u); C(w, wafer); });
         R(5, 10, w => { w.Write((byte)1); w.Write((byte)1); });
-        R(15, 10, w => { w.Write(101u); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((byte)0); w.Write(2.25f); C(w, "Voltage"); C(w, ""); });
-        R(5, 20, w => { w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((ushort)1); w.Write((ushort)1); w.Write((ushort)1); w.Write((short)3); w.Write((short)-2); w.Write(0u); C(w, "SN1"); });
+        R(15, 10, w => { w.Write(101u); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((byte)0); w.Write(value); C(w, "Voltage"); C(w, ""); });
+        R(5, 20, w => { w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((ushort)1); w.Write(bin); w.Write(bin); w.Write((short)3); w.Write((short)-2); w.Write(0u); C(w, "SN1"); });
+        if (wafer != null) R(2, 20, w => { w.Write((byte)1); w.Write((byte)1); for (int i = 0; i < 6; i++) w.Write(1u); C(w, wafer); });
         R(1, 20, w => { w.Write(0u); w.Write((byte)' '); });
         return path;
+    }
+
+    static void WriteTar(string path, params (string Name, string Source)[] members)
+    {
+        using var file = File.Create(path);
+        using var gzip = ImportContainerService.IsCompressedTar(path) ? new GZipStream(file, CompressionLevel.Fastest, leaveOpen: true) : null;
+        using var tar = new TarWriter((Stream?)gzip ?? file, TarEntryFormat.Pax, leaveOpen: true);
+        foreach (var (name, source) in members)
+        {
+            using var content = File.OpenRead(source);
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = content });
+        }
+        tar.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, "linked.stdf") { LinkName = "seq/a/test.stdf" });
+    }
+
+    static void CheckTar(string directory, AnalyzerConfig config)
+    {
+        var first = WriteStdf(directory, "first.stdf", "LOT-A", "W1");
+        var retest = WriteStdf(directory, "retest.std.gz", "LOT-A", "W1", 3.5f, 5);
+        var other = WriteStdf(directory, "other.std", "LOT-B", "W1", 8);
+        var members = new[] { ("../seq/b/test.stdf", other), ("seq/a/test.stdf", first), ("retest/test.std.gz", retest),
+            ("./__MACOSX/ignored.std", first), ("seq/a/._test.stdf", first), ("README.md", first) };
+        foreach (string name in new[] { "batch.stdf.tar.gz", "batch.std.tar.gz", "batch.TGZ", "batch.tar" })
+        {
+            string path = Path.Combine(directory, name); WriteTar(path, members);
+            var entries = ImportContainerService.Entries(path);
+            Check(entries.Select(source => source.ArchiveEntry).SequenceEqual(members.Take(3).Select(member => member.Item1)) &&
+                entries.All(source => !DataFileService.NeedsLayout(source)), name + " enumerates regular STDF members in TAR order");
+            var data = DataFileService.Parse(path, config, archiveEntry: entries[0].ArchiveEntry);
+            Check(data.Items.Single().Values.Single().Value == 8 && data.Records.Single().Lot == "LOT-B" &&
+                data.SourceDescription.Contains("TAR：") && !Directory.Exists(Path.Combine(directory, "seq")),
+                name + " opens the exact member and keeps its original TAR provenance");
+        }
+        string archive = Path.Combine(directory, "batch.stdf.tar.gz");
+        var listed = ImportContainerService.Entries(archive);
+        var merge = new ImportOptions(false, "", true, false, AutoWafer: true);
+        var chosen = new[] { listed[1], listed[2] with { Options = merge }, listed[0] with { Options = merge } };
+        var all = DatasetService.LoadSources(chosen, config);
+        Check(all.Items.Single().Values.Select(value => value.Value).SequenceEqual(new[] { 2.25, 3.5, 8.0 }) && all.Wafers.Count == 2 &&
+            all.Records[0].WaferId == all.Records[1].WaferId && all.Records[1].WaferId != all.Records[2].WaferId,
+            "batch TAR import honors selected order and joins retests only for matching LOT and wafer");
+        Check(DatasetService.SelectRetests(all, RetestMode.Last).Items.Single().Values.Select(value => value.Value)
+            .SequenceEqual(new[] { 3.5, 8.0 }), "latest retest correctly picks the later member of the same wafer");
+        var baseData = DatasetService.LoadSources(chosen[..1], config);
+        var appended = DatasetService.AppendSources(baseData, chosen[1..], config);
+        Check(baseData.Records.Count == 1 && appended.Items.Single().Values.Select(value => value.Value).SequenceEqual(new[] { 2.25, 3.5, 8.0 }),
+            "appending several selected TAR members reopens the archive and leaves the original dataset intact");
+        var metadata = ImportContainerService.ReadStdfMetadata(archive, listed[2].ArchiveEntry, default);
+        Check(metadata.LotId == "LOT-A" && metadata.WaferIds.SequenceEqual(new[] { "W1" }), "TAR member metadata identifies its own lot and wafer");
+        var product = new ManagedProduct { Name = "TAR members", ConfigText = ConfigLoader.Serialize(config),
+            Flow = new() { new ProductTestStage { Id = "CP" } },
+            Files = chosen.Select((source, i) => new ManagedDataFile { FilePath = source.Path, ArchiveEntry = source.ArchiveEntry,
+                StageId = "CP", Lot = i < 2 ? "LOT-A" : "LOT-B" }).ToList() };
+        var registered = ProductCatalogStore.Clone(product);
+        var snapshot = ProductYieldService.Calculate(registered);
+        Check(snapshot.FailedFiles == 0 && snapshot.Yields.Where(row => row.StageId == "CP").Sum(row => row.Total) == 2 &&
+            snapshot.Yields.Single(row => row.StageId == "CP" && row.Lot == "LOT-A").Failed == 1 &&
+            DatasetService.LoadSources(ManagedAnalysisService.Sources(registered, registered.Files.Select(file => file.Id)), config).Records.Count == 3,
+            "TAR member registrations round-trip and support management recalculation and merge-open");
+        string duplicates = Path.Combine(directory, "duplicates.tar.gz");
+        WriteTar(duplicates, ("same.stdf", first), ("same.stdf", other));
+        Throws<InvalidDataException>(() => ImportContainerService.Entries(duplicates), "duplicate full TAR paths are rejected during enumeration");
+        Throws<InvalidDataException>(() => DataFileService.Parse(duplicates, config, archiveEntry: "same.stdf"), "duplicate full TAR paths cannot select an arbitrary payload");
+        Throws<InvalidDataException>(() => DataFileService.Parse(archive, config, archiveEntry: "linked.stdf"), "TAR links cannot be imported as files");
+        Throws<InvalidDataException>(() => DataFileService.Parse(archive, config, archiveEntry: "removed.stdf"), "missing TAR members fail clearly");
+        using var canceled = new CancellationTokenSource(); canceled.Cancel();
+        Throws<OperationCanceledException>(() => ImportContainerService.Entries(archive, canceled.Token), "TAR discovery respects cancellation");
     }
     static int Main(string[] args)
     {
@@ -119,11 +192,12 @@ static class Probe
             var managedSources = ManagedAnalysisService.Sources(product, product.Files.Select(f => f.Id));
             Check(managedSources[0].ArchiveEntry == "office/measurements.xlsx" && managedSources[0].Worksheet == "Data" &&
                 DatasetService.LoadSources(managedSources, config).Records.Count == 2, "manager merge-open preserves archive and sheet selection");
-            string compressed = CompressedStdf(directory);
+            string compressed = WriteStdf(directory);
             using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Update)) archive.CreateEntryFromFile(compressed, "cp/test.stdf.gz");
             var zippedStdf = DataFileService.Parse(zipPath, config, archiveEntry: "cp/test.stdf.gz");
             Check(zippedStdf.Records.Count == 1 && zippedStdf.Items.Single().Values.Single().Value == 2.25, "ZIP members containing gzip STDF reuse the STDF parser");
             Check(ImportContainerService.ReadStdfMetadata(zipPath, "cp/test.stdf.gz", default).LotId == "LOT-ZIP", "ZIP STDF metadata is available to registration and Lot Info");
+            CheckTar(directory, config);
             Console.WriteLine($"{checks} focused import checks passed"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

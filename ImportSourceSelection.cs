@@ -14,17 +14,18 @@ public static class ImportSourceSelection
     public static async Task<CsvImportSource[]?> SelectAsync(IReadOnlyList<string> paths)
     {
         var sources = paths.Select(p => new CsvImportSource(Path.GetFullPath(p))).ToArray();
-        if (sources.Any(s => ImportContainerService.IsZip(s.Path)))
+        if (sources.Any(s => ImportContainerService.IsArchive(s.Path)))
         {
-            var picker = new Picker("选择 ZIP 内部文件", "勾选要导入的文件。可按文件名、目录或扩展名搜索，再全选当前显示项。", token =>
+            var picker = new Picker("选择压缩包内部文件", "勾选要导入的文件。可按文件名、目录或扩展名搜索，再全选当前显示项。", token =>
             {
                 var entries = new List<Candidate>();
                 foreach (var source in sources)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (!ImportContainerService.IsZip(source.Path)) { entries.Add(new(source, true)); continue; }
-                    var files = ImportContainerService.ZipEntries(source.Path, token);
-                    entries.AddRange(files.Select(f => new Candidate(f, files.Length == 1)));
+                    if (!ImportContainerService.IsArchive(source.Path)) { entries.Add(new(source, true)); continue; }
+                    var files = ImportContainerService.Entries(source.Path, token);
+                    bool selected = ImportContainerService.IsTar(source.Path) || files.Length == 1;
+                    entries.AddRange(files.Select(f => new Candidate(f, selected)));
                 }
                 return entries.ToArray();
             });
@@ -100,7 +101,7 @@ public static class ImportSourceSelection
             tools.Children.Add(SelectButton("取消显示项", false)); tools.Children.Add(SelectButton("全选显示项", true));
             tools.Children.Add(_search); _search.TextChanged += (_, _) => _view?.Refresh();
             _grid.Columns.Add(new DataGridCheckBoxColumn { Header = "选择", Binding = new Binding(nameof(Row.Selected)) { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 55 });
-            _grid.Columns.Add(new DataGridTextColumn { Header = "文件 / ZIP 内部路径 / 工作表", Binding = new Binding(nameof(Row.Name)), IsReadOnly = true, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+            _grid.Columns.Add(new DataGridTextColumn { Header = "文件 / 压缩包内部路径 / 工作表", Binding = new Binding(nameof(Row.Name)), IsReadOnly = true, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
             var rowStyle = new Style(typeof(DataGridRow));
             rowStyle.Setters.Add(new Setter(ToolTipProperty, new Binding(nameof(Row.Location)))); _grid.RowStyle = rowStyle;
             root.Children.Add(_grid);
