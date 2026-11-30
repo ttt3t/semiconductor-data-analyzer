@@ -85,7 +85,8 @@ static class Probe
         var first = WriteStdf(directory, "first.stdf", "LOT-A", "W1");
         var retest = WriteStdf(directory, "retest.std.gz", "LOT-A", "W1", 3.5f, 5);
         var other = WriteStdf(directory, "other.std", "LOT-B", "W1", 8);
-        var members = new[] { ("../seq/b/test.stdf", other), ("seq/a/test.stdf", first), ("retest/test.std.gz", retest),
+        string longRetestName = "retest/" + new string('r', 182) + ".std.gz";
+        var members = new[] { ("../seq/b/test.stdf", other), ("seq/a/test.stdf", first), (longRetestName, retest),
             ("./__MACOSX/ignored.std", first), ("seq/a/._test.stdf", first), ("README.md", first) };
         foreach (string name in new[] { "batch.stdf.tar.gz", "batch.std.tar.gz", "batch.TGZ", "batch.tar" })
         {
@@ -113,7 +114,8 @@ static class Probe
         Check(baseData.Records.Count == 1 && appended.Items.Single().Values.Select(value => value.Value).SequenceEqual(new[] { 2.25, 3.5, 8.0 }),
             "appending several selected TAR members reopens the archive and leaves the original dataset intact");
         var metadata = ImportContainerService.ReadStdfMetadata(archive, listed[2].ArchiveEntry, default);
-        Check(metadata.LotId == "LOT-A" && metadata.WaferIds.SequenceEqual(new[] { "W1" }), "TAR member metadata identifies its own lot and wafer");
+        Check(metadata.LotId == "LOT-A" && metadata.WaferIds.SequenceEqual(new[] { "W1" }),
+            "a long compressed TAR member keeps its compound extension and its own STDF metadata");
         var product = new ManagedProduct { Name = "TAR members", ConfigText = ConfigLoader.Serialize(config),
             Flow = new() { new ProductTestStage { Id = "CP" } },
             Files = chosen.Select((source, i) => new ManagedDataFile { FilePath = source.Path, ArchiveEntry = source.ArchiveEntry,

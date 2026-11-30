@@ -76,7 +76,13 @@ internal sealed class ImportTemporaryFile : IDisposable
         string safe = new(ImportContainerService.EntryName(name).Select(c => c < 32 || "<>:\"/\\|?*".Contains(c) ? '_' : c).ToArray());
         safe = safe.Trim().TrimEnd('.');
         if (safe.Length == 0) safe = "input.csv";
-        if (safe.Length > 180) safe = safe[..140] + System.IO.Path.GetExtension(safe);
+        if (safe.Length > 180)
+        {
+            string extension = System.IO.Path.GetExtension(safe);
+            if (extension.Equals(".gz", StringComparison.OrdinalIgnoreCase) && ImportContainerService.IsStdfName(safe))
+                extension = System.IO.Path.GetExtension(safe[..^3]) + extension;
+            safe = safe[..140] + extension;
+        }
         string stem = safe.Split('.', 2)[0].TrimEnd().ToUpperInvariant();
         if (stem is "CON" or "PRN" or "AUX" or "NUL" ||
             (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && "123456789¹²³".Contains(stem[3])))
