@@ -37,6 +37,7 @@ public partial class MessageCenterWindow : Window
 
     internal static void ShowFor(Window owner)
     {
+        WindowMessages.Current.RemoveExpired();
         if (_open == null)
         {
             _open = new MessageCenterWindow { Owner = owner };

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections;
 using System.IO;
 using System.Reflection;
 using System.Windows;
@@ -110,6 +111,49 @@ static class Probe
 
     static Border Badge(Window window) => Descendants<Border>(View<Button>(window, "MessageCenterButton"))
         .Single(border => border.Name == "UnreadBadge");
+
+    sealed class TestTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+        public void Advance(TimeSpan elapsed) => now += elapsed;
+    }
+
+    static void CheckMessageRetention(string folder)
+    {
+        var time = new TestTime(new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero));
+        string directory = Path.Combine(folder, "message-retention");
+        WindowMessages OpenInbox() => (WindowMessages)Activator.CreateInstance(typeof(WindowMessages),
+            Private | BindingFlags.CreateInstance, null, new object[] { directory, time }, null)!;
+        object[] Messages(WindowMessages inbox) =>
+            ((IEnumerable)typeof(WindowMessages).GetProperty("Items", Private)!.GetValue(inbox)!).Cast<object>().ToArray();
+        void Add(WindowMessages inbox, string kind, string title) => Call(inbox, "Add",
+            Enum.Parse(typeof(WindowMessages).Assembly.GetType("SemiconductorCsvAnalyzer.Controls.MessageKind")!, kind), title, title);
+
+        var original = OpenInbox();
+        Add(original, "Message", "Old read");
+        Call(original, "MarkRead", Messages(original).Single());
+        Add(original, "Errors", "Old unread");
+        time.Advance(TimeSpan.FromHours(23));
+        Add(original, "Warning", "Recent unread");
+
+        var reopened = OpenInbox();
+        Check(Messages(reopened).Length == 3 && reopened.UnreadCount == 2 && Directory.GetFiles(directory, "*.json").Length == 3,
+            "restarting restores all three recent messages and remembers which one was read");
+        int updates = 0;
+        reopened.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(WindowMessages.UnreadCount)) updates++; };
+        Field<DispatcherTimer>(reopened, "_cleanup").Interval = TimeSpan.FromMilliseconds(1);
+        time.Advance(TimeSpan.FromHours(1));
+        Until(() => reopened.UnreadCount == 1);
+        Check(Messages(reopened).Length == 1 && Directory.GetFiles(directory, "*.json").Length == 1 && updates == 1,
+            "the running cleanup removes both read and unread files at 24 hours and notifies the badge");
+
+        Field<DispatcherTimer>(reopened, "_cleanup").Stop();
+        time.Advance(TimeSpan.FromHours(23));
+        var expiredOnRestart = OpenInbox();
+        Check(Messages(expiredOnRestart).Length == 0 && expiredOnRestart.UnreadCount == 0 && Directory.GetFiles(directory, "*.json").Length == 0,
+            "startup clears messages that expired while the application was closed");
+        Call(original, "RemoveExpired");
+    }
 
     static void CheckMessages(MainWindow main, string folder)
     {
@@ -286,6 +330,7 @@ static class Probe
                 "registration sync prepares a layout override only for the selected record");
             registration.Close();
             CheckMessages(main, folder);
+            CheckMessageRetention(folder);
             main.Close();
             app.Shutdown();
             return 0;

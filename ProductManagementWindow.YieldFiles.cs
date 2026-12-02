@@ -39,22 +39,23 @@ public partial class ProductManagementWindow
         }
     }
 
-    private async Task<ManagedYieldRow[]?> CurrentYieldRowsAsync(object sender)
+    private async Task<ManagedYieldRow[]?> ResolveYieldSelectionAsync(object sender)
     {
         if (_product == null || _busy || _closed || sender is not MenuItem item ||
             ItemsControl.ItemsControlFromItemContainer(item) is not ContextMenu menu ||
             menu.PlacementTarget is not DataGridRow container || container.Item is not ManagedYieldRow clicked) return null;
         var selected = DgYields.SelectedItems.OfType<ManagedYieldRow>().ToArray();
         if (!selected.Contains(clicked)) selected = new[] { clicked };
+        // Use the associations from the displayed statistics even when other registrations are stale.
+        if (selected.All(row => row.SourceFileIds.Count > 0)) return selected;
+
         var productId = _product.Id;
         var period = Period;
         var filter = TxtFilter.Text.Trim();
-        var original = _product;
-        if (!await EnsureCurrentProductAsync(original) || _closed || _product?.Id != productId) return null;
-        if (Period != period || TxtFilter.Text.Trim() != filter) return null;
-        if (ReferenceEquals(original, _product)) return selected;
         // Old snapshots have no source associations. Recompute before resolving;
         // never guess a month's files from the registration timestamp.
+        if (!await CalculateAsync(productId) || _closed || _product?.Id != productId) return null;
+        if (Period != period || TxtFilter.Text.Trim() != filter) return null;
         static (string, string, string, string, string, bool) Key(ManagedYieldRow row) =>
             (row.Kind, row.StageId, row.Lot, row.Wafer, row.Period, row.IsCombined);
         var current = ManagementTrendService.DetailYieldRows(_product, filter, period).ToLookup(Key);
@@ -71,7 +72,7 @@ public partial class ProductManagementWindow
 
     private async void OpenYield_Click(object sender, RoutedEventArgs e)
     {
-        var rows = await CurrentYieldRowsAsync(sender);
+        var rows = await ResolveYieldSelectionAsync(sender);
         if (rows == null || _product == null || _busy || _closed) return;
         var product = _product;
         long version = _version;
@@ -108,7 +109,7 @@ public partial class ProductManagementWindow
 
     private async void ExploreYield_Click(object sender, RoutedEventArgs e)
     {
-        var rows = await CurrentYieldRowsAsync(sender);
+        var rows = await ResolveYieldSelectionAsync(sender);
         if (rows == null || _product == null || _busy || _closed) return;
         string productId = _product.Id;
         long version = ++_version;

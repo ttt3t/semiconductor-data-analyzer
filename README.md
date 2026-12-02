@@ -32,7 +32,8 @@ A Windows desktop application for semiconductor CSV / STDF test-data analysis, b
 ## V2.0.27 更新
 
 - CSV 和 Excel 的测项名称行统一保存为 `TestItemRows`，支持单行及多行，并兼容读取旧 INI。
-- 数据管理和分析器在「关于」旁共享消息中心。启动配置问题、导入提示、警告和打开失败按 Message、Warning、Errors 列出，逐条查看会减少图标上的未读数。
+- 数据管理和分析器在「关于」旁共享消息中心。启动配置问题、导入提示、警告和打开失败按 Message、Warning、Errors 列出，逐条查看会减少未读数。消息和已读状态在本机保留 24 小时。
+- 从数据管理的良率明细打开或定位时，直接使用所选行已有的源文件关联。旧统计缺少关联时才补算。
 
 ## V2.0.26 更新
 
