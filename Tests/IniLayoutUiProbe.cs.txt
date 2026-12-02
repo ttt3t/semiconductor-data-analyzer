@@ -232,7 +232,7 @@ static class Probe
     {
         try
         {
-            string folder = Path.GetFullPath(args[0]);
+            string folder = Path.Combine(Path.GetFullPath(args[0]), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             var app = new App();
             app.InitializeComponent();
