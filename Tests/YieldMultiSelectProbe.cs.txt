@@ -110,6 +110,10 @@ static class Probe
     {
         var product = ProductCatalogStore.Clone(fixture);
         product.Files.RemoveAll(file => file.Id == "F2");
+        var selectedFile = product.Files.Single(file => file.Id == "F1");
+        string selectedPath = Path.Combine(folder, "linked-source.csv");
+        File.WriteAllText(selectedPath, File.ReadAllText(selectedFile.FilePath).TrimEnd('\r', '\n') + Environment.NewLine);
+        selectedFile.FilePath = selectedPath;
         product.Files.Single(file => file.Id == "F3").FilePath = Path.Combine(folder, "unavailable.csv");
         var snapshot = ProductYieldService.Calculate(product);
         product.Snapshot = snapshot;
@@ -134,6 +138,7 @@ static class Probe
             Until(() => !(bool)Field(window, "_busy")! && app.Windows.OfType<MainWindow>().Any(analyzer => !existingAnalyzers.Contains(analyzer)));
             var analyzer = app.Windows.OfType<MainWindow>().Single(analyzer => !existingAnalyzers.Contains(analyzer));
             Check(((CsvParseResult)Field(analyzer, "_data")!).Records.Single().SerialNumber == "1" &&
+                ((IReadOnlyList<CsvImportSource>)Field(analyzer, "_sources")!).Single().Path == selectedPath &&
                 store.Catalog.Revision == revision && store.Catalog.Products.Single().Snapshot!.CalculatedUtc == snapshot.CalculatedUtc,
                 "opening a linked row reads only its source and keeps the product snapshot on attempt " + (attempt + 1));
             analyzer.Close();
