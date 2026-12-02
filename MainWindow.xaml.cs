@@ -191,6 +191,7 @@ public partial class MainWindow : Window
     private void TryLoadDefaultConfig()
     {
         AppSettings.Load();
+        WindowMessages.Current.Add(MessageKind.Warning, "默认设置", AppSettings.LoadNotice);
 
         string[] candidates =
         {
@@ -206,25 +207,30 @@ public partial class MainWindow : Window
             "analyzer_config.txt"
         };
 
+        string? configError = null;
         foreach (var p in candidates)
         {
             if (!string.IsNullOrWhiteSpace(p) && File.Exists(p))
             {
                 if (LoadConfig(p, remember: false))
                 {
-                    if (p == AppSettings.LastConfigCopyPath + ".bak") TxtStatus.Text = "默认配置读取失败，已使用上一份备份。";
-                    else if (AppSettings.LoadNotice.Length > 0) TxtStatus.Text = AppSettings.LoadNotice;
+                    if (configError != null)
+                        WindowMessages.Current.Add(MessageKind.Warning, "默认配置读取失败", configError + $"\n已改用 {p}。");
                     return;
                 }
+                configError ??= $"{p}\n{TxtStatus.Text}";
             }
         }
 
         UpdateWindowTitle();
         TxtStatus.Text = "请先加载配置文件";
+        WindowMessages.Current.Add(MessageKind.Errors, "配置加载失败", configError);
     }
 
     private void BtnAbout_Click(object sender, RoutedEventArgs e)
         => IndependentWindow.Show(new AboutWindow());
+
+    private void BtnMessageCenter_Click(object sender, RoutedEventArgs e) => MessageCenterWindow.ShowFor(this);
 
     private void BtnSettings_Click(object sender, RoutedEventArgs e)
     {
@@ -282,8 +288,8 @@ public partial class MainWindow : Window
             CommitAnalysis(data, prepared);
             TxtStatus.Text = (sessionOnly ? "已同步当前分析的解析配置，统计已重算" : "设置已保存，统计已重算")
                 + (reload ? "，数据文件已重新解析" : "");
-            if (reload) ShowSerialNumberNotice(_data);
-            else ShowRetestIdentityNotice(_data);
+            if (reload) PostImportNotices(_data);
+            else PostRetestIdentityNotice(_data);
         }
         if (reload) await RunImportAsync(ApplyAsync);
         else await RunBusyAsync(ApplyAsync);
@@ -292,7 +298,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.0.26 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.0.27 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -302,7 +308,7 @@ public partial class MainWindow : Window
         if (_config.PreferGoodRetest) { _retestMode = RetestMode.Last; LstRetestMode.SelectedIndex = (int)RetestMode.Last; }
         LstRetestMode.IsEnabled = !_config.PreferGoodRetest;
         LstRetestMode.ToolTip = _config.PreferGoodRetest ? "良品优先已启用；在设置中取消后可选择首测或全部记录作对照。" : "默认按最新复测；可选择其他口径作对照。";
-        TxtBottomInfo.Text = $"TestItemRow={_config.TestItemRow}  DataStartRow={_config.DataStartRow}  StartCol={_config.TestItemStartColumn}";
+        TxtBottomInfo.Text = $"TestItemRows={string.Join(",", CsvText.NameRows(_config))}  DataStartRow={_config.DataStartRow}  StartCol={_config.TestItemStartColumn}";
         CmbBinMode.SelectedIndex = _config.BinMode.ToUpperInvariant() switch
         {
             "SPEC" or "SPECZONE" => 1,
@@ -319,7 +325,6 @@ public partial class MainWindow : Window
             _lastConfigPath = path;
             UpdateConfigInfo();
             TxtStatus.Text = $"配置已加载 | 编码={_config.EncodingName} 分隔符='{_config.Delimiter}'";
-            TxtBottomInfo.Text = $"TestItemRow={_config.TestItemRow}  DataStartRow={_config.DataStartRow}  StartCol={_config.TestItemStartColumn}";
 
             if (remember)
             {
@@ -358,8 +363,8 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "数据解析失败", MessageBoxButton.OK, MessageBoxImage.Error);
-            TxtStatus.Text = "解析失败";
+            WindowMessages.Current.Add(MessageKind.Errors, "数据解析失败", OpenFailureReport.Describe(ex, dlg.FileNames));
+            TxtStatus.Text = "数据解析失败";
         }
     }
 
@@ -391,7 +396,7 @@ public partial class MainWindow : Window
             UpdateWindowTitle();
             TxtStatus.Text = _recentFiles.RememberCsv(path) ? "解析完成" : "解析完成（最近文件记录未能保存）";
             if (result.SourceDescription.Length > 0) TxtStatus.Text += " | " + result.SourceDescription;
-            ShowSerialNumberNotice(_data);
+            PostImportNotices(_data);
         });
     }
 
@@ -434,7 +439,7 @@ public partial class MainWindow : Window
             _currentDataName = sources.Count == 1 ? ImportContainerService.DisplayName(sources[0]) : $"整合数据（{sources.Count} 个文件 / {result.Wafers.Count} 个 wafer）";
             UpdateConfigInfo();
             TxtStatus.Text = "已按登记顺序打开，保留全部原始测试记录；复测显示沿用产品设置。";
-            ShowSerialNumberNotice(_data);
+            PostImportNotices(_data);
         });
     }
 
@@ -459,7 +464,11 @@ public partial class MainWindow : Window
             await AppendFilesAsync(sources);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "导入失败", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex)
+        {
+            WindowMessages.Current.Add(MessageKind.Errors, "导入失败", OpenFailureReport.Describe(ex, file.FileNames));
+            TxtStatus.Text = "导入失败";
+        }
     }
 
     private AnalyzerExportSelection CaptureExportSelection() => new(ActiveData, HasColumnFilters()

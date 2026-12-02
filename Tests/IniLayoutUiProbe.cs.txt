@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using ClosedXML.Excel;
 using SemiconductorCsvAnalyzer;
+using SemiconductorCsvAnalyzer.Controls;
 using SemiconductorCsvAnalyzer.Models;
 using SemiconductorCsvAnalyzer.Services;
 
@@ -107,6 +108,81 @@ static class Probe
         if (editor.IsVisible) throw new Exception(status.Text);
     }
 
+    static Border Badge(Window window) => Descendants<Border>(View<Button>(window, "MessageCenterButton"))
+        .Single(border => border.Name == "UnreadBadge");
+
+    static void CheckMessages(MainWindow main, string folder)
+    {
+        Check(WindowMessages.Current.UnreadCount == 0 && Badge(main).Visibility == Visibility.Collapsed,
+            "the normal startup has no unread badge");
+
+        string workbookPath = Path.Combine(folder, "notifications.xlsx");
+        using (var workbook = new XLWorkbook())
+        {
+            var sheet = workbook.Worksheets.Add("Sample");
+            sheet.Cell("H1").Value = "Voltage";
+            sheet.Cell("H2").FormulaA1 = "1+1";
+            sheet.Cell("H3").Value = 3.0;
+            workbook.SaveAs(workbookPath);
+        }
+        var config = ConfigLoader.Parse(Ini + "\nTestMode=FT\nUuidTestNumbers=12345");
+        Wait(main.OpenManagedFilesAsync(new CsvImportSource[] { new(workbookPath, Worksheet: "Sample") }, config, RetestMode.Last));
+        Check(WindowMessages.Current.UnreadCount == 3 && ((TextBlock)Badge(main).Child).Text == "3" &&
+            !Application.Current.Windows.OfType<MessageCenterWindow>().Any(),
+            "automatic numbering, FT UUID and Excel import warnings are queued without opening a dialog");
+
+        var store = new ProductCatalogStore(Path.Combine(folder, "catalog.json"));
+        var stage = new ProductTestStage();
+        store.Catalog.Products.Add(new()
+        {
+            Name = "Messages",
+            ConfigText = Ini,
+            Flow = new() { stage },
+            Files = new() { new() { StageId = stage.Id, FilePath = Path.Combine(folder, "missing.csv") } }
+        });
+        var manager = new ProductManagementWindow(store);
+        manager.Show();
+        View<TabControl>(manager, "MainTabs").SelectedItem = View<TabItem>(manager, "FilesTab");
+        View<DataGrid>(manager, "DgFiles").SelectedIndex = 0;
+        Call(manager, "OpenFile_Click", manager, new RoutedEventArgs());
+        Until(() => WindowMessages.Current.UnreadCount == 4);
+        Check(((TextBlock)Badge(manager).Child).Text == "4" && ((TextBlock)Badge(main).Child).Text == "4",
+            "a missing registered source adds an error and both toolbars show the same unread count");
+
+        Click(manager, "MessageCenterButton");
+        var center = Application.Current.Windows.OfType<MessageCenterWindow>().Single();
+        Pump();
+        var categories = View<TabControl>(center, "Categories");
+        var list = View<ListBox>(center, "MessageList");
+        Check(categories.Items.OfType<TabItem>().Select(item => item.Header).SequenceEqual(new[] { "Message", "Warning", "Errors" }) &&
+            list.SelectedIndex == -1 && WindowMessages.Current.UnreadCount == 4, "opening the center leaves all three categories unread");
+        categories.SelectedIndex = 0;
+        Check(list.Items.Count == 2, "Message contains the two automatic notices");
+        list.SelectedIndex = 0;
+        Pump();
+        var details = Descendants<TextBox>(center).Single(box => AutomationProperties.GetName(box) == "消息正文");
+        Check(WindowMessages.Current.UnreadCount == 3 && details.Text.Contains("FT UUID"),
+            "viewing one message shows the body and removes just one unread count");
+        list.SelectedIndex = 1;
+        categories.SelectedIndex = 1;
+        Check(list.Items.Count == 1 && WindowMessages.Current.UnreadCount == 2, "Warning contains the uncached formula warning");
+        list.SelectedIndex = 0;
+        categories.SelectedIndex = 2;
+        Check(list.Items.Count == 1 && WindowMessages.Current.UnreadCount == 1, "Errors contains the missing source report");
+        list.SelectedIndex = 0;
+        Pump();
+        Check(WindowMessages.Current.UnreadCount == 0 && Badge(main).Visibility == Visibility.Collapsed &&
+            Badge(manager).Visibility == Visibility.Collapsed && details.Text.Contains("missing.csv"),
+            "reading the last message hides both badges and keeps the details available");
+        center.Close();
+        Click(main, "MessageCenterButton");
+        center = Application.Current.Windows.OfType<MessageCenterWindow>().Single();
+        Check(View<ListBox>(center, "MessageList").Items.Count == 2 && WindowMessages.Current.UnreadCount == 0,
+            "read notices remain available when the center reopens");
+        center.Close();
+        manager.Close();
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -165,7 +241,8 @@ static class Probe
             Click(editor, "SyncButton");
             Synced(editor);
             string standalone = File.ReadAllText(AppSettings.LastConfigCopyPath);
-            Check(standalone.Contains("; keep the source comment") && ConfigLoader.Parse(standalone).SiteColumn == 9 &&
+            Check(standalone.Contains("; keep the source comment") && standalone.Contains("TestItemRows=1") &&
+                !standalone.Contains("TestItemRow=") && ConfigLoader.Parse(standalone).SiteColumn == 9 &&
                 Field<CsvParseResult>(main, "_data").Records.Single().Site == "7", "analysis sync saves the edited INI and reparses the current input");
 
             var sources = new CsvImportSource[] { new(csv, ConfigText: Ini),
@@ -208,6 +285,7 @@ static class Probe
                 ConfigLoader.Parse(registration.Files[1].ConfigText).SiteColumn == 9 && registration.Files[1].Worksheet == "Imported",
                 "registration sync prepares a layout override only for the selected record");
             registration.Close();
+            CheckMessages(main, folder);
             main.Close();
             app.Shutdown();
             return 0;

@@ -41,7 +41,7 @@ public partial class MainWindow
             UpdateWindowTitle();
             _recentFiles.RememberCsvs(sources.Select(source => source.Path));
             TxtStatus.Text = $"已按所选顺序打开 {sources.Count} 个文件，原始测试记录全部保留";
-            ShowSerialNumberNotice(_data);
+            PostImportNotices(_data);
         });
     }
 
@@ -57,7 +57,7 @@ public partial class MainWindow
             UpdateWindowTitle();
             _recentFiles.RememberCsvs(sources.Select(source => source.Path));
             TxtStatus.Text = $"已导入 {sources.Count} 个文件，原始测试记录全部保留";
-            ShowSerialNumberNotice(_data);
+            PostImportNotices(_data);
         });
     }
 }

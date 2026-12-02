@@ -1,6 +1,6 @@
 <Window x:Class="SemiconductorCsvAnalyzer.ProductManagementWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="clr-namespace:SemiconductorCsvAnalyzer.Controls"
-        Title="产品良率与数据管理 · CSV Analyzer V2.0.26" Width="1460" Height="910" MinHeight="720"
+        Title="产品良率与数据管理 · CSV Analyzer V2.0.27" Width="1460" Height="910" MinHeight="720"
         WindowStartupLocation="CenterScreen" Background="#F3F6FB" FontFamily="Microsoft YaHei UI" FontSize="12">
     <Window.Resources><ResourceDictionary>
         <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></ResourceDictionary.MergedDictionaries>
@@ -57,7 +57,15 @@
         <DockPanel Grid.Column="1" Margin="12,8">
             <StackPanel DockPanel.Dock="Top">
                 <DockPanel Margin="0,0,0,3">
-                    <Button Content="打开独立分析器" Click="Standalone_Click" Style="{StaticResource PrimaryButton}" DockPanel.Dock="Right" Padding="11,5"/>
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Top">
+                        <Button Content="打开独立分析器" Click="Standalone_Click" Style="{StaticResource PrimaryButton}" Padding="11,5" Margin="0,0,5,2"/>
+                        <Button Click="About_Click" Style="{StaticResource SmallButton}" ToolTip="关于与详细说明" AutomationProperties.Name="关于">
+                            <controls:ActionIcon Kind="Info" Width="17" Height="17"/>
+                        </Button>
+                        <Button x:Name="MessageCenterButton" Click="MessageCenter_Click" Style="{StaticResource SmallButton}"
+                                ToolTip="消息中心" AutomationProperties.Name="消息中心"
+                                Content="{x:Static controls:WindowMessages.Current}" ContentTemplate="{StaticResource MessageButtonContent}"/>
+                    </StackPanel>
                     <StackPanel><TextBlock x:Name="TxtProductName" Text="欢迎使用产品数据管理" FontSize="18" FontWeight="SemiBold" Foreground="#1E293B"/>
                         <TextBlock x:Name="TxtProductInfo" Text="" Foreground="#64748B" Margin="0,1,8,0" TextWrapping="Wrap"/></StackPanel>
                 </DockPanel>

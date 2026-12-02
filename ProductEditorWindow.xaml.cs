@@ -26,6 +26,8 @@ public partial class ProductEditorWindow : Window
         DgFlow.ItemsSource = _flow;
         TxtName.Text = Product.Name; TxtDescription.Text = Product.Description;
         TxtConfig.Text = Product.ConfigText; TxtUuid.Text = Product.UuidTestNumbers;
+        try { TxtConfig.Text = ConfigLoader.Parse(Product.ConfigText).IniText!; }
+        catch (InvalidDataException) { }
         HasFt.IsChecked = _flow.Any(s => s.Kind == "FT"); IncludePartial.IsChecked = Product.IncludePartialPass;
         FirstMode.IsChecked = Product.RetestMode == RetestMode.First;
         PreferGoodRetest.IsChecked = Product.PreferGoodRetest;
@@ -97,7 +99,8 @@ public partial class ProductEditorWindow : Window
             if (!DgFlow.CommitEdit(DataGridEditingUnit.Cell, true) || !DgFlow.CommitEdit(DataGridEditingUnit.Row, true))
                 throw new InvalidDataException("请先修正流程中的温度输入。");
             Product.Name = TxtName.Text.Trim(); Product.Description = TxtDescription.Text.Trim();
-            Product.ConfigText = TxtConfig.Text; Product.UuidTestNumbers = string.Join(",", RetestIdentityService.ParseTestNumbers(TxtUuid.Text));
+            Product.ConfigText = ConfigLoader.Parse(TxtConfig.Text).IniText!;
+            Product.UuidTestNumbers = string.Join(",", RetestIdentityService.ParseTestNumbers(TxtUuid.Text));
             Product.IncludePartialPass = IncludePartial.IsChecked == true;
             Product.PreferGoodRetest = PreferGoodRetest.IsChecked == true;
             Product.TestItemMatch = (ManagedTestItemMatch)CmbTestItemMatch.SelectedIndex;

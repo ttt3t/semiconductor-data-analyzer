@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using SemiconductorCsvAnalyzer.Controls;
 using SemiconductorCsvAnalyzer.Models;
 using SemiconductorCsvAnalyzer.Services;
 
@@ -99,7 +100,7 @@ public partial class ProductManagementWindow
             if (!_closed && version == _version)
             {
                 TxtStatus.Text = "打开失败：" + ex.Message;
-                MessageBox.Show(this, OpenFailureReport.Describe(ex, paths), "数据打开失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                WindowMessages.Current.Add(MessageKind.Errors, "数据打开失败", OpenFailureReport.Describe(ex, paths));
             }
         }
         finally { if (!_closed && version == _version) SetBusy(false); }

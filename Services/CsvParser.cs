@@ -58,7 +58,7 @@ public static class CsvParser
         var stamp = new SourceFileStamp(input);
         // Keep only definition rows. A first pass preserves validation against the
         // widest row without retaining the whole file and a second split-string copy.
-        var headerRows = new HashSet<int>(new[] { config.TestItemRow, config.LowLimitRow,
+        var headerRows = new HashSet<int>(new[] { config.LowLimitRow,
             config.HighLimitRow, config.UnitRow, config.TestNumberRow, config.SBinRow, config.HBinRow });
         var nameRows = CsvText.NameRows(config);
         headerRows.UnionWith(nameRows);

@@ -11,7 +11,7 @@ internal sealed record LayoutField(string Key, string Label, LayoutSelection Sel
 {
     public bool IsRow => Selection is LayoutSelection.Row or LayoutSelection.Rows;
     public bool IsMultiple => Selection is LayoutSelection.Rows or LayoutSelection.Columns;
-    public string Tooltip => Selection == LayoutSelection.Rows ? "TestItemRow / TestItemRows" : Key;
+    public string Tooltip => Key;
 
     public string Value(AnalyzerConfig config)
     {
@@ -71,24 +71,36 @@ internal static class IniLayoutEditor
         {
             string value = string.Join(",", indices);
             if (value == field.Value(baseline)) continue;
-            if (field.Selection == LayoutSelection.Rows)
-            {
-                changes.Add((field.Section, "TestItemRow", indices[0].ToString(CultureInfo.InvariantCulture)));
-                value = indices.Length > 1 ? value : "";
-            }
             changes.Add((field.Section, field.Key, value));
         }
         if (skipRepeatedHeaders != baseline.SkipRepeatedHeaders)
             changes.Add(("Layout", "SkipRepeatedHeaders", skipRepeatedHeaders ? "true" : "false"));
-        if (changes.Count == 0) return original;
-
         string ending = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var lines = original.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         foreach (var (section, key, value) in changes)
             PatchValue(lines, section, key, value);
-        string text = string.Join(ending, lines);
-        _ = ConfigLoader.Parse(text, baseline.ConfigFileName);
-        return text;
+        return ConfigLoader.Parse(string.Join(ending, lines), baseline.ConfigFileName).IniText!;
+    }
+
+    internal static string NormalizeNameRows(string original, IReadOnlyList<int> rows)
+    {
+        string ending = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = original.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        string section = "";
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.StartsWith('[') && line.EndsWith(']')) section = line[1..^1].Trim();
+            if (ConfigLoader.IsNamedSection(section)) continue;
+
+            int equals = line.IndexOf('=');
+            if ((equals > 0 && line[..equals].Trim().Equals("TestItemRow", StringComparison.OrdinalIgnoreCase)) ||
+                line is "; Optional hierarchical name rows; empty keeps TestItemRow." or
+                    "; Multiple name rows, joined from top to bottom; empty keeps TestItemRow.")
+                lines.RemoveAt(i--);
+        }
+        PatchValue(lines, "Layout", "TestItemRows", string.Join(",", rows));
+        return string.Join(ending, lines);
     }
 
     private static void PatchValue(List<string> lines, string section, string key, string value)
@@ -106,10 +118,7 @@ internal static class IniLayoutEditor
             }
             if (current.Equals(section, StringComparison.OrdinalIgnoreCase) && line.Length > 0)
                 sectionEnd = i + 1;
-            if (line.Length == 0 || line[0] is ';' or '#' ||
-                current.Equals("SBinDescriptions", StringComparison.OrdinalIgnoreCase) ||
-                current.Equals("SBinCategories", StringComparison.OrdinalIgnoreCase) ||
-                current.Equals("ProgramCompatibility", StringComparison.OrdinalIgnoreCase)) continue;
+            if (line.Length == 0 || line[0] is ';' or '#' || ConfigLoader.IsNamedSection(current)) continue;
             int equals = line.IndexOf('=');
             // The last occurrence also wins in legacy files with keys outside a section.
             if (equals > 0 && line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Globalization;
+using SemiconductorCsvAnalyzer.Controls;
 using SemiconductorCsvAnalyzer.Models;
 using SemiconductorCsvAnalyzer.Services;
 
@@ -348,18 +349,13 @@ public partial class MainWindow
         TxtStatus.Text = $"已{(select ? "关注" : "取消关注")}当前筛选内的 {focuses.Length} 个测试项";
     }
 
-    private void ShowSerialNumberNotice(CsvParseResult data)
+    private static void PostImportNotices(CsvParseResult data)
     {
-        if (data.ImportWarning.Length > 0)
-            MessageBox.Show(this, data.ImportWarning, "导入警告：已保留可读数据", MessageBoxButton.OK, MessageBoxImage.Warning);
-        if (!string.IsNullOrWhiteSpace(data.SerialNumberNotice))
-            MessageBox.Show(this, data.SerialNumberNotice, "Run 序列号已自动生成", MessageBoxButton.OK, MessageBoxImage.Information);
-        ShowRetestIdentityNotice(data);
+        WindowMessages.Current.Add(MessageKind.Warning, "导入警告：已保留可读数据", data.ImportWarning);
+        WindowMessages.Current.Add(MessageKind.Message, "Run 序列号已自动生成", data.SerialNumberNotice);
+        PostRetestIdentityNotice(data);
     }
 
-    private void ShowRetestIdentityNotice(CsvParseResult data)
-    {
-        if (data.RetestIdentityNotice.Length > 0)
-            MessageBox.Show(this, data.RetestIdentityNotice, "FT UUID 读取提示", MessageBoxButton.OK, MessageBoxImage.Information);
-    }
+    private static void PostRetestIdentityNotice(CsvParseResult data) =>
+        WindowMessages.Current.Add(MessageKind.Message, "FT UUID 读取提示", data.RetestIdentityNotice);
 }

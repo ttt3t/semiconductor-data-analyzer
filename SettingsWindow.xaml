@@ -230,8 +230,7 @@
                         <GroupBox Grid.Column="2" Header="识别后的 INI（可编辑）" BorderBrush="{StaticResource BorderSoft}">
                             <TextBox x:Name="TxtDetectedCsvIni" FontFamily="Consolas" FontSize="12" AcceptsReturn="True" AcceptsTab="True"
                                      TextChanged="DetectedCsvIni_Changed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                     TextWrapping="NoWrap" SpellCheck.IsEnabled="False" Padding="8"
-                                     ToolTip="TestItemRows=1,2 指定多行名称；TestItemColumns 可指定测项列；SkipRepeatedHeaders 控制跳过重复表头。"/>
+                                     TextWrapping="NoWrap" SpellCheck.IsEnabled="False" Padding="8"/>
                         </GroupBox>
                     </Grid>
                 </Grid>

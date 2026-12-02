@@ -23,7 +23,6 @@ S1,0,0,1,1,1,W1,1,2,0.1,0.2
 
 ```ini
 [Layout]
-TestItemRow=1
 TestItemRows=1,2
 TestItemColumns=
 SkipRepeatedHeaders=true
@@ -39,7 +38,9 @@ TestItemStartColumn=8
 
 测项名称为 `Power / Vdd`、`Power / Vss`、`Analog / Leak`、`Analog / Offset`。上层空白单元格按横向合并的含义向右延续；上层本列有显式名称、下层空白时保留该名称。完全没有显式名称的列不会因继承父分组而创建虚假的测项。
 
-`TestItemRows` 为空时使用旧版 `TestItemRow`。`TestItemColumns` 为空时，从 `TestItemStartColumn` 开始读取；有结果、时间等非测量列穿插时，可用 `TestItemColumns=8,9,12` 指定需要的列。已映射的身份列不作为测项。
+只有一行名称时填写其行号，例如 `TestItemRows=2`。旧 INI 缺少 `TestItemRows` 或此项为空时，读取 `TestItemRow`。生成和保存的 INI 统一使用 `TestItemRows`。
+
+`TestItemColumns` 为空时，从 `TestItemStartColumn` 开始读取；有结果、时间等非测量列穿插时，可用 `TestItemColumns=8,9,12` 指定需要的列。已映射的身份列不作为测项。
 
 ## 重复表头与换行
 

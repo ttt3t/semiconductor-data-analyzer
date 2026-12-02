@@ -21,7 +21,7 @@ public static class ConfigLoader
         var config = new AnalyzerConfig { ConfigFileName = fileName, SerialNumberColumn = 0 };
         var lines = text.Split('\n');
 
-        string? currentSection = null;
+        string? currentSection = null, legacyNameRow = null;
 
         foreach (var raw in lines)
         {
@@ -40,13 +40,26 @@ public static class ConfigLoader
 
             var key = line[..eq].Trim();
             var value = line[(eq + 1)..].Trim();
+            if (key.Equals("TestItemRow", StringComparison.OrdinalIgnoreCase) && !IsNamedSection(currentSection))
+            {
+                legacyNameRow = value;
+                continue;
+            }
             Apply(config, currentSection, key, value);
         }
 
+        if (config.TestItemRows.Count == 0)
+            config.TestItemRows.Add(legacyNameRow == null ? config.TestItemRow : ParsePositiveInt("TestItemRow", legacyNameRow));
+        config.TestItemRow = config.TestItemRows[0];
         Validate(config);
-        config.IniText = text;
+        config.IniText = IniLayoutEditor.NormalizeNameRows(text, config.TestItemRows);
         return config;
     }
+
+    internal static bool IsNamedSection(string? section) =>
+        string.Equals(section, "SBinDescriptions", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(section, "SBinCategories", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(section, "ProgramCompatibility", StringComparison.OrdinalIgnoreCase);
 
     private static void Apply(AnalyzerConfig c, string? section, string key, string value)
     {
@@ -79,7 +92,6 @@ public static class ConfigLoader
                 break;
             case "HASQUOTEDFIELDS": c.HasQuotedFields = ParseBool(value); break;
 
-            case "TESTITEMROW": c.TestItemRow = ParsePositiveInt(key, value); break;
             case "TESTITEMROWS": c.TestItemRows = List(value).Select(v => ParsePositiveInt(key, v)).Distinct().Order().ToList(); break;
             case "TESTITEMCOLUMNS": c.TestItemColumns = List(value).Select(v => ParsePositiveInt(key, v)).Distinct().Order().ToList(); break;
             case "SKIPREPEATEDHEADERS": c.SkipRepeatedHeaders = ParseBool(value); break;
@@ -176,10 +188,9 @@ public static class ConfigLoader
             foreach (string bin in category.Value)
                 if (!assigned.Add(BinStatisticsService.NormalizeBin(bin)))
                     throw new InvalidDataException($"SBIN“{bin}”重复归类；每个 SBIN 只能属于一个分类。");
-        int maxHeaderRow = Math.Max(c.TestItemRow,
+        int maxHeaderRow = Math.Max(CsvText.NameRows(c)[^1],
             Math.Max(c.LowLimitRow, Math.Max(c.HighLimitRow,
             Math.Max(c.UnitRow, Math.Max(c.TestNumberRow, Math.Max(c.SBinRow, c.HBinRow))))));
-        if (c.TestItemRows.Count > 0) maxHeaderRow = Math.Max(maxHeaderRow, c.TestItemRows.Max());
 
         if (c.DataStartRow <= maxHeaderRow)
             throw new InvalidDataException("DataStartRow 必须大于所有阈值/名称行");
@@ -222,12 +233,12 @@ public static class ConfigLoader
     }
 
     public static bool CsvDefinitionChanged(AnalyzerConfig a, AnalyzerConfig b) =>
-        !a.TestItemRows.SequenceEqual(b.TestItemRows) || !a.TestItemColumns.SequenceEqual(b.TestItemColumns) || a.SkipRepeatedHeaders != b.SkipRepeatedHeaders ||
+        !CsvText.NameRows(a).SequenceEqual(CsvText.NameRows(b)) || !a.TestItemColumns.SequenceEqual(b.TestItemColumns) || a.SkipRepeatedHeaders != b.SkipRepeatedHeaders ||
         a.WaferColumn != b.WaferColumn ||
         (a.EncodingName, a.Delimiter, a.HasQuotedFields) != (b.EncodingName, b.Delimiter, b.HasQuotedFields) ||
-        (a.TestItemRow, a.LowLimitRow, a.HighLimitRow, a.UnitRow, a.TestNumberRow, a.SBinRow, a.HBinRow,
+        (a.LowLimitRow, a.HighLimitRow, a.UnitRow, a.TestNumberRow, a.SBinRow, a.HBinRow,
          a.DataStartRow, a.TestItemStartColumn) !=
-        (b.TestItemRow, b.LowLimitRow, b.HighLimitRow, b.UnitRow, b.TestNumberRow, b.SBinRow, b.HBinRow,
+        (b.LowLimitRow, b.HighLimitRow, b.UnitRow, b.TestNumberRow, b.SBinRow, b.HBinRow,
          b.DataStartRow, b.TestItemStartColumn) ||
         (a.SerialNumberColumn, a.XColumn, a.YColumn, a.SiteColumn, a.SBinColumn, a.HBinColumn) !=
         (b.SerialNumberColumn, b.XColumn, b.YColumn, b.SiteColumn, b.SBinColumn, b.HBinColumn) ||
@@ -243,10 +254,7 @@ public static class ConfigLoader
             HasQuotedFields={c.HasQuotedFields}
 
             [Layout]
-            TestItemRow={c.TestItemRow}
-            ; Multiple name rows, joined from top to bottom; empty keeps TestItemRow.
-            TestItemRows={string.Join(",", c.TestItemRows)}
-            ; Optional explicit measurement columns; empty reads from TestItemStartColumn.
+            TestItemRows={string.Join(",", CsvText.NameRows(c))}
             TestItemColumns={string.Join(",", c.TestItemColumns)}
             SkipRepeatedHeaders={c.SkipRepeatedHeaders}
             LowLimitRow={c.LowLimitRow}
@@ -348,7 +356,7 @@ public static class ConfigLoader
 
     internal static void SaveText(string path, string text)
     {
-        Parse(text); // Validate exactly what will be read back before replacing a file.
-        AtomicFile.WriteAllText(path, text, new UTF8Encoding(false));
+        string normalized = Parse(text).IniText!;
+        AtomicFile.WriteAllText(path, normalized, new UTF8Encoding(false));
     }
 }

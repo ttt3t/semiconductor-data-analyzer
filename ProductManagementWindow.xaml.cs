@@ -44,7 +44,12 @@ public partial class ProductManagementWindow : Window
             Application.Current.Windows.OfType<MainWindow>().All(w => w.CanReclaimMemory));
         Loaded += (_, _) => _memoryReclaimer.RequestStartup();
         try { _store = store ?? new ProductCatalogStore(); RefreshProducts(); }
-        catch (Exception ex) { BtnAddProduct.IsEnabled = false; TxtNotice.Text = "产品目录未能读取：" + ex.Message + "。仍可使用独立分析器。"; }
+        catch (Exception ex)
+        {
+            BtnAddProduct.IsEnabled = false;
+            TxtStatus.Text = "产品目录未能读取";
+            WindowMessages.Current.Add(MessageKind.Errors, "产品目录未能读取", ex.Message);
+        }
         var layout = new WindowLayoutPersistence(this, "ProductManagement");
         layout.TrackTable("Files", DgFiles); layout.TrackTable("Yields", DgYields);
         Closed += (_, _) =>
@@ -288,6 +293,8 @@ public partial class ProductManagementWindow : Window
         _store.Save(catalog); RefreshProducts(product.Id);
     }
     private void Standalone_Click(object sender, RoutedEventArgs e) => new MainWindow().Show();
+    private void About_Click(object sender, RoutedEventArgs e) => IndependentWindow.Show(new AboutWindow());
+    private void MessageCenter_Click(object sender, RoutedEventArgs e) => MessageCenterWindow.ShowFor(this);
     private void DeleteProduct_Click(object sender, RoutedEventArgs e)
     {
         if (_product == null || _store == null || _busy) return;
@@ -413,7 +420,7 @@ public partial class ProductManagementWindow : Window
             if (!_closed)
             {
                 TxtStatus.Text = "打开失败：" + ex.Message;
-                MessageBox.Show(this, OpenFailureReport.Describe(ex, paths), "数据打开失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                WindowMessages.Current.Add(MessageKind.Errors, "数据打开失败", OpenFailureReport.Describe(ex, paths));
             }
             window?.Close();
         }
