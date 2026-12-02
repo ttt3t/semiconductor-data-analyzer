@@ -127,11 +127,12 @@ static class Probe
         grid.SelectedItem = row;
         for (int attempt = 0; attempt < 2; attempt++)
         {
+            var existingAnalyzers = app.Windows.OfType<MainWindow>().ToHashSet();
             var container = Row(grid, row);
             Call(window, "OpenYield_Click", Menu(container), new RoutedEventArgs());
             container.ContextMenu.IsOpen = false;
-            Until(() => !(bool)Field(window, "_busy")! && app.Windows.OfType<MainWindow>().Any());
-            var analyzer = app.Windows.OfType<MainWindow>().Single();
+            Until(() => !(bool)Field(window, "_busy")! && app.Windows.OfType<MainWindow>().Any(analyzer => !existingAnalyzers.Contains(analyzer)));
+            var analyzer = app.Windows.OfType<MainWindow>().Single(analyzer => !existingAnalyzers.Contains(analyzer));
             Check(((CsvParseResult)Field(analyzer, "_data")!).Records.Single().SerialNumber == "1" &&
                 store.Catalog.Revision == revision && store.Catalog.Products.Single().Snapshot!.CalculatedUtc == snapshot.CalculatedUtc,
                 "opening a linked row reads only its source and keeps the product snapshot on attempt " + (attempt + 1));
