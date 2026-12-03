@@ -7,7 +7,7 @@ public sealed class UiPreferences
     public bool ShowColumnFilters { get; set; } = true;
     public bool AlternateRows { get; set; } = true;
     public RunSelectionMode RunSelection { get; set; } = RunSelectionMode.SerialNumber;
-    public StdfImportMode DefaultStdfMode { get; set; } = StdfImportMode.Standard;
+    public StdfImportMode DefaultStdfMode { get; set; } = StdfImportMode.Advantest93K;
 
     public UiPreferences Clone() => (UiPreferences)MemberwiseClone();
 }

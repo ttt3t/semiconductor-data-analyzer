@@ -71,9 +71,31 @@
         </StackPanel>
         <TabControl x:Name="SettingsTabs"
                     BorderBrush="{StaticResource BorderSoft}" Background="{StaticResource SurfaceBrush}">
-            <TabItem x:Name="AnalysisTab" Header="统计与绘图">
+            <TabItem x:Name="AnalysisTab" Header="统计与界面">
                 <ScrollViewer TextElement.Foreground="{StaticResource TextPrimary}" TextElement.FontWeight="Normal" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="24">
+                        <StackPanel x:Name="PreferencesPanel">
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="210"/></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <TextBlock Text="STDF 读取模式" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="DefaultStdfMode" Grid.Column="1" Padding="8,6" AutomationProperties.Name="STDF 读取模式">
+                                    <ComboBoxItem Content="普通模式"/>
+                                    <ComboBoxItem Content="93k 模式"/>
+                                </ComboBox>
+                                <TextBlock Grid.Row="1" Text="Run 选取方式" VerticalAlignment="Center" Margin="0,10,0,0"/>
+                                <ComboBox x:Name="RunSelection" Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" Padding="8,6" AutomationProperties.Name="Run 选取方式">
+                                    <ComboBoxItem Content="序列号"/>
+                                    <ComboBoxItem Content="晶圆 + X/Y 坐标"/>
+                                </ComboBox>
+                            </Grid>
+                            <WrapPanel>
+                                <CheckBox x:Name="ChkCompactTable" Content="紧凑行高" Margin="0,0,28,0"/>
+                                <CheckBox x:Name="ChkShowColumnFilters" Content="显示表头的关键字筛选输入框" Margin="0,0,28,0"/>
+                                <CheckBox x:Name="ChkAlternateRows" Content="显示交替行底色" Margin="0"/>
+                            </WrapPanel>
+                            <Border Height="1" Background="{StaticResource BorderSoft}" Margin="0,22"/>
+                        </StackPanel>
                         <TextBlock Text="稳健统计" Style="{StaticResource SectionTitle}"/>
                         <CheckBox x:Name="ChkRemoveOutliers" Content="计算 Robust Mean / Sigma 时剔除离群点" IsChecked="True"
                                   Checked="AnalysisControlChanged" Unchecked="AnalysisControlChanged"/>
@@ -179,25 +201,6 @@
             <TabItem x:Name="IniDisplayTab" Header="显示与原始值"/>
             <TabItem x:Name="CsvFormatTab" Header="CSV 识别">
                 <local:CsvFormatView x:Name="CsvFormat"/>
-            </TabItem>
-            <TabItem x:Name="PreferencesTab" Header="界面与习惯">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="24" HorizontalAlignment="Left" Width="300">
-                        <CheckBox x:Name="ChkCompactTable" Content="紧凑行高"/>
-                        <CheckBox x:Name="ChkShowColumnFilters" Content="显示表头的关键字筛选输入框"/>
-                        <CheckBox x:Name="ChkAlternateRows" Content="显示交替行底色"/>
-                        <TextBlock Text="Run 选取方式" Margin="0,6,0,6"/>
-                        <ComboBox x:Name="RunSelection" AutomationProperties.Name="Run 选取方式">
-                            <ComboBoxItem Content="序列号"/>
-                            <ComboBoxItem Content="晶圆 + X/Y 坐标"/>
-                        </ComboBox>
-                        <TextBlock Text="STDF 默认模式" Margin="0,16,0,6"/>
-                        <ComboBox x:Name="DefaultStdfMode" AutomationProperties.Name="STDF 默认模式">
-                            <ComboBoxItem Content="普通模式"/>
-                            <ComboBoxItem Content="93k 模式"/>
-                        </ComboBox>
-                    </StackPanel>
-                </ScrollViewer>
             </TabItem>
         </TabControl>
     </DockPanel>

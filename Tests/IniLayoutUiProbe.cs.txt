@@ -132,6 +132,40 @@ static class Probe
     static Border Badge(Window window) => Descendants<Border>(View<Button>(window, "MessageCenterButton"))
         .Single(border => border.Name == "UnreadBadge");
 
+    static void CheckAnalysisPreferences(string folder)
+    {
+        string path = Path.Combine(folder, "analysis-ui.json");
+        var preferences = new UiPreferencesService(path);
+        Check(preferences.Value.DefaultStdfMode == StdfImportMode.Advantest93K, "93k is the default for a new installation");
+        File.WriteAllText(path, "{\"CompactTable\":false}");
+        preferences = new UiPreferencesService(path);
+        Check(preferences.Value.DefaultStdfMode == StdfImportMode.Advantest93K && !preferences.Value.CompactTable,
+            "older preferences without a mode inherit 93k and retain other choices");
+
+        int analyses = 0;
+        var settings = new SettingsWindow(ConfigLoader.Parse(Ini), _ => { analyses++; return Task.CompletedTask; }, uiPreferences: preferences);
+        settings.Show(); Pump();
+        var tabs = View<TabControl>(settings, "SettingsTabs");
+        var analysis = (TabItem)tabs.SelectedItem;
+        var panel = (StackPanel)((ScrollViewer)analysis.Content).Content;
+        var mode = View<ComboBox>(settings, "DefaultStdfMode");
+        Check((string)analysis.Header == "统计与界面" && View<StackPanel>(settings, "PreferencesPanel") == panel.Children[0] &&
+            Grid.GetRow(mode) == 0 && (string)((ComboBoxItem)mode.SelectedItem).Content == "93k 模式" &&
+            !tabs.Items.OfType<TabItem>().Any(tab => (string)tab.Header == "界面与习惯"),
+            "the merged settings tab starts with the 93k import selection");
+
+        mode.SelectedIndex = 0;
+        View<ComboBox>(settings, "RunSelection").SelectedIndex = 1;
+        View<CheckBox>(settings, "ChkCompactTable").IsChecked = true;
+        View<CheckBox>(settings, "ChkShowColumnFilters").IsChecked = false;
+        View<CheckBox>(settings, "ChkAlternateRows").IsChecked = false;
+        CloseSettings(settings, "保存");
+        var saved = new UiPreferencesService(path).Value;
+        Check(saved.DefaultStdfMode == StdfImportMode.Standard && saved.RunSelection == RunSelectionMode.WaferCoordinates &&
+            saved.CompactTable && !saved.ShowColumnFilters && !saved.AlternateRows && analyses == 0,
+            "all moved preferences can be saved without recalculating analysis and an explicit standard mode persists");
+    }
+
     static void CheckLinkedSettings(string folder, string csv, string standalone)
     {
         var store = new ProductCatalogStore(Path.Combine(folder, "linked-catalog.json"));
@@ -290,6 +324,7 @@ static class Probe
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!
                 .SetValue(null, Path.Combine(folder, "user"));
+            CheckAnalysisPreferences(folder);
             string csv = Path.Combine(folder, "first.csv"), xlsx = Path.Combine(folder, "second.xlsx");
             File.WriteAllText(csv, "SN,X,Y,Site,SBIN,HBIN,Wafer,Voltage,AltSite\nfirst,1,0,1,1,1,W1,1.5,7\n");
             using (var workbook = new XLWorkbook())
@@ -373,8 +408,11 @@ static class Probe
                 Field<CsvParseResult>(main, "_data").Records.Select(record => record.Site).SequenceEqual(new[] { "7", "8" }) &&
                 File.ReadAllText(AppSettings.LastConfigCopyPath) == standalone, "managed analysis reparses the selected source and retains the other source and standalone INI");
 
-            var product = new ManagedProduct { ConfigText = Ini };
+            var product = new ManagedProduct { ConfigText = Ini, Flow = new() { new ProductTestStage() } };
             var registration = new ManagedImportWindow(product, Array.Empty<string>(), selectedSources: sources);
+            Check(View<RadioButton>(registration, "Mode93K").IsChecked ==
+                (UiPreferencesService.Current.Value.DefaultStdfMode == StdfImportMode.Advantest93K),
+                "new registrations use the STDF mode from interface preferences");
             registration.Show(); Pump();
             var manageGrid = View<DataGrid>(registration, "DgFiles");
             manageGrid.SelectedIndex = 1;
@@ -389,6 +427,11 @@ static class Probe
                 ConfigLoader.Parse(registration.Files[1].ConfigText).SiteColumn == 9 && registration.Files[1].Worksheet == "Imported",
                 "registration sync prepares a layout override only for the selected record");
             registration.Close();
+            var previous = new ManagedDataFile { FilePath = csv, StageId = product.Flow[0].Id, StdfMode = StdfImportMode.Standard };
+            var existingRegistration = new ManagedImportWindow(product, Array.Empty<string>(), existing: previous);
+            Check(View<RadioButton>(existingRegistration, "StandardMode").IsChecked == true,
+                "editing an existing standard-mode registration selects standard explicitly");
+            existingRegistration.Close();
 
             var ftStage = new ProductTestStage { Kind = "FT", Name = "终测" };
             product.Flow.Add(ftStage);

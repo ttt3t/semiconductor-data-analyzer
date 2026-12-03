@@ -60,7 +60,7 @@ public partial class SettingsWindow : Window
         if (productDefaults)
         {
             Title = "产品默认解析配置";
-            PreferencesTab.Visibility = Visibility.Collapsed;
+            PreferencesPanel.Visibility = Visibility.Collapsed;
         }
         ShowConfig(config);
         ShowPreferences(_savedPreferences);

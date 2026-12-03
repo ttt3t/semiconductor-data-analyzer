@@ -35,12 +35,13 @@ public partial class ManagedImportWindow : Window
         _commonLot = Files.FirstOrDefault()?.Lot ?? ""; TxtLot.Text = _commonLot;
         SpecifiedMode.IsChecked = specified; SpecifiedMode_Changed(this, new RoutedEventArgs());
         TxtBasis.Text = "当前良品口径：" + (product.IncludePartialPass ? "Pass + PartialPass" : "Pass");
-        Mode93K.IsChecked = UiPreferencesService.Current.Value.DefaultStdfMode == StdfImportMode.Advantest93K;
+        bool use93K = (existing?.StdfMode ?? UiPreferencesService.Current.Value.DefaultStdfMode) == StdfImportMode.Advantest93K;
+        Mode93K.IsChecked = use93K;
+        StandardMode.IsChecked = !use93K;
         if (existing != null)
         {
             StageList.SelectedItem = StageList.Items.OfType<ProductTestStage>().FirstOrDefault(s => s.Id == existing.StageId);
             TxtOrigin.Text = existing.SpecifiedOrigin;
-            Mode93K.IsChecked = existing.StdfMode == StdfImportMode.Advantest93K;
         }
         DgFiles.SelectedIndex = 0;
         RefreshConfigName();
