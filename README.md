@@ -1,6 +1,6 @@
 # Semiconductor Data Analyzer
 
-**CSV Analyzer V2.0.27 · GYF**
+**CSV Analyzer V2.1.0 · GYF**
 
 A Windows desktop application for semiconductor CSV / STDF test-data analysis, built with .NET 8 and WPF.
 
@@ -8,9 +8,9 @@ A Windows desktop application for semiconductor CSV / STDF test-data analysis, b
 
 ## 产品数据管理入口（当前源码）
 
-启动后先进入产品管理界面，也可一键打开原有独立分析器。创建产品时定义 CP / FT Testflow、温度、必测步骤、HBIN 良品归类和 FT UUID Test Num；登记散落在不同目录的数据文件并按产品、批次、晶圆管理，原文件不复制。
+启动后先进入产品管理界面，也可一键打开原有独立分析器。创建产品时定义 CP / FT Testflow、温度、必测步骤、HBIN 良品归类，FT UUID Test Num 可选填；登记散落在不同目录的数据文件并按产品、批次、晶圆管理，原文件不复制。
 
-- CP 按批次 + 晶圆 + XY、FT 按批次 + eFuse / OTP UUID 匹配跨温度芯片；分温度良率和综合良率分别展示。
+- CP 按批次 + 晶圆 + XY、FT 按批次 + eFuse / OTP UUID 匹配跨温度芯片。未配置 UUID 时，FT 按批次 + 原始 SN 匹配。分温度良率和综合良率分别展示。
 - 综合以必测步骤芯片的并集为分母，全部通过才算良品；缺温、缺 HBIN 与身份缺失明确区分，不相乘各阶段良率。
 - 支持自动解析计算，或指定物理分 Bin 的良率（总数＋良品数，或只有百分比）；可独立登记物理测得的综合良率。只有各温度汇总率时不推算联合良率，缺少样本数时不虚构加权合计。
 - 提供晶圆 / 批次 / 月 / 年四种口径、表头关键字与右键勾选筛选、良率与分类趋势、源文件重新定位和后台重算；支持管理报告 XLSX 与 PNG 导出。单温度步骤的良率明细隐藏重复综合行。
@@ -28,6 +28,12 @@ A Windows desktop application for semiconductor CSV / STDF test-data analysis, b
 - 良率明细“打开所在位置”按目录去重，每次最多请求 5 个窗口，超出部分在状态栏提示；文件存在性检查在后台进行，可取消。
 
 只启动独立分析器可使用 `SemiconductorCsvAnalyzer.exe --analyzer`。详细口径见 [使用手册](Docs/UserGuide.md)。
+
+## V2.1.0 更新
+
+- 设置集中到标签页，可直接调整文件布局、芯片身份与复测、Bin 规则、CSV 识别、界面习惯与绘图参数。CSV / Excel 仍可预览前 50 行和前 50 列来拖选行列。关闭已修改的设置时，可选择保存或放弃更改。
+- 产品默认解析配置共用设置页。通过数据管理打开已登记数据时，保存分析配置会同步到该产品。产品 INI 可一并导入和导出产品规则及 Testflow。
+- FT 登记的 UUID Test Num 可留空，此时使用批次与原始 SN 匹配同一芯片。原始 SN 缺失的记录独立保留。
 
 ## V2.0.27 更新
 
@@ -191,7 +197,7 @@ Fail 芯片 XLSX 拆为“Fail 芯片”和“复测良品芯片”两个工作�
 - **BIN Map**：图例单项勾选或点击列头全选 / 取消；未勾选以灰色显示，统计不变。INI 判为 Pass 的 BIN 使用绿色，其他 BIN 的 50 色配色避开灰色和绿色系，报告颜色一致。
 - **热力图与 Run**：自定义蓝 / 绿 / 红色标，多晶圆统一范围；Run 可按序列号或晶圆 + X/Y 定位。
 
-当前源码版本为 V2.0.9；已发布的运行包版本以 Releases 页面为准。详细操作和统计口径见 [使用手册](Docs/UserGuide.md)。
+详细操作和统计口径见 [使用手册](Docs/UserGuide.md)。
 ## 功能
 
 - **CSV / STDF 导入**：首次即可多选文件，并选择晶圆关系、测项匹配及限值来源；设置中可按按钮手动识别 CSV 格式、预览 / 编辑并另存 INI，支持多行名称、重复表头和引号内换行，旧配置兼容。读取 STDF V4 的 PTR、MPR、FTR，支持大小端及 `.std.gz` / `.stdf.gz`；93k 模式优先使用 TSR 的完整测项名称。详见 [CSV 格式说明](Docs/CSVFormats.md)。
@@ -211,7 +217,7 @@ Fail 芯片 XLSX 拆为“Fail 芯片”和“复测良品芯片”两个工作�
 
 ## 下载运行
 
-从 [V2.0.27 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.0.27) 下载 Windows x64 单 EXE ZIP。自带运行时版解压即可运行，依赖框架版需要 [.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0)。每个 ZIP 只包含一个 `SemiconductorCsvAnalyzer.exe`。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。
+从 [V2.1.0 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.0) 下载 Windows x64 单 EXE ZIP。自带运行时版解压即可运行，依赖框架版需要 [.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0)。每个 ZIP 只包含一个 `SemiconductorCsvAnalyzer.exe`。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。
 
 ## 开发与运行
 

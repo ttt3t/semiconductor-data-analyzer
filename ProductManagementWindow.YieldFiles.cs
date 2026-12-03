@@ -86,10 +86,9 @@ public partial class ProductManagementWindow
             foreach (var sources in groups)
             {
                 if (_closed || version != _version || _product?.Id != product.Id) break;
-                var config = ConfigLoader.Parse(sources[0].ConfigText, product.Name + ".ini");
                 opening = new MainWindow();
                 opening.Show();
-                await opening.OpenManagedFilesAsync(sources, config, product.RetestMode);
+                await opening.OpenProductAnalysisAsync(sources, LinkConfiguration(product.Id));
                 opening = null;
             }
             if (!_closed && version == _version) TxtStatus.Text = $"已打开所选 {rows.Length} 行关联的 {paths.Length} 条源文件登记，共 {groups.Length} 个分析窗口（同一步骤内合并）。";

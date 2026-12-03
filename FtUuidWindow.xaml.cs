@@ -49,7 +49,12 @@ public partial class FtUuidWindow : Window
     }
     private void Apply_Click(object sender, RoutedEventArgs e)
     {
-        try { TestNumbers = ReadDefinition().Recipe; IndependentWindow.Accept(this); }
+        try
+        {
+            var numbers = RetestIdentityService.ParseTestNumbers(TxtNumbers.Text);
+            TestNumbers = numbers.Count == 0 ? "" : ReadDefinition().Recipe;
+            IndependentWindow.Accept(this);
+        }
         catch (Exception ex) { TxtNotice.Text = ex.Message; }
     }
 }

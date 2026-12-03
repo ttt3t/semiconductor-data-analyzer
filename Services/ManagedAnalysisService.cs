@@ -42,6 +42,6 @@ public static class ManagedAnalysisService
             i == 0 ? null : new(false, "", product.TestItemMatch != ManagedTestItemMatch.Name, product.MergeUseNewLimits,
                 PreserveWaferNames: true, AutoMatch: product.TestItemMatch == ManagedTestItemMatch.Auto), file.StdfMode,
             ConfigLoader.Serialize(ProductYieldService.FileConfig(product, file)), file.WaferOverride, file.Lot, multipleLots,
-            file.ArchiveEntry, file.Worksheet)).ToArray();
+            file.ArchiveEntry, file.Worksheet, file.Id)).ToArray();
     }
 }

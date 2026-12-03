@@ -130,6 +130,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _closing = true;
+            DetachManagedConfiguration();
             CloseValueFilter();
             _detailVersion++;
             _detailTimer.Stop();
@@ -235,70 +236,116 @@ public partial class MainWindow : Window
     private void BtnSettings_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy) return;
-        var source = _data;
-        var originalConfig = _config;
-        IndependentWindow.Show(new SettingsWindow(_config,
-            config => { EnsureWindowSource(source); return ApplySettings(config); },
-            path => { EnsureWindowSource(source); return OpenCsvAsync(path); },
-            _recentFiles, _uiPreferences, source, CancelOperation, _currentCsvPath,
-            () => { if (!_closing) { _windowPreferences = _uiPreferences.Value; ApplyUiPreferences(); } },
-            _windowPreferences,
-            (config, layoutSource) =>
+        try
+        {
+            var source = _data;
+            var originalConfig = _config;
+            var link = _managedConfiguration;
+            var product = link?.Read();
+            var settings = product == null ? _config : ManagedAnalysisConfiguration.SettingsConfig(product, _sources);
+            async Task ApplyDraft(AnalyzerConfig config, IReadOnlyDictionary<int, string> overrides)
             {
                 EnsureWindowSource(source);
                 if (!ReferenceEquals(_config, originalConfig))
                     throw new InvalidOperationException("当前分析配置已更新，请重新打开设置。");
-                return ApplySettingsCore(config, layoutSource, fromLayout: true);
-            }, _sources.ToArray()));
+                await ApplySettingsCore(config, overrides, link, product);
+                source = _data;
+                originalConfig = _config;
+                product = link?.Read();
+            }
+            IndependentWindow.Show(new SettingsWindow(settings,
+                config => ApplyDraft(config, new Dictionary<int, string>()),
+                path => { EnsureWindowSource(source); return OpenCsvAsync(path); },
+                _recentFiles, _uiPreferences, source, CancelOperation, _currentCsvPath,
+                () => { if (!_closing) { _windowPreferences = _uiPreferences.Value; ApplyUiPreferences(); } },
+                _windowPreferences, ApplyDraft, _sources.ToArray(), fixedTestMode: link != null,
+                managedTestMode: link == null ? null : _config.TestMode));
+        }
+        catch (Exception ex) { TxtStatus.Text = "打开设置失败：" + ex.Message; }
     }
 
     private Task ApplySettings(AnalyzerConfig config) => ApplySettingsCore(config);
 
-    private async Task ApplySettingsCore(AnalyzerConfig config, int? layoutSource = null, bool fromLayout = false)
+    private Task ApplySettingsCore(AnalyzerConfig config, IReadOnlyDictionary<int, string>? overrides = null,
+        ManagedAnalysisConfiguration? link = null, ManagedProduct? original = null)
     {
-        List<CsvImportSource>? editedSources = null;
-        bool sessionOnly = fromLayout && _managedConfigLoaded;
-        bool definitionChanged;
-        if (layoutSource is int index)
+        if (link != null && original != null)
         {
-            var selected = _sources[index];
-            definitionChanged = ConfigLoader.CsvDefinitionChanged(ConfigLoader.Parse(selected.ConfigText), config);
-            editedSources = _sources.ToList();
-            editedSources[index] = selected with { ConfigText = config.IniText ?? ConfigLoader.Serialize(config) };
-            config = _config;
+            if (!ReferenceEquals(link, _managedConfiguration) || ManagedAnalysisConfiguration.Key(link.Read()) != ManagedAnalysisConfiguration.Key(original))
+                throw new InvalidOperationException("产品配置已更新，请重新打开设置。");
+            var product = ManagedAnalysisConfiguration.Edit(original, config, _sources, overrides ?? new Dictionary<int, string>());
+            return ApplyLinkedConfigurationAsync(link, product, original);
         }
-        else definitionChanged = ConfigLoader.CsvDefinitionChanged(_config, config);
-        bool reload = !string.IsNullOrEmpty(_currentCsvPath) && definitionChanged;
+
+        var sources = _sources.ToList();
+        if (overrides != null)
+            foreach (var (index, text) in overrides)
+                sources[index] = sources[index] with { ConfigText = text };
+        bool standalone = !_managedConfigLoaded;
+        return CommitSettingsAsync(config, sources, _retestMode, standalone, null);
+    }
+
+    private async Task CommitSettingsAsync(AnalyzerConfig config, List<CsvImportSource> sources,
+        RetestMode mode, bool standalone, Action? commit)
+    {
+        bool reload = !string.IsNullOrEmpty(_currentCsvPath) &&
+            (SourceDefinitionsChanged(_sources, sources, _config, config)
+             || (_sources.Count == 0 && ConfigLoader.CsvDefinitionChanged(_config, config)));
         async Task ApplyAsync()
         {
-            var sources = editedSources ?? _sources;
             var data = reload ? await ReadImportAsync(() => sources.Count > 0
                 ? DatasetService.LoadSources(sources, config) : DataFileService.Parse(_currentCsvPath, config)) : _data;
-            var prepared = await PrepareAnalysisAsync(data, config);
-            AnalysisOperation.CheckCancellation();
-            _operationCommitting = true; BtnCancelOperation.IsEnabled = false;
-            if (!sessionOnly)
+            var oldMode = _retestMode;
+            _retestMode = mode;
+            bool committed = false;
+            try
             {
-                await Task.Run(() => AppSettings.SaveConfig(config));
-                _lastConfigPath = AppSettings.LastConfigCopyPath;
+                var prepared = await PrepareAnalysisAsync(data, config);
+                AnalysisOperation.CheckCancellation();
+                _operationCommitting = true;
+                BtnCancelOperation.IsEnabled = false;
+                commit?.Invoke();
+                if (standalone)
+                {
+                    await Task.Run(() => AppSettings.SaveConfig(config));
+                    _lastConfigPath = AppSettings.LastConfigCopyPath;
+                }
+                _sources = sources;
+                _config = config;
+                LstRetestMode.SelectedIndex = (int)mode;
+                UpdateConfigInfo();
+                CommitAnalysis(data, prepared);
+                committed = true;
+                TxtStatus.Text = reload ? "配置已保存，已重新解析并计算" : "配置已保存，已重新计算";
+                if (reload) PostImportNotices(_data);
+                else PostRetestIdentityNotice(_data);
             }
-            if (editedSources != null) _sources = editedSources;
-            _config = config;
-            UpdateConfigInfo();
-            CommitAnalysis(data, prepared);
-            TxtStatus.Text = (sessionOnly ? "已同步当前分析的解析配置，统计已重算" : "设置已保存，统计已重算")
-                + (reload ? "，数据文件已重新解析" : "");
-            if (reload) PostImportNotices(_data);
-            else PostRetestIdentityNotice(_data);
+            finally { if (!committed) _retestMode = oldMode; }
         }
         if (reload) await RunImportAsync(ApplyAsync);
         else await RunBusyAsync(ApplyAsync);
     }
 
+    private static bool SourceDefinitionsChanged(IReadOnlyList<CsvImportSource> before, IReadOnlyList<CsvImportSource> after,
+        AnalyzerConfig previous, AnalyzerConfig next)
+    {
+        if (before.Count != after.Count) return true;
+        for (int i = 0; i < before.Count; i++)
+        {
+            var a = before[i];
+            var b = after[i];
+            if (a with { ConfigText = "" } != b with { ConfigText = "" }) return true;
+            if (ConfigLoader.CsvDefinitionChanged(
+                a.ConfigText.Length == 0 ? previous : ConfigLoader.Parse(a.ConfigText),
+                b.ConfigText.Length == 0 ? next : ConfigLoader.Parse(b.ConfigText))) return true;
+        }
+        return false;
+    }
+
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.0.27 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.0 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -390,6 +437,7 @@ public partial class MainWindow : Window
             _columnValueFilters.Clear();
             UpdateValueFilterHeaders();
             CommitAnalysis(result, prepared);
+            if (_managedConfiguration != null) DetachManagedConfiguration();
             _sources = new List<CsvImportSource> { selected };
             _currentCsvPath = path;
             _currentDataName = ImportContainerService.DisplayName(selected);
@@ -728,6 +776,7 @@ public partial class MainWindow : Window
             _operationCommitting = false;
             SetBusy(false); _memoryReclaimer.Request();
             if (_closeAfterOperation) _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Close));
+            else QueueManagedRefresh();
         }
     }
 

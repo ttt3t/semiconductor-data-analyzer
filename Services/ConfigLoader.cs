@@ -35,6 +35,7 @@ public static class ConfigLoader
                 continue;
             }
 
+            if (ProductIni.IsSection(currentSection)) continue;
             var eq = line.IndexOf('=');
             if (eq <= 0) throw new InvalidDataException($"配置行格式应为 参数=值：{line}");
 
@@ -59,7 +60,8 @@ public static class ConfigLoader
     internal static bool IsNamedSection(string? section) =>
         string.Equals(section, "SBinDescriptions", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(section, "SBinCategories", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(section, "ProgramCompatibility", StringComparison.OrdinalIgnoreCase);
+        string.Equals(section, "ProgramCompatibility", StringComparison.OrdinalIgnoreCase) ||
+        ProductIni.IsSection(section);
 
     private static void Apply(AnalyzerConfig c, string? section, string key, string value)
     {
@@ -168,8 +170,6 @@ public static class ConfigLoader
 
     private static void Validate(AnalyzerConfig c)
     {
-        if (c.TestMode == TestAnalysisMode.FT && c.UuidTestNumbers.Count == 0)
-            throw new InvalidDataException("FT 模式请指定至少一个 eFuse/OTP UUID Test Num。");
         var pass = c.PassHBins.Select(BinStatisticsService.NormalizeBin).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (c.PartialPassHBins.Select(BinStatisticsService.NormalizeBin).Any(pass.Contains))
             throw new InvalidDataException("PassHBins 与 PartialPassHBins 不允许重叠。");

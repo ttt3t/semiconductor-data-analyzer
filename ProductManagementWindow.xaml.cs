@@ -97,7 +97,9 @@ public partial class ProductManagementWindow : Window
         CategoryStages.SelectedItem = binStages.FirstOrDefault(s => s.Id == previousBinStage) ?? binStages.FirstOrDefault();
         DefectStages.ItemsSource = product?.Flow; DefectStages.SelectedIndex = product?.Flow.Count > 0 ? 0 : -1;
         _refreshing = false;
-        TxtRules.Text = product == null ? "" : $"良品口径：{(product.IncludePartialPass ? "Pass + PartialPass" : "Pass")}；复测：{(product.PreferGoodRetest ? "良品优先（无良品取末次）" : product.RetestMode == RetestMode.Last ? "保留末次整条记录" : "保留首测整条记录")}。CP：批次 + 晶圆 + XY；FT：批次 + UUID（Test Num {product.UuidTestNumbers}）。综合分母为必测温度芯片并集，缺温/身份缺失显示未完成。文件登记顺序决定同温跨文件复测的先后。";
+        string ftIdentity = string.IsNullOrWhiteSpace(product?.UuidTestNumbers)
+            ? "原始 SN" : $"UUID（Test Num {product.UuidTestNumbers}）";
+        TxtRules.Text = product == null ? "" : $"良品：{(product.IncludePartialPass ? "Pass + PartialPass" : "Pass")}　复测：{(product.PreferGoodRetest ? "良品优先" : product.RetestMode == RetestMode.Last ? "末次" : "首测")}　CP：批次 + 晶圆 + XY　FT：批次 + {ftIdentity}";
         RefreshDetails();
         if (product?.Snapshot is { AnalyticsVersion: < 1 } && product.Files.Count > 0 && _analyticsQueued.Add(product.Id))
         {
@@ -293,6 +295,24 @@ public partial class ProductManagementWindow : Window
         _store.Save(catalog); RefreshProducts(product.Id);
     }
     private void Standalone_Click(object sender, RoutedEventArgs e) => new MainWindow().Show();
+    private ManagedAnalysisConfiguration LinkConfiguration(string productId)
+    {
+        var manager = new WeakReference<ProductManagementWindow>(this);
+        return new(_store ?? throw new InvalidOperationException("产品目录不可用。"), productId,
+            id => { if (manager.TryGetTarget(out var window)) window.RefreshLinkedProduct(id); });
+    }
+
+    private void RefreshLinkedProduct(string productId)
+    {
+        if (_closed) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
+        {
+            if (_closed) return;
+            string? selected = _product?.Id;
+            RefreshProducts(selected);
+            if (selected == productId && !_busy) await CalculateAsync(productId);
+        }));
+    }
     private void About_Click(object sender, RoutedEventArgs e) => IndependentWindow.Show(new AboutWindow());
     private void MessageCenter_Click(object sender, RoutedEventArgs e) => MessageCenterWindow.ShowFor(this);
     private void DeleteProduct_Click(object sender, RoutedEventArgs e)
@@ -386,6 +406,12 @@ public partial class ProductManagementWindow : Window
             var result = await Task.Run(() => ProductYieldService.Calculate(product, token, progress), token);
             token.ThrowIfCancellationRequested();
             if (_closed || version != _version || _store == null) return false;
+            var latest = _store.Catalog.Products.FirstOrDefault(item => item.Id == productId);
+            if (latest == null || ManagedAnalysisConfiguration.Key(latest) != ManagedAnalysisConfiguration.Key(source))
+            {
+                TxtStatus.Text = "产品配置已更新，请重新计算";
+                return false;
+            }
             product.Snapshot = result; SaveProduct(product);
             TxtStatus.Text = result.FailedFiles > 0 ? $"计算完成，{result.FailedFiles} 个文件未覆盖，请查看数据文件页。" : "计算完成。";
             return true;
@@ -411,8 +437,8 @@ public partial class ProductManagementWindow : Window
         try
         {
             var sources = ManagedAnalysisService.Sources(product, DgFiles.SelectedItems.OfType<FileRow>().Select(r => r.File.Id));
-            var config = ConfigLoader.Parse(sources[0].ConfigText, product.Name + ".ini"); window = new MainWindow(); window.Show();
-            await window.OpenManagedFilesAsync(sources, config, product.RetestMode);
+            window = new MainWindow(); window.Show();
+            await window.OpenProductAnalysisAsync(sources, LinkConfiguration(product.Id));
         }
         catch (OperationCanceledException) { window?.Close(); if (!_closed) TxtStatus.Text = "已取消打开。"; }
         catch (Exception ex)

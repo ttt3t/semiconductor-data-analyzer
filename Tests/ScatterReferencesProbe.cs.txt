@@ -63,9 +63,8 @@ static class Probe
             var unhandled = new List<Exception>(); app.DispatcherUnhandledException += (_, e) => { unhandled.Add(e.Exception); Console.Error.WriteLine(e.Exception); e.Handled = true; };
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, P("user"));
             var config = new AnalyzerConfig(); string text = ConfigLoader.Serialize(config) + "\n; preserve user comment\n";
-            var settings = new SettingsWindow(config, _ => Task.CompletedTask); settings.Show(); Pump();
-            var tabs = (TabControl)settings.FindName("SettingsTabs"); tabs.SelectedItem = settings.FindName("IniTab");
-            ((TextBox)settings.FindName("TxtConfig")).Text = text; tabs.SelectedItem = settings.FindName("AnalysisTab"); Pump();
+            var original = ConfigLoader.Parse(text);
+            var settings = new SettingsWindow(original, _ => Task.CompletedTask); settings.Show(); Pump();
             Check(((CheckBox)settings.FindName("ChkScatterShowLowLimit")).IsChecked == true && ((CheckBox)settings.FindName("ChkScatterShowMean")).IsChecked == false, "settings initializes legacy-compatible scatter defaults");
             ((CheckBox)settings.FindName("ChkScatterShowLowLimit")).IsChecked = false;
             ((CheckBox)settings.FindName("ChkScatterShowHighLimit")).IsChecked = false;
@@ -73,10 +72,9 @@ static class Probe
             ((CheckBox)settings.FindName("ChkScatterShowThreeSigma")).IsChecked = true;
             var edited = (AnalyzerConfig)Call(settings, "ReadConfig")!;
             Check(!edited.ScatterShowLowLimit && !edited.ScatterShowHighLimit && edited.ScatterShowMean && edited.ScatterShowThreeSigma && edited.ShowLowLimit && edited.ShowHighLimit && edited.ShowMean && edited.ShowThreeSigma, "four independent scatter switches edit INI without changing histogram switches");
-            Check(((TextBox)settings.FindName("TxtConfig")).Text.Contains("; preserve user comment") && ((TextBox)settings.FindName("TxtConfig")).Text.Contains("[Scatter]"), "scatter edits preserve INI comments and use their own section");
-            tabs.SelectedItem = settings.FindName("IniTab");
-            ((TextBox)settings.FindName("TxtConfig")).Text = ConfigLoader.Serialize(config);
-            tabs.SelectedItem = settings.FindName("AnalysisTab");
+            var ini = (string)typeof(AnalyzerConfig).GetProperty("IniText", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(edited)!;
+            Check(ini.Contains("; preserve user comment") && ini.Contains("[Scatter]"), "scatter edits preserve INI comments and use their own section");
+            Call(settings, "ShowConfig", original);
             Check(((CheckBox)settings.FindName("ChkScatterShowLowLimit")).IsChecked == true && ((CheckBox)settings.FindName("ChkScatterShowMean")).IsChecked == false, "INI edits reload scatter controls instead of being overwritten by stale checkboxes");
             Save((FrameworkElement)settings.Content, "scatter-settings.png"); settings.Close();
 
@@ -121,11 +119,26 @@ static class Probe
             // Use the real settings apply pipeline and verify the selected Site's full statistics.
             var main = new MainWindow(new LayoutSettings(P("layout.json")), new RecentFilesService(P("recent.json")), new UiPreferencesService(P("ui.json")));
             main.Show(); string csv = P("references.csv"); IntegratedCsvService.Save(csv, data, data.Wafers.ToArray(), RetestMode.All);
-            Wait(main.OpenManagedFilesAsync(new[] { new CsvImportSource(csv) }, config, RetestMode.All)); Ready(main);
+            Wait((Task)Call(main, "ApplySettings", config)!);
+            Wait((Task)Call(main, "OpenSelectedFilesAsync", (object)new[] { csv })!); Ready(main);
             var grid = (DataGrid)main.FindName("DgTestItems"); grid.SelectedIndex = 0; Ready(main);
             var source = Field(main, "_data"); var summary = (TestItemSummary)grid.SelectedItem;
             var activePlot = (ScatterPlotControl)main.FindName("ScatterPlot"); var hist = (HistogramControl)main.FindName("Histogram");
-            var apply = new SettingsWindow(config, c => (Task)Call(main, "ApplySettings", c)!) { Owner = main };
+            bool applied = false;
+            var apply = new SettingsWindow(config, async c =>
+            {
+                await (Task)Call(main, "ApplySettings", c)!;
+                applied = true;
+            }) { Owner = main };
+            var confirm = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(5) };
+            confirm.Tick += (_, _) =>
+            {
+                var dialog = app.Windows.Cast<Window>().SingleOrDefault(w => w.Owner == apply && w.Title == "保存设置");
+                if (dialog == null) return;
+                confirm.Stop();
+                var buttons = ((StackPanel)dialog.Content).Children.OfType<StackPanel>().Single();
+                buttons.Children.OfType<Button>().Single(button => button.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
             apply.Loaded += (_, _) => Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
                 // User input occurs after the initial tab template/selection has loaded.
@@ -133,11 +146,12 @@ static class Probe
                 ((CheckBox)apply.FindName("ChkScatterShowHighLimit")).IsChecked = false;
                 ((CheckBox)apply.FindName("ChkScatterShowMean")).IsChecked = true;
                 ((CheckBox)apply.FindName("ChkScatterShowThreeSigma")).IsChecked = true;
-                Call(apply, "BtnApply_Click", apply, new RoutedEventArgs());
+                confirm.Start();
+                apply.Close();
             }));
             var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(25) }; timeout.Tick += (_, _) => { timeout.Stop(); apply.Close(); };
-            timeout.Start(); bool? applied = apply.ShowDialog(); timeout.Stop(); Ready(main);
-            Check(applied == true && ReferenceEquals(source, Field(main, "_data")), "settings apply persists scatter flags without reparsing the loaded data");
+            timeout.Start(); apply.ShowDialog(); timeout.Stop(); confirm.Stop(); Ready(main);
+            Check(applied && ReferenceEquals(source, Field(main, "_data")), "saving settings on close persists scatter flags without reparsing the loaded data");
             var saved = ConfigLoader.Load(AppSettings.LastConfigCopyPath);
             Check(!saved.ScatterShowLowLimit && !saved.ScatterShowHighLimit && saved.ScatterShowMean && saved.ScatterShowThreeSigma, "scatter switches survive the saved default INI");
             summary = (TestItemSummary)grid.SelectedItem;

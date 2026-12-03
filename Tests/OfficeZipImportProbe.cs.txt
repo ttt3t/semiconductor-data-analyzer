@@ -164,6 +164,7 @@ static class Probe
                 Check(rows.Length == 4 && rows[1].Length == 6 && rows[1][0] == "" && rows[1][1] == "" && rows[1][2] == "quote,\"value\"\nline" && rows[1][5] == "42" && rows[3][1] == "-3", "sparse rows, leading/interior column gaps and multiline quoted text keep exact positions");
             }
             CheckLayoutEditor(directory, config, xlsx, missing, sparse);
+            CheckOptionalFtUuid(directory, config);
             string zipPath = Path.Combine(directory, "batch.zip");
             const string csvText = "SN,X,Y,Site,SBIN,HBIN,Wafer,A\n000003,1,2,1,1,1,W2,3.5\n";
             using (var zipFile = File.Create(zipPath))
@@ -203,6 +204,42 @@ static class Probe
             Console.WriteLine($"{checks} focused import checks passed"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    static void CheckOptionalFtUuid(string directory, AnalyzerConfig layout)
+    {
+        var product = new ManagedProduct { Name = "FT without UUID", ConfigText = ConfigLoader.Serialize(layout),
+            Flow = new() { new() { Kind = "FT", Id = "cold", Name = "Cold" }, new() { Kind = "FT", Id = "hot", Name = "Hot", Temperature = 85 } } };
+        ManagedDataFile Add(string stage, string lot, string rows)
+        {
+            string path = Path.Combine(directory, $"{stage}-{lot}.csv");
+            File.WriteAllText(path, ("SN,X,Y,Site,SBIN,HBIN,Wafer,A\n" + rows).Replace(',', layout.Delimiter));
+            var entry = new ManagedDataFile { FilePath = path, StageId = stage, Lot = lot, TestTime = new DateTime(2026, 12, 1) };
+            product.Files.Add(entry);
+            return entry;
+        }
+        var cold = Add("cold", "L1", "0001,1,2,1,5,5,W1,1\n0001,9,8,2,1,1,W2,2\n,1,2,1,1,1,W1,3\n");
+        Add("hot", "L1", "0001,5,6,3,1,1,W3,4\n,1,2,1,1,1,W1,5\n");
+        var anotherLot = Add("cold", "L2", "0001,1,2,1,1,1,W1,6\n");
+        product.RetestMode = RetestMode.Last;
+        var snapshot = ProductYieldService.Calculate(product);
+        var combined = snapshot.Yields.Where(row => row.IsCombined).ToDictionary(row => row.Lot);
+        Check(snapshot.FailedFiles == 0 && combined["L1"] is { Total: 3, Good: 1, MissingIdentity: 2 } &&
+            combined["L2"] is { Total: 1, Good: 0, MissingTemperature: 1 },
+            "unconfigured FT UUID accepts files, matches original SN across temperatures within one lot, and keeps blank SNs separate");
+
+        var analysis = DatasetService.LoadSources(ManagedAnalysisService.Sources(product, new[] { cold.Id, anotherLot.Id }),
+            ProductYieldService.FileConfig(product, cold));
+        var selected = DatasetService.SelectRetestRecords(analysis.Records, RetestMode.Last);
+        Check(analysis.MissingUuidCount == 0 && selected.Count == 3 &&
+            selected.Single(row => row.Lot == "L1" && row.ChipSerialNumber == "0001").HBin == "1" &&
+            selected.Any(row => row.Lot == "L2" && row.ChipSerialNumber == "0001"),
+            "managed analyzer uses the same original serial and lot identity with FT UUID disabled");
+
+        product.UuidTestNumbers = "101";
+        snapshot = ProductYieldService.Calculate(product);
+        Check(snapshot.Yields.Where(row => row.IsCombined).All(row => row.Good == 0 && row.MissingIdentity == row.Total),
+            "configured FT UUID continues to keep individual missing UUIDs separate even if serial numbers match");
     }
 
     static void CheckLayoutEditor(string directory, AnalyzerConfig config, string xlsx, string missing, string sparse)
@@ -262,5 +299,44 @@ static class Probe
         edits[fields["TestItemRows"]] = new[] { 51 };
         Throws<InvalidDataException>(() => IniLayoutEditor.Apply(original, ConfigLoader.Parse(original), edits, true),
             "invalid definition order is rejected before layout synchronization");
+
+        var product = new ManagedProduct
+        {
+            Name = "样品 A", Description = "备注\n第二行", ConfigText = migrated, UuidTestNumbers = "101,102",
+            IncludePartialPass = true, PreferGoodRetest = true, TestItemMatch = ManagedTestItemMatch.Name,
+            Flow = new() { new() { Id = "room", Name = "常温" }, new() { Id = "hot", Name = "高温", Temperature = 85 },
+                new() { Id = "ft", Kind = "FT", Name = "终测" }, new() { Id = "optional", Kind = "FT", Name = "抽测", Required = false } }
+        };
+        string productText = ProductIni.Write(ProductIni.ApplySharedRules(product.ConfigText, product), product);
+        var analyzer = ConfigLoader.Parse(productText);
+        Check(analyzer.TestItemRows.SequenceEqual(new[] { 1 }) && analyzer.UuidTestNumbers.SequenceEqual(new[] { "101", "102" }) &&
+            analyzer.IniText!.Contains("[TestFlow]"), "analyzer reads ordinary INI settings and preserves the product sections");
+        var imported = new ManagedProduct();
+        Check(ProductIni.TryRead(analyzer.IniText!, imported) && imported.Name == product.Name && imported.Description == product.Description &&
+            imported.TestItemMatch == ManagedTestItemMatch.Name && imported.PreferGoodRetest && imported.IncludePartialPass &&
+            imported.Flow.Select(step => step.Id).SequenceEqual(product.Flow.Select(step => step.Id)) &&
+            imported.Flow[1].Temperature == 85 && !imported.Flow[3].Required,
+            "a product INI round-trips its rules and ordered testflow with stable step IDs");
+        Check(!ProductIni.TryRead(edited, new ManagedProduct()) &&
+            ConfigLoader.Parse(productText + "[ManagedProduct]\nfuture-key\n").TestItemRows.SequenceEqual(new[] { 1 }),
+            "legacy analysis INIs and analyzer-only reading of product sections remain compatible");
+
+        var catalog = new ProductCatalogStore(Path.Combine(directory, "linked-layout.json"));
+        product.Files.Add(new() { Id = "csv", FilePath = sample, StageId = "room", Lot = "L1" });
+        product.Files.Add(new() { Id = "excel", FilePath = xlsx, StageId = "room", Lot = "L1", ConfigText = migrated });
+        product.ConfigText = productText;
+        catalog.Save(new ProductCatalog { Products = new() { product } });
+        var link = new ManagedAnalysisConfiguration(catalog, product.Id, _ => { });
+        var prior = link.Read();
+        var sources = ManagedAnalysisService.Sources(prior, new[] { "excel", "csv" });
+        var settings = ManagedAnalysisConfiguration.SettingsConfig(prior, sources);
+        var changed = ConfigLoader.Parse(IniLayoutEditor.UpdateValues(settings.IniText!, new[] { ("Histogram", "BinCount", "71") }));
+        var newFile = IniLayoutEditor.UpdateValues(sources[1].ConfigText, new[] { ("IdentityColumns", "SiteColumn", "7") });
+        link.Save(prior, ManagedAnalysisConfiguration.Edit(prior, changed, sources, new Dictionary<int, string> { [1] = newFile }));
+        var persisted = new ProductCatalogStore(catalog.FilePath).Catalog.Products.Single();
+        Check(sources[1].RegistrationId == "excel" && ConfigLoader.Parse(persisted.ConfigText).BinCount == 71 &&
+            ConfigLoader.Parse(persisted.Files[1].ConfigText).SiteColumn == 7 && persisted.Files[0].ConfigText.Length == 0,
+            "a linked save persists the product default and only the selected registration override");
+        Throws<InvalidOperationException>(() => link.Save(prior, prior), "an older settings draft cannot overwrite a linked save");
     }
 }

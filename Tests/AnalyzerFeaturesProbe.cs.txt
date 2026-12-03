@@ -180,10 +180,15 @@ static class Probe
         Check(ConfigLoader.Parse(ConfigLoader.Serialize(labels)).SBinDescriptions["2"] == "开路=Open", "SBIN descriptions normalize bin spelling and round trip through INI");
         bool duplicate = false; try { ConfigLoader.Parse(ConfigLoader.Serialize(labels) + "\n[SBinDescriptions]\n2=重复\n"); } catch (InvalidDataException) { duplicate = true; } Check(duplicate, "duplicate SBIN descriptions are rejected");
         var settings = new SettingsWindow(labels, _ => Task.CompletedTask); settings.Show(); Pump();
-        ((TabControl)settings.FindName("SettingsTabs")).SelectedItem = settings.FindName("SBinDescriptionTab");
-        ((TextBox)settings.FindName("TxtSBinDescriptions")).Text = "2=新的开路说明\n3=短路";
+        var binTab = (TabItem)settings.FindName("IniBinsTab");
+        ((TabControl)settings.FindName("SettingsTabs")).SelectedItem = binTab;
+        var binFields = (StackPanel)((ScrollViewer)binTab.Content).Content;
+        binFields.Children.OfType<DockPanel>().SelectMany(row => row.Children.OfType<TextBox>())
+            .Single(box => System.Windows.Automation.AutomationProperties.GetName(box) == "SBIN 释义").Text = "2=新的开路说明\n3=短路";
         var edited = (AnalyzerConfig)Call(settings, "ReadConfig")!;
-        Check(edited.SBinDescriptions["2"] == "新的开路说明", "SBIN settings editor writes the INI configuration"); settings.Close();
+        Check(edited.SBinDescriptions["2"] == "新的开路说明", "SBIN settings editor writes the INI configuration");
+        Call(settings, "ShowConfig", labels);
+        settings.Close();
 
         var first = new TestItemData { Id = "a", Name = "Current", DisplayName = "Current", TestNumber = "101", Unit = "A", IsStdfMeasurement = true, LowLimit = 0, HighLimit = .005 };
         var secondItem = new TestItemData { Id = "b", Name = "Voltage", DisplayName = "Voltage", TestNumber = "102", Unit = "V", LowLimit = 10, HighLimit = 15 };

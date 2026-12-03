@@ -16,6 +16,7 @@ public sealed class CsvRecord
     public string ChipSerialNumber => OriginalSerialNumber ?? SerialNumber;
     // Keep derived UUID metadata when switching back to CP; never overwrite the source SN.
     public bool IsFtIdentity { get; set; }
+    internal bool UseFtSerialIdentity { get; set; }
     public string? RetestUuid { get; set; }
     public string UuidTestNumbers { get; set; } = "";
     // 0: legacy concatenation; 1: escaped, field-delimited UUID (single fields remain raw).

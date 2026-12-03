@@ -31,13 +31,23 @@ public static partial class ProductYieldService
 
     public static AnalyzerConfig FileConfig(ManagedProduct product, ManagedDataFile file)
     {
-        string kind = file.StageId.StartsWith("COMBINED:") ? file.SpecifiedKind : product.Flow.Single(s => s.Id == file.StageId).Kind;
-        var original = ConfigLoader.Parse(product.ConfigText, product.Name + ".ini");
+        var original = DefaultConfig(product, file);
         var config = file.ConfigText.Length > 0 ? ConfigLoader.Parse(file.ConfigText, product.Name + "-文件配置.ini") : original;
         config.PassHBins = original.PassHBins; config.PartialPassHBins = original.PartialPassHBins;
         config.PassSBins = original.PassSBins; config.PartialPassSBins = original.PartialPassSBins;
         config.SBinCategories = original.SBinCategories;
         config.SBinDescriptions = original.SBinDescriptions;
+        config.TestMode = original.TestMode;
+        config.UuidTestNumbers = original.UuidTestNumbers;
+        config.PreferGoodRetest = original.PreferGoodRetest;
+        config.GoodRetestIncludePartialPass = original.GoodRetestIncludePartialPass;
+        return config;
+    }
+
+    internal static AnalyzerConfig DefaultConfig(ManagedProduct product, ManagedDataFile file)
+    {
+        string kind = file.StageId.StartsWith("COMBINED:") ? file.SpecifiedKind : product.Flow.Single(s => s.Id == file.StageId).Kind;
+        var config = ConfigLoader.Parse(product.ConfigText, product.Name + ".ini");
         config.TestMode = kind == "FT" ? TestAnalysisMode.FT : TestAnalysisMode.CP;
         config.UuidTestNumbers = RetestIdentityService.ParseTestNumbers(product.UuidTestNumbers);
         config.PreferGoodRetest = product.PreferGoodRetest;
@@ -46,8 +56,15 @@ public static partial class ProductYieldService
     }
 
     public static string Signature(ManagedProduct product) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        JsonSerializer.Serialize(new { Schema = 9, product.ConfigText, product.Flow, product.UuidTestNumbers, product.RetestMode,
+        JsonSerializer.Serialize(new { Schema = SnapshotSchema(product), product.ConfigText, product.Flow, product.UuidTestNumbers, product.RetestMode,
             product.IncludePartialPass, product.PreferGoodRetest, product.Files }))));
+
+    private static int SnapshotSchema(ManagedProduct product)
+    {
+        if (!string.IsNullOrWhiteSpace(product.UuidTestNumbers)) return 9;
+        var ftStages = product.Flow.Where(stage => stage.Kind == "FT").Select(stage => stage.Id).ToHashSet();
+        return product.Files.Any(file => !file.UseSpecifiedYield && ftStages.Contains(file.StageId)) ? 10 : 9;
+    }
 
     internal sealed record SourceStatus(bool Current, Dictionary<string, string> FileStatuses);
     private readonly record struct FileStamp(long? Length, DateTime Modified, string? Error)
@@ -328,7 +345,6 @@ public static partial class ProductYieldService
         long length = info.Length; DateTime modified = info.LastWriteTimeUtc;
         state.Length = length; state.LastWriteUtc = modified;
         var config = FileConfig(product, file);
-        if (stage.Kind == "FT" && config.UuidTestNumbers.Count == 0) throw new InvalidDataException("FT 自动计算需要在产品流程中指定 UUID Test Num；指定汇总良率可不提供 UUID。");
         var data = DataFileService.ReadForYield(file.FilePath, config, token, file.StdfMode, file.ArchiveEntry, file.Worksheet);
         state.Warning = data.ImportWarning;
         token.ThrowIfCancellationRequested();
@@ -346,8 +362,10 @@ public static partial class ProductYieldService
             if ((r & 1023) == 0) token.ThrowIfCancellationRequested();
             var record = data.Records[r];
             if (Blank(record)) continue;
-            bool known = stage.Kind == "CP" ? record.X.HasValue && record.Y.HasValue : !string.IsNullOrWhiteSpace(record.RetestUuid);
-            string identity = !known ? $"UNKNOWN:{file.Id}:{r}" : stage.Kind == "CP" ? $"XY:{record.X},{record.Y}" : "UUID:" + record.RetestUuid!;
+            string? chipKey = stage.Kind == "FT" ? RetestIdentityService.FtKey(record) :
+                record.X.HasValue && record.Y.HasValue ? $"XY:{record.X},{record.Y}" : null;
+            bool known = chipKey != null;
+            string identity = chipKey ?? $"UNKNOWN:{file.Id}:{r}";
             string wafer = stage.Kind == "FT" ? "" : file.WaferOverride.Length > 0 ? file.WaferOverride : record.WaferId;
             if (stage.Kind == "CP" && string.IsNullOrWhiteSpace(wafer)) throw new InvalidDataException("CP 数据缺少晶圆名称，请在登记时指定真实晶圆号。");
             string hbin = record.HBin.Trim(), sbin = record.SBin.Trim();

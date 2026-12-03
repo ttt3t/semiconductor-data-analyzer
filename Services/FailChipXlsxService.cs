@@ -158,7 +158,8 @@ public static class FailChipXlsxService
                             rows.Read(record);
                             IEnumerable<(string, double?, uint)> Cells()
                             {
-                                string[] identity = { label, record.WaferId, record.X?.ToString() ?? "", record.Y?.ToString() ?? "", record.RetestUuid ?? record.SerialNumber,
+                                string[] identity = { label, record.WaferId, record.X?.ToString() ?? "", record.Y?.ToString() ?? "",
+                                    record.UseFtSerialIdentity ? record.ChipSerialNumber : record.RetestUuid ?? record.SerialNumber,
                                     record.Site, order[record.Id] == 0 ? "首测" : "复测 " + order[record.Id], record.OriginalSerialNumber ?? record.SerialNumber,
                                     record.SBin, record.HBin, classifier.Classify(record.HBin).ToString(), record.Id };
                                 for (int i = 0; i < identity.Length; i++) yield return T(identity[i], i == 10 ? classifier.Classify(record.HBin) == OriginalDisposition.Pass ? passStyle : failStyle : identityStyle);

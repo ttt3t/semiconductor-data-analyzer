@@ -8,24 +8,47 @@ using SemiconductorCsvAnalyzer.Services;
 
 namespace SemiconductorCsvAnalyzer;
 
-public partial class SettingsWindow
+public partial class CsvFormatView : UserControl
 {
+    private Func<AnalyzerConfig> _readConfig = null!;
+    private Action<AnalyzerConfig> _adopt = null!;
+    private RecentFilesService _recentFiles = null!;
+    private Action _refreshRecentFiles = null!;
     private CancellationTokenSource? _csvDetectionCancellation;
-    private bool _closeAfterDetection;
+    private bool _closed;
+
+    public CsvFormatView() => InitializeComponent();
+
+    internal void Configure(Func<AnalyzerConfig> readConfig, Action<AnalyzerConfig> adopt, string sample,
+        RecentFilesService recentFiles, Action refreshRecentFiles)
+    {
+        _readConfig = readConfig;
+        _adopt = adopt;
+        _recentFiles = recentFiles;
+        _refreshRecentFiles = refreshRecentFiles;
+        if (sample.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) TxtCsvSamplePath.Text = sample;
+    }
+
+    internal void Stop()
+    {
+        _closed = true;
+        _csvDetectionCancellation?.Cancel();
+    }
+
     private string _detectedCsvConfigName = "csv.auto.ini";
 
     private void BrowseCsvFormat_Click(object sender, RoutedEventArgs e)
     {
         var file = new OpenFileDialog { Filter = "CSV 文件 (*.csv;*.txt;*.tsv)|*.csv;*.txt;*.tsv|所有文件|*.*", Title = "选择 CSV 格式识别样本" };
-        if (file.ShowDialog(this) == true) TxtCsvSamplePath.Text = file.FileName;
+        if (file.ShowDialog(Window.GetWindow(this)) == true) TxtCsvSamplePath.Text = file.FileName;
     }
 
     private void CsvSamplePath_Changed(object sender, TextChangedEventArgs e)
     {
-        if (_syncing || TxtDetectedCsvIni == null) return;
+        if (TxtDetectedCsvIni == null) return;
         TxtDetectedCsvIni.Clear(); TxtCsvFormatSummary.Text = TxtCsvFormatWarnings.Text = "";
         DgCsvFormatPreview.ItemsSource = null;
-        TxtStatus.Text = "样本已更换；点击“开始识别”后运行。";
+        TxtStatus.Text = "样本已更换";
         UpdateCsvFormatButtons();
     }
 
@@ -44,7 +67,7 @@ public partial class SettingsWindow
         try
         {
             string path = TxtCsvSamplePath.Text.Trim();
-            var seed = ReadConfig();
+            var seed = _readConfig();
             await RunCsvFormatTaskAsync(async token =>
             {
                 var result = await Task.Run(() => CsvFormatDetector.Detect(path, seed, token), token);
@@ -54,7 +77,7 @@ public partial class SettingsWindow
                 TxtCsvFormatSummary.Text = result.Summary;
                 TxtCsvFormatWarnings.Text = string.Join(Environment.NewLine, result.Warnings.Select(w => "• " + w));
                 ShowCsvSample(result.Rows, result.Config);
-                TxtStatus.Text = "识别完成。核对预览和 INI 后可另存，或采用配置再应用；当前分析配置尚未改变。";
+                TxtStatus.Text = "识别完成";
             });
         }
         catch (Exception ex) { TxtStatus.Text = "识别失败：" + ex.Message; }
@@ -72,7 +95,7 @@ public partial class SettingsWindow
                 var rows = await Task.Run(() => CsvFormatDetector.Preview(path, config, token), token);
                 token.ThrowIfCancellationRequested(); ShowCsvSample(rows, config);
                 TxtCsvFormatSummary.Text = $"编码 {config.EncodingName} · 名称行 {string.Join(",", CsvText.NameRows(config))} · 数据起始行 {config.DataStartRow} · 测项起始列 {config.TestItemStartColumn}";
-                TxtStatus.Text = "已按编辑后的 INI 更新样本预览；未修改当前分析配置。";
+                TxtStatus.Text = "预览已更新";
             });
         }
         catch (Exception ex) { TxtStatus.Text = "预览失败：" + ex.Message; }
@@ -83,21 +106,16 @@ public partial class SettingsWindow
         using var cancellation = new CancellationTokenSource();
         _csvDetectionCancellation = cancellation;
         TxtCsvSamplePath.IsEnabled = BtnBrowseCsvFormat.IsEnabled = BtnRecognizeCsv.IsEnabled = false;
-        ConfigActions.IsEnabled = BtnApplyAnalysis.IsEnabled = false;
-        foreach (TabItem tab in SettingsTabs.Items) tab.IsEnabled = ReferenceEquals(tab, CsvFormatTab);
         TxtDetectedCsvIni.IsReadOnly = true; BtnCancelCsvDetection.IsEnabled = true;
-        BtnSettingsClose.Content = "取消识别"; UpdateCsvFormatButtons(); TxtStatus.Text = "正在采样识别…";
+        UpdateCsvFormatButtons(); TxtStatus.Text = "正在采样识别…";
         try { await task(cancellation.Token); }
-        catch (OperationCanceledException) { TxtStatus.Text = "已取消格式识别，当前配置保持不变。"; }
+        catch (OperationCanceledException) { if (!_closed) TxtStatus.Text = "已取消格式识别"; }
         finally
         {
             _csvDetectionCancellation = null;
             TxtCsvSamplePath.IsEnabled = BtnBrowseCsvFormat.IsEnabled = BtnRecognizeCsv.IsEnabled = true;
-            ConfigActions.IsEnabled = BtnApplyAnalysis.IsEnabled = true;
-            foreach (TabItem tab in SettingsTabs.Items) tab.IsEnabled = true;
             TxtDetectedCsvIni.IsReadOnly = false; BtnCancelCsvDetection.IsEnabled = false;
-            BtnSettingsClose.Content = "关闭"; UpdateCsvFormatButtons();
-            if (_closeAfterDetection) _ = Dispatcher.BeginInvoke(new Action(Close));
+            UpdateCsvFormatButtons();
         }
     }
 
@@ -107,9 +125,8 @@ public partial class SettingsWindow
     {
         try
         {
-            ShowConfig(ConfigLoader.Parse(TxtDetectedCsvIni.Text, _detectedCsvConfigName));
-            SettingsTabs.SelectedItem = IniTab;
-            TxtStatus.Text = "识别结果已填入 INI。点击“应用分析配置并重算”后生效，或先导出配置。";
+            _adopt(ConfigLoader.Parse(TxtDetectedCsvIni.Text, _detectedCsvConfigName));
+            TxtStatus.Text = "已载入当前布局";
         }
         catch (Exception ex) { TxtStatus.Text = "配置无效：" + ex.Message; }
     }
@@ -121,9 +138,10 @@ public partial class SettingsWindow
             var config = ConfigLoader.Parse(TxtDetectedCsvIni.Text, _detectedCsvConfigName);
             var file = new SaveFileDialog { Title = "识别结果 INI 另存为", Filter = "INI 配置 (*.ini)|*.ini", DefaultExt = ".ini",
                 AddExtension = true, FileName = _detectedCsvConfigName };
-            if (file.ShowDialog(this) != true) return;
+            if (file.ShowDialog(Window.GetWindow(this)) != true) return;
             ConfigLoader.Save(file.FileName, config);
-            _recentFiles.RememberConfig(file.FileName); RefreshRecentFiles();
+            _recentFiles.RememberConfig(file.FileName);
+            _refreshRecentFiles();
             TxtStatus.Text = "识别配置已另存；当前分析配置未改变：" + file.FileName;
         }
         catch (Exception ex) { TxtStatus.Text = "另存失败：" + ex.Message; }

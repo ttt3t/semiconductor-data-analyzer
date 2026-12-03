@@ -75,11 +75,56 @@ internal static class IniLayoutEditor
         }
         if (skipRepeatedHeaders != baseline.SkipRepeatedHeaders)
             changes.Add(("Layout", "SkipRepeatedHeaders", skipRepeatedHeaders ? "true" : "false"));
+        return ConfigLoader.Parse(UpdateValues(original, changes), baseline.ConfigFileName).IniText!;
+    }
+
+    internal static string UpdateValues(string original, IEnumerable<(string Section, string Key, string Value)> changes)
+    {
         string ending = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var lines = original.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         foreach (var (section, key, value) in changes)
             PatchValue(lines, section, key, value);
-        return ConfigLoader.Parse(string.Join(ending, lines), baseline.ConfigFileName).IniText!;
+        return string.Join(ending, lines);
+    }
+
+    internal static string CopyReadLayout(string text, AnalyzerConfig config)
+    {
+        var values = Fields.Select(field => (field.Section, field.Key, field.Value(config))).ToList();
+        values.Add(("Layout", "SkipRepeatedHeaders", config.SkipRepeatedHeaders.ToString()));
+        values.Add(("File", "Encoding", config.EncodingName));
+        values.Add(("File", "Delimiter", config.Delimiter == '\t' ? "\\t" : config.Delimiter.ToString()));
+        values.Add(("File", "HasQuotedFields", config.HasQuotedFields.ToString()));
+        return UpdateValues(text, values);
+    }
+
+    internal static string ReplaceSection(string text, string section, string body)
+    {
+        var lines = new List<string>();
+        bool inSection = false;
+        foreach (string raw in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.StartsWith('[') && line.EndsWith(']'))
+                inSection = line[1..^1].Trim().Equals(section, StringComparison.OrdinalIgnoreCase);
+            if (!inSection) lines.Add(raw);
+        }
+        return string.Join("\n", lines).TrimEnd() + "\n\n[" + section + "]\n" + body + "\n";
+    }
+
+    internal static string RemoveKey(string text, string key)
+    {
+        var lines = new List<string>();
+        string section = "";
+        foreach (string raw in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.StartsWith('[') && line.EndsWith(']')) section = line[1..^1].Trim();
+            int equals = line.IndexOf('=');
+            if (equals > 0 && !ConfigLoader.IsNamedSection(section) &&
+                line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
+            lines.Add(raw);
+        }
+        return string.Join("\n", lines);
     }
 
     internal static string NormalizeNameRows(string original, IReadOnlyList<int> rows)

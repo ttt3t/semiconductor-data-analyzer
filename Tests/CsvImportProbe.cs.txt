@@ -60,12 +60,13 @@ static class Probe
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             using var ownership = new AnalysisOperation();
             var seed = Seed(); seed.BinCount = 37; seed.PassHBins = new() { "1", "2" };
+            string originalSeed = ConfigLoader.Serialize(seed);
             string plain = Write("plain.csv", Header + Row1 + Row2);
             var simple = CsvFormatDetector.Detect(plain, seed);
             Check(simple.Config.DataStartRow == 2 && simple.Config.LowLimitRow == 0 && simple.Config.HighLimitRow == 0, "single header does not invent limits from measurement values");
             Check(simple.Config.TestItemStartColumn == 8 && simple.Config.WaferColumn == 7 && simple.Config.HBinColumn == 6, "identity columns and measurement boundary recognized");
             Check(simple.Config.BinCount == 37 && simple.Config.PassHBins.SequenceEqual(seed.PassHBins), "analysis settings preserved in generated INI");
-            Check(seed.DataStartRow == 8 && seed.TestItemRows.Count == 0, "recognition never mutates the seed configuration");
+            Check(ConfigLoader.Serialize(seed) == originalSeed, "recognition never mutates the seed configuration");
             var data = CsvParser.Parse(plain, simple.Config);
             Check(data.Records.Count == 2 && data.Items.Count == 2 && data.Items[0].Values.Count == 2, "single-header data parses correctly");
             string textValues=Write("first-invalid.csv",Header+Row1.Replace("1.2,0.03","V,A")+Row2);
@@ -177,18 +178,22 @@ static class Probe
             int applied=0;
             var settings=new SettingsWindow(seed, config=>{applied++;return Task.CompletedTask;},csvPath:labeled);
             settings.Show();Pump();
-            Check(((TextBox)settings.FindName("TxtDetectedCsvIni")).Text.Length==0,"opening settings does not automatically run recognition");
+            var recognition=(CsvFormatView)settings.FindName("CsvFormat");
+            Check(((TextBox)recognition.FindName("TxtDetectedCsvIni")).Text.Length==0,"opening settings does not automatically run recognition");
             ((TabControl)settings.FindName("SettingsTabs")).SelectedItem=settings.FindName("CsvFormatTab");
-            ((Button)settings.FindName("BtnRecognizeCsv")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Until(()=>Field(settings,"_csvDetectionCancellation")==null);
-            Check(((TextBox)settings.FindName("TxtDetectedCsvIni")).Text.Contains("DataStartRow=6") && applied==0,"explicit recognition fills a candidate without applying it");
+            ((Button)recognition.FindName("BtnRecognizeCsv")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Until(()=>Field(recognition,"_csvDetectionCancellation")==null);
+            Check(((TextBox)recognition.FindName("TxtDetectedCsvIni")).Text.Contains("DataStartRow=6") && applied==0,"explicit recognition fills a candidate without applying it");
             Save(settings,"csv-format-settings.png");
-            ((Button)settings.FindName("BtnUseCsvFormat")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(ConfigLoader.Parse(((TextBox)settings.FindName("TxtConfig")).Text).DataStartRow==6 && applied==0,"adopting candidate stages settings for explicit apply");
+            ((Button)recognition.FindName("BtnUseCsvFormat")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(((AnalyzerConfig)Call(settings,"ReadConfig")!).DataStartRow==6 && applied==0 &&
+                ((TabControl)settings.FindName("SettingsTabs")).SelectedItem==settings.FindName("IniLayoutTab"),"adopting a candidate stages the layout and opens its settings tab");
+            Call(settings,"ShowConfig",seed);
             settings.Close();
             settings=new SettingsWindow(seed,_=>Task.CompletedTask);settings.Show();
             ((TabControl)settings.FindName("SettingsTabs")).SelectedItem=settings.FindName("CsvFormatTab");
-            var pending=(Task)Call(settings,"RunCsvFormatTaskAsync",(Func<CancellationToken,Task>)(token=>Task.Delay(10000,token)))!;
+            recognition=(CsvFormatView)settings.FindName("CsvFormat");
+            var pending=(Task)Call(recognition,"RunCsvFormatTaskAsync",(Func<CancellationToken,Task>)(token=>Task.Delay(10000,token)))!;
             settings.Close();Wait(pending);Until(()=>!settings.IsVisible);
             Check(!settings.IsVisible,"closing while recognition runs cancels and safely closes the window");
 

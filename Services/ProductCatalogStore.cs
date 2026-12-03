@@ -10,6 +10,7 @@ public sealed class ProductCatalogStore
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
     public string FilePath { get; }
     public ProductCatalog Catalog { get; private set; }
+    internal event Action? Saved;
     public ProductCatalogStore(string? path = null)
     {
         FilePath = path ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -65,5 +66,6 @@ public sealed class ProductCatalogStore
             temporary = null; Catalog = next;
         }
         finally { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); }
+        Saved?.Invoke();
     }
 }

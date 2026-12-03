@@ -15,7 +15,7 @@ internal sealed class YieldReadProjection
     internal YieldReadProjection(List<TestItemData> items, AnalyzerConfig config)
     {
         _items = items;
-        if (config.TestMode != TestAnalysisMode.FT) { _columns = Array.Empty<int>(); return; }
+        if (config.TestMode != TestAnalysisMode.FT || config.UuidTestNumbers.Count == 0) { _columns = Array.Empty<int>(); return; }
         // Apply exactly the analyzer's ambiguous/missing UUID definition rules.
         _ = new RetestIdentityService.Reader(items, config);
         var numbers = RetestIdentityService.ParseTestNumbers(string.Join(",", config.UuidTestNumbers))
@@ -56,14 +56,11 @@ internal sealed class YieldReadProjection
 
     internal static CsvParseResult PrepareIdentity(CsvParseResult data, AnalyzerConfig config)
     {
-        RetestIdentityService.Reader? reader = config.TestMode == TestAnalysisMode.FT ? new(data.Items, config) : null;
+        var reader = RetestIdentityService.CreateReader(data.Items, config);
         foreach (var record in data.Records)
         {
             AnalysisOperation.CheckCancellation();
-            record.IsFtIdentity = reader != null;
-            if (reader != null) record.RetestUuid = reader.Read(record);
-            record.UuidTestNumbers = reader?.Recipe ?? record.UuidTestNumbers;
-            if (reader != null) record.UuidEncoding = RetestIdentityService.CurrentEncoding;
+            RetestIdentityService.SetMode(record, config, reader);
             if (reader != null && record.RetestUuid == "") data.MissingUuidCount++;
         }
         return data;

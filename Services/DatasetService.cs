@@ -9,7 +9,8 @@ public sealed record ImportOptions(bool SameWafer, string TargetWafer, bool Matc
     bool PreserveWaferNames = false, bool AutoMatch = false, bool AutoWafer = false);
 public sealed record CsvImportSource(string Path, ImportOptions? Options = null,
     StdfImportMode StdfMode = StdfImportMode.Standard, string ConfigText = "", string? WaferOverride = null,
-    string? LotOverride = null, bool ShowLotInWafer = false, string? ArchiveEntry = null, string? Worksheet = null);
+    string? LotOverride = null, bool ShowLotInWafer = false, string? ArchiveEntry = null, string? Worksheet = null,
+    string? RegistrationId = null);
 
 public static partial class DatasetService
 {
@@ -31,7 +32,7 @@ public static partial class DatasetService
         string lot = record.Lot.Trim();
         string scope = $"LOT:{lot.Length}:{lot}|";
         if (record.IsFtIdentity)
-            return ("", null, null, scope + (!string.IsNullOrWhiteSpace(record.RetestUuid) ? "UUID:" + record.RetestUuid : "ROW:" + record.Id));
+            return ("", null, null, scope + (RetestIdentityService.FtKey(record) ?? "ROW:" + record.Id));
         bool coordinates = record.X.HasValue && record.Y.HasValue;
         string fallback = coordinates ? "" : !string.IsNullOrWhiteSpace(record.ChipSerialNumber)
             ? "SN:" + record.ChipSerialNumber.Trim() : "ROW:" + record.Id;
@@ -508,7 +509,8 @@ public static partial class DatasetService
                 {
                     WaferId = waferMap[record.WaferId], SerialNumber = record.SerialNumber, X = record.X, Y = record.Y,
                     OriginalSerialNumber = record.OriginalSerialNumber,
-                    IsFtIdentity = record.IsFtIdentity, RetestUuid = record.RetestUuid, UuidTestNumbers = record.UuidTestNumbers,
+                    IsFtIdentity = record.IsFtIdentity, UseFtSerialIdentity = record.UseFtSerialIdentity,
+                    RetestUuid = record.RetestUuid, UuidTestNumbers = record.UuidTestNumbers,
                     UuidEncoding = record.UuidEncoding,
                     PreferCachedUuid = record.PreferCachedUuid,
                     Site = record.Site, Result = record.Result, SBin = record.SBin, HBin = record.HBin,
@@ -586,7 +588,8 @@ public static partial class DatasetService
     {
         Id = record.Id, WaferId = record.WaferId, SerialNumber = record.SerialNumber,
         OriginalSerialNumber = record.OriginalSerialNumber,
-        IsFtIdentity = record.IsFtIdentity, RetestUuid = record.RetestUuid, UuidTestNumbers = record.UuidTestNumbers,
+        IsFtIdentity = record.IsFtIdentity, UseFtSerialIdentity = record.UseFtSerialIdentity,
+        RetestUuid = record.RetestUuid, UuidTestNumbers = record.UuidTestNumbers,
         UuidEncoding = record.UuidEncoding,
         PreferCachedUuid = record.PreferCachedUuid,
         X = record.X, Y = record.Y, Site = record.Site, Result = record.Result, SBin = record.SBin, HBin = record.HBin,

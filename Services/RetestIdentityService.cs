@@ -8,6 +8,29 @@ namespace SemiconductorCsvAnalyzer.Services;
 public static class RetestIdentityService
 {
     public const int CurrentEncoding = 1;
+
+    internal static Reader? CreateReader(IReadOnlyList<TestItemData> items, AnalyzerConfig config) =>
+        config.TestMode == TestAnalysisMode.FT && config.UuidTestNumbers.Count > 0 ? new(items, config) : null;
+
+    internal static void SetMode(CsvRecord record, AnalyzerConfig config, Reader? reader)
+    {
+        record.IsFtIdentity = config.TestMode == TestAnalysisMode.FT;
+        record.UseFtSerialIdentity = record.IsFtIdentity && reader == null;
+        if (reader == null) return;
+        record.RetestUuid = reader.Read(record);
+        record.UuidTestNumbers = reader.Recipe;
+        record.UuidEncoding = CurrentEncoding;
+    }
+
+    internal static string? FtKey(CsvRecord record)
+    {
+        if (record.UseFtSerialIdentity)
+        {
+            string sn = record.ChipSerialNumber.Trim();
+            return sn.Length == 0 ? null : "SN:" + sn;
+        }
+        return string.IsNullOrWhiteSpace(record.RetestUuid) ? null : "UUID:" + record.RetestUuid;
+    }
     public static List<string> ParseTestNumbers(string text)
     {
         var result = new List<string>();
@@ -117,17 +140,14 @@ public static class RetestIdentityService
         string signature = "UUID" + CurrentEncoding + ":" + config.TestMode + ":" + string.Join(",", config.UuidTestNumbers) + ":" +
             string.Join(",", config.MissingTokens.Concat(config.NotApplicableTokens));
         if (data.RetestIdentitySignature == signature || config.TestMode == TestAnalysisMode.CP && data.Records.All(r => !r.IsFtIdentity)) return data;
-        Reader? reader = config.TestMode == TestAnalysisMode.FT ? new(data.Items, config) : null;
+        Reader? reader = CreateReader(data.Items, config);
         int missing = 0;
         var records = data.Records.Select(source =>
         {
             AnalysisOperation.CheckCancellation();
             var record = DatasetService.CloneRecord(source);
-            record.IsFtIdentity = reader != null;
-            record.RetestUuid = reader != null ? reader.Read(source) : source.RetestUuid;
-            record.UuidTestNumbers = reader?.Recipe ?? source.UuidTestNumbers;
-            record.UuidEncoding = reader != null ? CurrentEncoding : source.UuidEncoding;
-            if (record.IsFtIdentity && record.RetestUuid == "") missing++;
+            SetMode(record, config, reader);
+            if (reader != null && record.RetestUuid == "") missing++;
             return record;
         }).ToList();
         // Numeric columns and disk-backed raw measurements stay shared and immutable.

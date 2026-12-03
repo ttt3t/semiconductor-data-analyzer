@@ -192,6 +192,7 @@ static class Probe
         ((TextBox)settings.FindName("TxtMedianBinCount")).Text = "13";
         ((CheckBox)settings.FindName("ChkShowCumulativePercentage")).IsChecked = true;
         var config = ConfigLoader.Parse(ConfigLoader.Serialize((AnalyzerConfig)Call(settings, "ReadConfig")!));
+        Call(settings, "ShowConfig", legacy);
         settings.Close();
         Check(Enumerable.Range(0, 3).Select(config.HistogramBinCount).SequenceEqual(new[] { 40, 17, 13 }),
             "each mode can be edited independently in settings and survives INI round-trip");

@@ -287,12 +287,16 @@ static class Probe
             var config = new AnalyzerConfig { TestItemRow = 1, LowLimitRow = 2, HighLimitRow = 3, UnitRow = 4, TestNumberRow = 5,
                 DataStartRow = 6, TestItemStartColumn = 8, SerialNumberColumn = 1, XColumn = 2, YColumn = 3, SiteColumn = 4, SBinColumn = 5, HBinColumn = 6, WaferColumn = 7 };
             var settings = new SettingsWindow(config, _ => { }); settings.Show(); Pump();
-            ((TabControl)settings.FindName("SettingsTabs")).SelectedItem = settings.FindName("AnalysisTab"); Pump();
-            var prefer = (CheckBox)settings.FindName("ChkPreferGoodRetest");
+            var identity = (TabItem)settings.FindName("IniIdentityTab");
+            ((TabControl)settings.FindName("SettingsTabs")).SelectedItem = identity; Pump();
+            var prefer = ((StackPanel)((ScrollViewer)identity.Content).Content).Children.OfType<CheckBox>()
+                .Single(box => (string)box.Content == "良品优先");
             Check(prefer.IsChecked == false, "old analyzer INI initializes good-priority checkbox off");
             prefer.IsChecked = true;
             var edited = (AnalyzerConfig)Call(settings, "ReadConfig")!;
-            Check(edited.PreferGoodRetest && ((TextBox)settings.FindName("TxtConfig")).Text.Contains("[RetestSelection]"), "statistics/plot checkbox persists through actual INI editing pipeline");
+            var ini = (string)typeof(AnalyzerConfig).GetProperty("IniText", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(edited)!;
+            Check(edited.PreferGoodRetest && ini.Contains("[RetestSelection]"), "the retest tab writes good priority through the INI editing pipeline");
+            prefer.IsChecked = false;
             settings.Close();
             var product = new ManagedProduct { Name = "UI-good", ConfigText = ConfigLoader.Serialize(config), Flow = new() { new ProductTestStage() }, RetestMode = RetestMode.First };
             foreach (bool enabled in new[] { true, false })

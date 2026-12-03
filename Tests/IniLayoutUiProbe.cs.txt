@@ -66,7 +66,7 @@ static class Probe
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
             foreach (var child in Descendants<T>(VisualTreeHelper.GetChild(parent, i))) yield return child;
     }
-    static TextBox Input(IniLayoutWindow editor, string panel, string label)
+    static TextBox Input(IniLayoutView editor, string panel, string label)
     {
         var fields = View<StackPanel>(editor, panel);
         return fields.Children.Cast<DockPanel>().SelectMany(row => row.Children.OfType<TextBox>())
@@ -79,16 +79,20 @@ static class Probe
         Until(() => View<Button>(editor, "SyncButton").IsEnabled);
         return editor;
     }
-    static IniLayoutWindow OpenLayout(MainWindow main)
+    static (SettingsWindow Settings, IniLayoutView Editor) OpenLayout(MainWindow main)
     {
         Call(main, "BtnSettings_Click", main, new RoutedEventArgs());
         var settings = Application.Current.Windows.OfType<SettingsWindow>().Single();
-        View<TabControl>(settings, "SettingsTabs").SelectedItem = View<TabItem>(settings, "IniTab");
-        Click(settings, "BtnEditIniLayout");
-        return Editor();
+        View<TabControl>(settings, "SettingsTabs").SelectedItem = View<TabItem>(settings, "IniLayoutTab");
+        var editor = View<IniLayoutView>(settings, "LayoutEditor");
+        PreviewReady(editor);
+        return (settings, editor);
     }
 
-    static void MouseDown(IniLayoutWindow editor, DataGrid grid, int row, int column)
+    static void PreviewReady(IniLayoutView editor) => Until(() =>
+        View<DataGrid>(editor, "SampleGrid").Items.Count > 0 && Field<CancellationTokenSource?>(editor, "_previewCancellation") == null);
+
+    static void MouseDown(IniLayoutView editor, DataGrid grid, int row, int column)
     {
         grid.ScrollIntoView(grid.Items[row], grid.Columns[column]);
         grid.UpdateLayout();
@@ -98,19 +102,65 @@ static class Probe
         Call(editor, "Grid_DragStart", grid, args);
     }
 
-    static void EndDrag(IniLayoutWindow editor, DataGrid grid) =>
+    static void EndDrag(IniLayoutView editor, DataGrid grid) =>
         Call(editor, "Grid_DragEnd", grid, new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
         { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
 
-    static void Synced(IniLayoutWindow editor)
+    static void CloseSettings(SettingsWindow settings, string choice)
     {
-        var status = View<TextBlock>(editor, "SaveStatus");
-        Until(() => !editor.IsVisible || status.Text.StartsWith("同步失败：", StringComparison.Ordinal));
-        if (editor.IsVisible) throw new Exception(status.Text);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(5) };
+        timer.Tick += (_, _) =>
+        {
+            var dialog = Application.Current.Windows.Cast<Window>().SingleOrDefault(w => w.Owner == settings && w.Title == "保存设置");
+            if (dialog == null) return;
+            timer.Stop();
+            Descendants<Button>(dialog).Single(button => (string)button.Content == choice)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        timer.Start();
+        settings.Close();
+        try
+        {
+            var status = View<TextBlock>(settings, "TxtStatus");
+            Until(() => !settings.IsVisible || status.Text.StartsWith("保存失败：", StringComparison.Ordinal));
+            if (settings.IsVisible) throw new Exception(status.Text);
+            Check(!timer.IsEnabled, "closing changed settings prompts for a save choice");
+        }
+        finally { timer.Stop(); }
     }
 
     static Border Badge(Window window) => Descendants<Border>(View<Button>(window, "MessageCenterButton"))
         .Single(border => border.Name == "UnreadBadge");
+
+    static void CheckLinkedSettings(string folder, string csv, string standalone)
+    {
+        var store = new ProductCatalogStore(Path.Combine(folder, "linked-catalog.json"));
+        var stage = new ProductTestStage();
+        store.Catalog.Products.Add(new() { Name = "Linked settings", ConfigText = Ini,
+            Flow = new() { stage }, Files = new() { new() { StageId = stage.Id, FilePath = csv, Lot = "L1" } } });
+        var manager = new ProductManagementWindow(store);
+        manager.Show();
+        View<TabControl>(manager, "MainTabs").SelectedItem = View<TabItem>(manager, "FilesTab");
+        View<DataGrid>(manager, "DgFiles").SelectedIndex = 0;
+        MainWindow Open()
+        {
+            var existing = Application.Current.Windows.OfType<MainWindow>().ToHashSet();
+            Call(manager, "OpenFile_Click", manager, new RoutedEventArgs());
+            Until(() => !Field<bool>(manager, "_busy") && Application.Current.Windows.OfType<MainWindow>().Any(window => !existing.Contains(window)));
+            return Application.Current.Windows.OfType<MainWindow>().Single(window => !existing.Contains(window));
+        }
+        var first = Open();
+        var second = Open();
+        var (settings, editor) = OpenLayout(first);
+        Input(editor, "IdentityFields", "测试站点 (Site)").Text = "9";
+        CloseSettings(settings, "保存");
+        Until(() => Field<CsvParseResult>(second, "_data").Records.Single().Site == "7");
+        var saved = new ProductCatalogStore(Path.Combine(folder, "linked-catalog.json")).Catalog.Products.Single();
+        Check(Field<CsvParseResult>(first, "_data").Records.Single().Site == "7" &&
+            ConfigLoader.Parse(saved.ConfigText).SiteColumn == 9 && File.ReadAllText(AppSettings.LastConfigCopyPath) == standalone,
+            "saving a managed analyzer updates the product on disk and refreshes other linked analyzers without changing the standalone INI");
+        first.Close(); second.Close(); manager.Close();
+    }
 
     sealed class TestTime(DateTimeOffset now) : TimeProvider
     {
@@ -264,17 +314,21 @@ static class Probe
             Wait((Task)Call(main, "ApplySettings", ConfigLoader.Parse(Ini))!);
             Wait((Task)Call(main, "OpenSelectedFilesAsync", (object)new[] { csv })!);
             var old = Field<CsvParseResult>(main, "_data");
-            var editor = OpenLayout(main);
+            var (settings, editor) = OpenLayout(main);
             var grid = View<DataGrid>(editor, "SampleGrid");
-            Check(grid.Items.Count == 2 && grid.Columns.Count == 10, "INI settings open an independent populated CSV preview");
+            Check(grid.Items.Count == 2 && grid.Columns.Count == 10 && !Application.Current.Windows.OfType<IniLayoutWindow>().Any(),
+                "file and layout shows a populated CSV preview inside Settings");
             MouseDown(editor, grid, 0, 0);
             Call(editor, "SetDragPosition", 2);
             EndDrag(editor, grid);
             var names = Input(editor, "LayoutFields", "测项名称行");
             Check(names.Text == "1,2", "dragging across two preview rows sets both name rows");
-            Click(editor, "SyncButton");
-            Check(ReferenceEquals(old, Field<CsvParseResult>(main, "_data")) &&
-                View<TextBlock>(editor, "SaveStatus").Text.Contains("DataStartRow"), "invalid drag remains a draft with the original data intact");
+            bool invalid = false;
+            try { Call(settings, "ReadConfig"); }
+            catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException error)
+            { invalid = error.Message.Contains("DataStartRow"); }
+            Check(invalid && ReferenceEquals(old, Field<CsvParseResult>(main, "_data")),
+                "invalid drag remains a draft with the original data intact");
             names.Text = "1";
             var site = Input(editor, "IdentityFields", "测试站点 (Site)");
             var picker = ((DockPanel)site.Parent).Children.OfType<RadioButton>().Single();
@@ -282,32 +336,38 @@ static class Probe
             MouseDown(editor, grid, 1, 9);
             EndDrag(editor, grid);
             Check(site.Text == "9", "clicking a preview column assigns its original 1-based index");
-            Click(editor, "SyncButton");
-            Synced(editor);
+            View<TabControl>(settings, "SettingsTabs").SelectedItem = View<TabItem>(settings, "IniBinsTab");
+            Check(ReferenceEquals(old, Field<CsvParseResult>(main, "_data")), "switching settings tabs does not apply a draft");
+            CloseSettings(settings, "保存");
             string standalone = File.ReadAllText(AppSettings.LastConfigCopyPath);
             Check(standalone.Contains("; keep the source comment") && standalone.Contains("TestItemRows=1") &&
                 !standalone.Contains("TestItemRow=") && ConfigLoader.Parse(standalone).SiteColumn == 9 &&
                 Field<CsvParseResult>(main, "_data").Records.Single().Site == "7", "analysis sync saves the edited INI and reparses the current input");
 
+            (settings, editor) = OpenLayout(main);
+            Input(editor, "IdentityFields", "测试站点 (Site)").Text = "4";
+            CloseSettings(settings, "不保存");
+            Check(File.ReadAllText(AppSettings.LastConfigCopyPath) == standalone &&
+                Field<CsvParseResult>(main, "_data").Records.Single().Site == "7", "discarding a settings draft leaves the existing INI and dataset intact");
+
             var sources = new CsvImportSource[] { new(csv, ConfigText: Ini),
                 new(xlsx, new(false, "", false, false), ConfigText: Ini.Replace("SiteColumn=4", "SiteColumn=9"), Worksheet: "Imported") };
             Wait(main.OpenManagedFilesAsync(sources, ConfigLoader.Parse(Ini), RetestMode.Last));
-            editor = OpenLayout(main);
+            (settings, editor) = OpenLayout(main);
             var targets = View<ComboBox>(editor, "TargetList");
-            targets.SelectedIndex = 1;
-            Until(() => View<Button>(editor, "SyncButton").IsEnabled);
+            targets.SelectedIndex = 2;
+            PreviewReady(editor);
             var sheets = View<ComboBox>(editor, "SheetList");
             Check(sheets.Items.Count == 2 && ((ImportWorksheet)sheets.SelectedItem).Name == "Imported", "managed Excel preview opens the registered worksheet");
             sheets.SelectedIndex = 1;
-            Until(() => View<Button>(editor, "SyncButton").IsEnabled);
+            PreviewReady(editor);
             grid = View<DataGrid>(editor, "SampleGrid");
             var previewCells = (string[])grid.Items[1].GetType().GetProperty("Cells")!.GetValue(grid.Items[1])!;
             Check(previewCells[8] == "9", "switching the worksheet updates the visible Excel values");
-            targets.SelectedIndex = 0;
-            Until(() => View<Button>(editor, "SyncButton").IsEnabled);
+            targets.SelectedIndex = 1;
+            PreviewReady(editor);
             Input(editor, "IdentityFields", "测试站点 (Site)").Text = "9";
-            Click(editor, "SyncButton");
-            Synced(editor);
+            CloseSettings(settings, "保存");
             var after = Field<List<CsvImportSource>>(main, "_sources");
             Check(ConfigLoader.Parse(after[0].ConfigText).SiteColumn == 9 && after[1] == sources[1] &&
                 Field<CsvParseResult>(main, "_data").Records.Select(record => record.Site).SequenceEqual(new[] { "7", "8" }) &&
@@ -321,7 +381,7 @@ static class Probe
             Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
             {
                 var modal = Editor();
-                Input(modal, "IdentityFields", "测试站点 (Site)").Text = "9";
+                Input(View<IniLayoutView>(modal, "Editor"), "IdentityFields", "测试站点 (Site)").Text = "9";
                 Click(modal, "SyncButton");
             }));
             Click(registration, "BtnEditIniLayout");
@@ -329,6 +389,22 @@ static class Probe
                 ConfigLoader.Parse(registration.Files[1].ConfigText).SiteColumn == 9 && registration.Files[1].Worksheet == "Imported",
                 "registration sync prepares a layout override only for the selected record");
             registration.Close();
+
+            var ftStage = new ProductTestStage { Kind = "FT", Name = "终测" };
+            product.Flow.Add(ftStage);
+            var ftRegistration = new ManagedImportWindow(product, new[] { csv });
+            string ftError = "";
+            ftRegistration.Loaded += (_, _) => Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
+            {
+                View<ListBox>(ftRegistration, "StageList").SelectedItem = ftStage;
+                View<TextBox>(ftRegistration, "TxtLot").Text = "LOT-FT";
+                Click(ftRegistration, "BtnSave");
+                ftError = View<TextBlock>(ftRegistration, "TxtError").Text;
+                if (ftRegistration.IsVisible) ftRegistration.Close();
+            }));
+            Check(ftRegistration.ShowDialog() == true && ftError.Length == 0 &&
+                ftRegistration.Files.Single().StageId == ftStage.Id, "the FT registration dialog accepts a source with no UUID configured");
+            CheckLinkedSettings(folder, csv, standalone);
             CheckMessages(main, folder);
             CheckMessageRetention(folder);
             main.Close();

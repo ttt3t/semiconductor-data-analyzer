@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -12,23 +13,23 @@ namespace SemiconductorCsvAnalyzer;
 
 public partial class SettingsWindow : Window
 {
-    private readonly Func<AnalyzerConfig, Task> _apply;
-    private bool _applying;
+    private readonly Func<AnalyzerConfig, IReadOnlyDictionary<int, string>, Task> _apply;
     private readonly Action? _cancelApply;
-    private bool _closeAfterApply;
-    private string _fileName;
     private readonly RecentFilesService _recentFiles;
     private readonly Func<string, Task>? _openCsv;
+    private readonly CsvParseResult? _data;
     private readonly UiPreferencesService _uiPreferences;
     private readonly Action? _applyPreferences;
-    private bool _syncing = true;
-    private bool _analysisDirty;
-    private bool _identityDirty;
-    private readonly CsvParseResult? _data;
-    private readonly Func<AnalyzerConfig, int?, Task>? _applyLayout;
     private readonly IReadOnlyList<CsvImportSource> _layoutSources;
-    private IniLayoutWindow? _layoutEditor;
-    private TabItem? _lastTab;
+    private readonly CsvImportSource? _previewSource;
+    private readonly bool _fixedTestMode;
+    private readonly Func<string, string>? _exportText;
+    private readonly Dictionary<int, string> _sourceDrafts = new();
+    private Dictionary<int, string> _savedSources = new();
+    private UiPreferences _savedPreferences;
+    private string _iniText = "", _savedText, _fileName = "config.ini";
+    private bool _syncing = true, _analysisDirty, _applying, _allowClose, _confirmingClose;
+    private readonly TestAnalysisMode? _managedTestMode;
 
     public SettingsWindow(AnalyzerConfig config, Action<AnalyzerConfig> apply)
         : this(config, c => { apply(c); return Task.CompletedTask; }) { }
@@ -37,36 +38,46 @@ public partial class SettingsWindow : Window
         Func<string, Task>? openCsv = null, RecentFilesService? recentFiles = null,
         UiPreferencesService? uiPreferences = null, CsvParseResult? data = null, Action? cancelApply = null, string csvPath = "",
         Action? applyPreferences = null, UiPreferences? preferences = null,
-        Func<AnalyzerConfig, int?, Task>? applyLayout = null, IReadOnlyList<CsvImportSource>? layoutSources = null)
+        Func<AnalyzerConfig, IReadOnlyDictionary<int, string>, Task>? applyLayout = null,
+        IReadOnlyList<CsvImportSource>? layoutSources = null, bool productDefaults = false,
+        bool fixedTestMode = false, CsvImportSource? previewSource = null, Func<string, string>? exportText = null,
+        TestAnalysisMode? managedTestMode = null)
     {
-        InitializeComponent();
-        _apply = apply;
+        _apply = applyLayout ?? ((value, _) => apply(value));
         _cancelApply = cancelApply;
         _openCsv = openCsv;
+        _data = data;
         _recentFiles = recentFiles ?? RecentFilesService.Current;
         _uiPreferences = uiPreferences ?? UiPreferencesService.Current;
         _applyPreferences = applyPreferences;
-        _data = data;
-        _applyLayout = applyLayout;
         _layoutSources = layoutSources ?? Array.Empty<CsvImportSource>();
-        if (csvPath.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) TxtCsvSamplePath.Text = csvPath;
-        _fileName = "config.ini";
-        ShowConfig(config);
-        ShowPreferences(preferences ?? _uiPreferences.Value);
-        _lastTab = SettingsTabs.SelectedItem as TabItem;
-        _syncing = false;
-        Closing += (_, e) =>
+        _previewSource = previewSource ?? _layoutSources.FirstOrDefault(IniLayoutPreview.Supports);
+        _fixedTestMode = fixedTestMode;
+        _managedTestMode = managedTestMode;
+        _exportText = exportText;
+        _savedPreferences = (preferences ?? _uiPreferences.Value).Clone();
+        InitializeComponent();
+        if (productDefaults)
         {
-            if (_layoutEditor != null) { e.Cancel = true; _layoutEditor.Activate(); return; }
-            if (_csvDetectionCancellation != null)
-            { e.Cancel = true; _closeAfterDetection = true; _csvDetectionCancellation.Cancel(); }
-            if (_applying) { e.Cancel = true; _closeAfterApply = true; _cancelApply?.Invoke(); TxtStatus.Text = "正在停止处理…"; }
-        };
+            Title = "产品默认解析配置";
+            PreferencesTab.Visibility = Visibility.Collapsed;
+        }
+        ShowConfig(config);
+        ShowPreferences(_savedPreferences);
+        CsvFormat.Configure(ReadConfig, AdoptCsvFormat, csvPath, _recentFiles, RefreshRecentFiles);
+        _savedText = _iniText;
+        _syncing = false;
         RefreshRecentFiles();
         BtnRecentCsv.IsEnabled = _openCsv != null;
-        Closed += (_, _) => { RecentConfigs.ItemsSource = RecentCsvs.ItemsSource = null; };
+        Closing += Settings_Closing;
         var lease = new DatasetLease(data?.Records.AsEnumerable() ?? Enumerable.Empty<CsvRecord>());
-        Closed += (_, _) => lease.Dispose();
+        Closed += (_, _) =>
+        {
+            LayoutEditor.Stop();
+            CsvFormat.Stop();
+            RecentConfigs.ItemsSource = RecentCsvs.ItemsSource = null;
+            lease.Dispose();
+        };
     }
 
     private void RefreshRecentFiles()
@@ -103,64 +114,45 @@ public partial class SettingsWindow : Window
 
     private async Task UseRecentFileAsync(RecentFileEntry file, bool config)
     {
-        if (_applying || (!config && _openCsv == null)) return;
+        if (_applying) return;
+        if (config) { LoadDraft(file.FilePath); return; }
+        if (_openCsv == null || !await ConfirmChangesAsync()) return;
         try
         {
-            _applying = true; IsEnabled = false; TxtStatus.Text = "处理中…";
-            if (config)
-            {
-                var loaded = ConfigLoader.Load(file.FilePath);
-                await _apply(loaded);
-                _recentFiles.RememberConfig(file.FilePath);
-            }
-            else await _openCsv!(file.FilePath);
-            _applying = false; IndependentWindow.Accept(this);
+            SetApplying(true);
+            await _openCsv(file.FilePath);
+            _allowClose = true;
+            Close();
         }
-        catch (OperationCanceledException) { TxtStatus.Text = "已取消打开，当前数据保持不变。"; }
+        catch (OperationCanceledException) { TxtStatus.Text = "已取消打开"; }
         catch (Exception ex) { TxtStatus.Text = "打开失败：" + ex.Message; RefreshRecentFiles(); }
-        finally { _applying = false; IsEnabled = true; }
+        finally { SetApplying(false); }
     }
 
     private void ShowConfig(AnalyzerConfig config)
     {
-        _fileName = string.IsNullOrEmpty(config.ConfigFileName) ? "config.ini" : Path.ChangeExtension(config.ConfigFileName, ".ini");
-        string text = ConfigLoader.Serialize(config);
-        if (config.IniText is { } original)
-        {
-            var originalConfig = ConfigLoader.Parse(original, _fileName);
-            if (originalConfig.BinMode != config.BinMode)
-            {
-                original = UpdateAnalysisFields(original, new(StringComparer.OrdinalIgnoreCase) { ["BinMode"] = config.BinMode });
-                originalConfig.BinMode = config.BinMode;
-            }
-            if (text == ConfigLoader.Serialize(originalConfig)) text = original;
-        }
-        TxtConfig.Text = text;
+        _fileName = string.IsNullOrWhiteSpace(config.ConfigFileName) ? "config.ini" : Path.ChangeExtension(config.ConfigFileName, ".ini");
+        _iniText = config.IniText ?? ConfigLoader.Serialize(config);
+        if (ConfigLoader.Parse(_iniText, _fileName).BinMode != config.BinMode)
+            _iniText = UpdateAnalysisFields(_iniText, new() { ["BinMode"] = config.BinMode });
         ShowAnalysisControls(config);
-        ShowSBinDescriptions(config);
-        ShowIdentityControls(config);
+        ShowLayoutEditor();
+        ShowIniRules(ConfigLoader.Parse(_iniText, _fileName));
     }
 
-    private AnalyzerConfig ReadConfig()
+    private AnalyzerConfig ReadConfig() => ReadDraft().Config;
+
+    private (AnalyzerConfig Config, Dictionary<int, string> Sources) ReadDraft()
     {
-        if (_sbinDescriptionsDirty)
-        {
-            string descriptionIni = ReplaceSBinDescriptions(TxtConfig.Text, TxtSBinDescriptions.Text);
-            _ = ConfigLoader.Parse(descriptionIni, _fileName);
-            TxtConfig.Text = descriptionIni; _sbinDescriptionsDirty = false;
-        }
-        if (_identityDirty)
-        {
-            var numbers = RetestIdentityService.ParseTestNumbers(TxtUuidTestNumbers.Text);
-            var editedIdentity = UpdateIdentityFields(TxtConfig.Text, ModeFT.IsChecked == true ? "FT" : "CP", string.Join(",", numbers));
-            _ = ConfigLoader.Parse(editedIdentity, _fileName);
-            TxtConfig.Text = editedIdentity;
-            _identityDirty = false;
-        }
-        var config = ConfigLoader.Parse(TxtConfig.Text, _fileName);
-        if (!_analysisDirty) return config;
-        // The INI remains authoritative; only the controls actually edited in the analysis tab
-        // can write it back. Switching from the text editor first reloads all these controls.
+        var (text, sources) = LayoutEditor.ReadSettings();
+        var config = ConfigLoader.Parse(ReadIniRules(text), _fileName);
+        if (_analysisDirty)
+            config = ReadAnalysisSettings(config);
+        return (config, CollectSourceDrafts(sources));
+    }
+
+    private AnalyzerConfig ReadAnalysisSettings(AnalyzerConfig config)
+    {
         if (!double.TryParse(TxtOutlierSigma.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double sigma) || !double.IsFinite(sigma) || sigma <= 0)
             throw new InvalidDataException("离群阈值必须是大于 0 的有限数字，例如 6 或 3.5。");
         string bins = ReadBinCount(TxtBinCount, "固定等宽");
@@ -171,7 +163,6 @@ public partial class SettingsWindow : Window
         string mode = (CmbHistogramMode.SelectedItem as ComboBoxItem)?.Tag as string ?? "Fixed";
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["PreferGoodRetest"] = (ChkPreferGoodRetest.IsChecked == true).ToString(),
             ["RemoveOutliers"] = (ChkRemoveOutliers.IsChecked == true).ToString(),
             ["OutlierSigma"] = sigma.ToString("R", CultureInfo.InvariantCulture),
             ["BinCount"] = bins, ["SpecZoneBinCount"] = specZoneBins, ["MedianBinCount"] = medianBins, ["BinMode"] = mode,
@@ -187,11 +178,8 @@ public partial class SettingsWindow : Window
             ["ScatterShowThreeSigma"] = (ChkScatterShowThreeSigma.IsChecked == true).ToString(),
             ["ScatterShowConnections"] = (ChkScatterShowConnections.IsChecked == true).ToString()
         };
-        string edited = UpdateAnalysisFields(TxtConfig.Text, fields);
-        config = ConfigLoader.Parse(edited, _fileName);
-        TxtConfig.Text = edited;
-        _analysisDirty = false;
-        return config;
+        var updated = ConfigLoader.Parse(UpdateAnalysisFields(config.IniText!, fields), _fileName);
+        return ConfigLoader.Serialize(config) == ConfigLoader.Serialize(updated) ? config : updated;
     }
 
     private static string ReadBinCount(TextBox box, string mode)
@@ -201,44 +189,20 @@ public partial class SettingsWindow : Window
         return count.ToString(CultureInfo.InvariantCulture);
     }
 
-    private static string UpdateAnalysisFields(string text, Dictionary<string, string> fields)
-    {
-        // Preserve user comments and unrelated configuration when using the convenient controls.
-        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var lines = text.Replace("\r\n", "\n").Split('\n');
-        string section = "";
-        for (int i = 0; i < lines.Length; i++)
+    private static string UpdateAnalysisFields(string text, Dictionary<string, string> fields) =>
+        IniLayoutEditor.UpdateValues(text, fields.Select(field => (field.Key switch
         {
-            string line = lines[i].Trim();
-            if (line.StartsWith('[') && line.EndsWith(']')) { section = line[1..^1].Trim(); continue; }
-            if (section.Equals("SBinCategories", StringComparison.OrdinalIgnoreCase) ||
-                section.Equals("SBinDescriptions", StringComparison.OrdinalIgnoreCase) ||
-                section.Equals("ProgramCompatibility", StringComparison.OrdinalIgnoreCase)) continue;
-            int equals = line.IndexOf('=');
-            if (equals <= 0 || line.StartsWith(';') || line.StartsWith('#')) continue;
-            string key = line[..equals].Trim();
-            if (fields.TryGetValue(key, out string? value)) { lines[i] = key + "=" + value; found.Add(key); }
-        }
-        string result = string.Join(Environment.NewLine, lines);
-        var scatter = fields.Where(p => !found.Contains(p.Key) && p.Key.StartsWith("Scatter", StringComparison.Ordinal)).ToList();
-        var histogram = fields.Where(p => !found.Contains(p.Key) && !p.Key.StartsWith("Scatter", StringComparison.Ordinal) && p.Key is not "RemoveOutliers" and not "OutlierSigma" and not "PreferGoodRetest" and not "StdfLimitSignificantDigits").ToList();
-        if (!found.Contains("StdfLimitSignificantDigits") && fields.TryGetValue("StdfLimitSignificantDigits", out var limitDigits))
-            result += Environment.NewLine + "[Display]" + Environment.NewLine + "StdfLimitSignificantDigits=" + limitDigits;
-        var robust = fields.Where(p => !found.Contains(p.Key) && p.Key is "RemoveOutliers" or "OutlierSigma").ToList();
-        if (!found.Contains("PreferGoodRetest") && fields.TryGetValue("PreferGoodRetest", out var preferGood))
-            result += Environment.NewLine + "[RetestSelection]" + Environment.NewLine + "PreferGoodRetest=" + preferGood;
-        if (histogram.Count > 0) result += Environment.NewLine + "[Histogram]" + Environment.NewLine + string.Join(Environment.NewLine, histogram.Select(p => p.Key + "=" + p.Value));
-        if (scatter.Count > 0) result += Environment.NewLine + "[Scatter]" + Environment.NewLine + string.Join(Environment.NewLine, scatter.Select(p => p.Key + "=" + p.Value));
-        if (robust.Count > 0) result += Environment.NewLine + "[Robust]" + Environment.NewLine + string.Join(Environment.NewLine, robust.Select(p => p.Key + "=" + p.Value));
-        return result;
-    }
+            "StdfLimitSignificantDigits" => "Display",
+            "RemoveOutliers" or "OutlierSigma" => "Robust",
+            var key when key.StartsWith("Scatter", StringComparison.Ordinal) => "Scatter",
+            _ => "Histogram"
+        }, field.Key, field.Value)));
 
     private void ShowAnalysisControls(AnalyzerConfig config)
     {
         bool wasSyncing = _syncing; _syncing = true;
         try
         {
-            ChkPreferGoodRetest.IsChecked = config.PreferGoodRetest;
             ChkRemoveOutliers.IsChecked = config.RemoveOutliers;
             TxtOutlierSigma.Text = config.OutlierSigma.ToString("G", CultureInfo.InvariantCulture);
             TxtBinCount.Text = config.BinCount.ToString(CultureInfo.InvariantCulture);
@@ -262,117 +226,26 @@ public partial class SettingsWindow : Window
         finally { _syncing = wasSyncing; }
     }
 
-    private void SettingsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncing || !ReferenceEquals(e.Source, SettingsTabs)) return;
-        var selected = SettingsTabs.SelectedItem as TabItem;
-        try
-        {
-            if (ReferenceEquals(_lastTab, AnalysisTab) || ReferenceEquals(_lastTab, IdentityTab) || ReferenceEquals(_lastTab, SBinDescriptionTab)) _ = ReadConfig();
-            if (ReferenceEquals(selected, AnalysisTab)) ShowAnalysisControls(ConfigLoader.Parse(TxtConfig.Text, _fileName));
-            if (ReferenceEquals(selected, IdentityTab)) ShowIdentityControls(ConfigLoader.Parse(TxtConfig.Text, _fileName));
-            if (ReferenceEquals(selected, SBinDescriptionTab)) ShowSBinDescriptions(ConfigLoader.Parse(TxtConfig.Text, _fileName));
-            _lastTab = selected;
-            BtnApplyAnalysis.Visibility = ReferenceEquals(selected, AppearanceTab) ? Visibility.Collapsed : Visibility.Visible;
-        }
-        catch (Exception ex)
-        {
-            _syncing = true;
-            try { SettingsTabs.SelectedItem = _lastTab; }
-            finally { _syncing = false; }
-            TxtStatus.Text = "请先修正分析配置：" + ex.Message;
-        }
-    }
-
     private void AnalysisControlChanged(object sender, RoutedEventArgs e) { if (!_syncing) _analysisDirty = true; }
     private void AnalysisTextChanged(object sender, TextChangedEventArgs e) { if (!_syncing) _analysisDirty = true; }
     private void AnalysisSelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_syncing) _analysisDirty = true; }
 
-    private void IdentityControlChanged(object sender, RoutedEventArgs e) { if (!_syncing) _identityDirty = true; }
-    private void IdentityTextChanged(object sender, TextChangedEventArgs e) { if (!_syncing) _identityDirty = true; }
-
-    private void ShowIdentityControls(AnalyzerConfig config)
-    {
-        bool wasSyncing = _syncing; _syncing = true;
-        try
-        {
-            ModeCP.IsChecked = config.TestMode == TestAnalysisMode.CP;
-            ModeFT.IsChecked = config.TestMode == TestAnalysisMode.FT;
-            TxtUuidTestNumbers.Text = string.Join(",", config.UuidTestNumbers);
-            _identityDirty = false;
-        }
-        finally { _syncing = wasSyncing; }
-    }
-
-    private async void BtnUuid_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var window = new FtUuidWindow(TxtUuidTestNumbers.Text, _data, ConfigLoader.Parse(TxtConfig.Text, _fileName));
-            if (await IndependentWindow.ShowAsync(window) && IsVisible) TxtUuidTestNumbers.Text = window.TestNumbers;
-        }
-        catch (Exception ex) { TxtStatus.Text = ex.Message; }
-    }
-
-    private static string UpdateIdentityFields(string text, string mode, string numbers)
-    {
-        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["TestMode"] = mode, ["UuidTestNumbers"] = numbers };
-        var lines = text.Replace("\r\n", "\n").Split('\n');
-        string section = "";
-        foreach (int index in Enumerable.Range(0, lines.Length))
-        {
-            string line = lines[index].Trim();
-            if (line.StartsWith('[') && line.EndsWith(']')) { section = line[1..^1].Trim(); continue; }
-            if (!section.Equals("RetestIdentity", StringComparison.OrdinalIgnoreCase) || line.StartsWith(';') || line.StartsWith('#')) continue;
-            int eq = line.IndexOf('=');
-            if (eq > 0 && fields.Remove(line[..eq].Trim(), out var value)) lines[index] = line[..eq].Trim() + "=" + value;
-        }
-        return string.Join(Environment.NewLine, lines) + (fields.Count == 0 ? "" : Environment.NewLine + "[RetestIdentity]" + Environment.NewLine +
-            string.Join(Environment.NewLine, fields.Select(p => p.Key + "=" + p.Value)));
-    }
-
-    private void ShowPreferences(UiPreferences preferences)
-    {
-        ChkCompactTable.IsChecked = preferences.CompactTable;
-        ChkShowColumnFilters.IsChecked = preferences.ShowColumnFilters;
-        ChkAlternateRows.IsChecked = preferences.AlternateRows;
-        RunBySerial.IsChecked = preferences.RunSelection == RunSelectionMode.SerialNumber;
-        RunByCoordinates.IsChecked = preferences.RunSelection == RunSelectionMode.WaferCoordinates;
-        CmbDefaultStdfMode.SelectedIndex = preferences.DefaultStdfMode == StdfImportMode.Advantest93K ? 1 : 0;
-    }
-
-    private void BtnSavePreferences_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            _uiPreferences.Save(new UiPreferences
-            {
-                CompactTable = ChkCompactTable.IsChecked == true,
-                ShowColumnFilters = ChkShowColumnFilters.IsChecked == true,
-                AlternateRows = ChkAlternateRows.IsChecked == true,
-                RunSelection = RunByCoordinates.IsChecked == true ? RunSelectionMode.WaferCoordinates : RunSelectionMode.SerialNumber,
-                DefaultStdfMode = CmbDefaultStdfMode.SelectedIndex == 1 ? StdfImportMode.Advantest93K : StdfImportMode.Standard
-            });
-            _applyPreferences?.Invoke();
-            TxtStatus.Text = "界面设置已保存并生效；当前数据与分析配置保持不变。";
-        }
-        catch (Exception ex) { TxtStatus.Text = "界面设置保存失败：" + ex.Message; }
-    }
-
     private void BtnLoad_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog
-        {
-            Title = "加载 INI 配置",
-            Filter = "INI 配置 (*.ini)|*.ini|旧版文本配置 (*.txt)|*.txt",
-            DefaultExt = ".ini"
-        };
-        if (dialog.ShowDialog(this) != true) return;
+        var dialog = new OpenFileDialog { Title = "加载 INI 配置", Filter = "INI 配置 (*.ini)|*.ini|旧版文本配置 (*.txt)|*.txt" };
+        if (dialog.ShowDialog(this) == true) LoadDraft(dialog.FileName);
+    }
+
+    private void LoadDraft(string path)
+    {
         try
         {
-            ShowConfig(ConfigLoader.Load(dialog.FileName));
-            _recentFiles.RememberConfig(dialog.FileName); RefreshRecentFiles();
-            TxtStatus.Text = $"已载入 {Path.GetFileName(dialog.FileName)}，点击“应用并重算”生效。";
+            var config = ConfigLoader.Load(path);
+            KeepSourceDrafts(CollectSourceDrafts(LayoutEditor.ReadSettings(includeDefault: false).Sources));
+            ShowConfig(config);
+            _recentFiles.RememberConfig(path);
+            RefreshRecentFiles();
+            TxtStatus.Text = $"已载入 {Path.GetFileName(path)}";
         }
         catch (Exception ex) { TxtStatus.Text = "加载失败：" + ex.Message; }
     }
@@ -382,47 +255,138 @@ public partial class SettingsWindow : Window
         try
         {
             var config = ReadConfig();
-            var dialog = new SaveFileDialog
-            {
-                Title = "导出 INI 配置", Filter = "INI 配置 (*.ini)|*.ini",
-                DefaultExt = ".ini", AddExtension = true, FileName = "config.ini"
-            };
+            string text = _exportText?.Invoke(config.IniText!) ?? config.IniText!;
+            var dialog = new SaveFileDialog { Title = "导出 INI 配置", Filter = "INI 配置 (*.ini)|*.ini",
+                DefaultExt = ".ini", AddExtension = true, FileName = _exportText == null ? "config.ini" : _fileName };
             if (dialog.ShowDialog(this) != true) return;
-            ConfigLoader.SaveText(dialog.FileName, config.IniText ?? TxtConfig.Text);
-            _recentFiles.RememberConfig(dialog.FileName); RefreshRecentFiles();
+            ConfigLoader.SaveText(dialog.FileName, text);
+            _recentFiles.RememberConfig(dialog.FileName);
+            RefreshRecentFiles();
             TxtStatus.Text = "配置已导出：" + dialog.FileName;
         }
         catch (Exception ex) { TxtStatus.Text = "导出失败：" + ex.Message; }
     }
 
-    private async void BtnApply_Click(object sender, RoutedEventArgs e)
+    private Dictionary<int, string> SourceChanges(Dictionary<int, string> drafts)
     {
-        if (_applying) return;
+        var changes = new Dictionary<int, string>();
+        foreach (int index in _savedSources.Keys.Union(drafts.Keys))
+        {
+            string original = OriginalSourceIni(index);
+            string saved = _savedSources.GetValueOrDefault(index, original);
+            string draft = drafts.GetValueOrDefault(index, original);
+            if (draft != saved) changes.Add(index, draft);
+        }
+        return changes;
+    }
+
+    private bool HasChanges()
+    {
         try
         {
-            var config = ReadConfig();
-            _applying = true;
-            SettingsTabs.IsEnabled = ConfigActions.IsEnabled = BtnApplyAnalysis.IsEnabled = false;
-            BtnSettingsClose.Content = "取消处理";
-            TxtStatus.Text = "处理中…";
-            await _apply(config);
-            _applying = false;
-            IndependentWindow.Accept(this);
+            var draft = ReadDraft();
+            return draft.Config.IniText != _savedText || SourceChanges(draft.Sources).Count > 0 ||
+                PreferenceValues(ReadPreferences()) != PreferenceValues(_savedPreferences);
         }
-        catch (OperationCanceledException) { TxtStatus.Text = "已取消，配置保持不变。"; }
-        catch (Exception ex) { TxtStatus.Text = "应用失败：" + ex.Message; }
-        finally
-        {
-            _applying = false;
-            SettingsTabs.IsEnabled = ConfigActions.IsEnabled = BtnApplyAnalysis.IsEnabled = true;
-            BtnSettingsClose.Content = "关闭";
-            if (_closeAfterApply) _ = Dispatcher.BeginInvoke(new Action(Close));
-        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return true; }
     }
-    private void SettingsClose_Click(object sender, RoutedEventArgs e)
+
+    private void Settings_Closing(object? sender, CancelEventArgs e)
     {
-        if (_csvDetectionCancellation != null) { _csvDetectionCancellation.Cancel(); TxtStatus.Text = "正在取消格式识别…"; }
-        else if (_applying) { _cancelApply?.Invoke(); TxtStatus.Text = "正在停止处理…"; }
-        else Close();
+        if (_allowClose) return;
+        if (_confirmingClose) { e.Cancel = true; return; }
+        if (_applying)
+        {
+            e.Cancel = true;
+            _cancelApply?.Invoke();
+            return;
+        }
+        if (!HasChanges()) return;
+        e.Cancel = true;
+        _confirmingClose = true;
+        _ = Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            try
+            {
+                if (!IsVisible || _applying || !await ConfirmChangesAsync()) return;
+                _allowClose = true;
+                Close();
+            }
+            finally { _confirmingClose = false; }
+        }));
+    }
+
+    private MessageBoxResult ConfirmSave()
+    {
+        MessageBoxResult answer = MessageBoxResult.Cancel;
+        var dialog = new Window
+        {
+            Owner = this, Title = "保存设置", Width = 330, SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false, FontFamily = FontFamily, FontSize = FontSize,
+            Background = (System.Windows.Media.Brush)FindResource("WorkspaceBackground")
+        };
+        var panel = new StackPanel { Margin = new(18) };
+        panel.Children.Add(new TextBlock { Text = "保存本次设置？", Margin = new(0, 0, 0, 16) });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var (label, value, style) in new[]
+        {
+            ("保存", MessageBoxResult.Yes, "PrimaryButton"),
+            ("不保存", MessageBoxResult.No, "WorkspaceButton"),
+            ("取消", MessageBoxResult.Cancel, "WorkspaceButton")
+        })
+        {
+            var button = new Button { Content = label, IsDefault = value == MessageBoxResult.Yes, IsCancel = value == MessageBoxResult.Cancel,
+                Style = (Style)FindResource(style), Margin = new(5, 0, 0, 0) };
+            button.Click += (_, _) => { answer = value; dialog.Close(); };
+            actions.Children.Add(button);
+        }
+        panel.Children.Add(actions);
+        dialog.Content = panel;
+        dialog.ShowDialog();
+        return answer;
+    }
+
+    private async Task<bool> ConfirmChangesAsync()
+    {
+        if (!HasChanges()) return true;
+        var answer = ConfirmSave();
+        if (answer != MessageBoxResult.Yes) return answer == MessageBoxResult.No;
+        return await SaveChangesAsync();
+    }
+
+    private async Task<bool> SaveChangesAsync()
+    {
+        SetApplying(true);
+        try
+        {
+            var draft = ReadDraft();
+            var sources = SourceChanges(draft.Sources);
+            if (draft.Config.IniText != _savedText || sources.Count > 0)
+            {
+                await _apply(draft.Config, sources);
+                _savedText = draft.Config.IniText!;
+                _savedSources = draft.Sources;
+            }
+            var preferences = ReadPreferences();
+            if (PreferenceValues(preferences) != PreferenceValues(_savedPreferences))
+            {
+                _uiPreferences.Save(preferences);
+                _savedPreferences = preferences;
+                _applyPreferences?.Invoke();
+            }
+            return true;
+        }
+        catch (OperationCanceledException) { TxtStatus.Text = "已取消保存"; }
+        catch (Exception ex) { TxtStatus.Text = "保存失败：" + ex.Message; }
+        finally { SetApplying(false); }
+        return false;
+    }
+
+    private void SetApplying(bool busy)
+    {
+        _applying = busy;
+        SettingsTabs.IsEnabled = ConfigActions.IsEnabled = !busy;
+        if (busy) TxtStatus.Text = "处理中…";
     }
 }

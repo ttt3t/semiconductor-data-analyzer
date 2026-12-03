@@ -36,6 +36,7 @@ public partial class MainWindow
             var prepared = await PrepareAnalysisAsync(result, _config);
             _columnValueFilters.Clear(); UpdateValueFilterHeaders();
             CommitAnalysis(result, prepared);
+            DetachManagedConfiguration();
             _sources = sources.ToList(); _currentCsvPath = sources[0].Path;
             _currentDataName = $"整合数据（{sources.Count} 个文件 / {result.Wafers.Count} 个 wafer）";
             UpdateWindowTitle();
@@ -52,6 +53,7 @@ public partial class MainWindow
             var merged = await ReadImportAsync(() => DatasetService.AppendSources(_data, sources, _config));
             var prepared = await PrepareAnalysisAsync(merged, _config);
             CommitAnalysis(merged, prepared);
+            DetachManagedConfiguration();
             _sources.AddRange(sources);
             _currentDataName = $"整合数据（{_sources.Count} 个文件 / {_data.Wafers.Count} 个 wafer）";
             UpdateWindowTitle();

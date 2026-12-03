@@ -250,8 +250,6 @@ public partial class ManagedImportWindow : Window
             if (!DgFiles.CommitEdit(DataGridEditingUnit.Cell, true) || !DgFiles.CommitEdit(DataGridEditingUnit.Row, true)) throw new InvalidDataException("请修正测试时间、总数、良品数或良率输入。");
             ReadFilenameRule();
             if (StageList.SelectedItem is not ProductTestStage stage) throw new InvalidDataException("请选择测试步骤。");
-            if (SpecifiedMode.IsChecked != true && stage.Kind == "FT" && RetestIdentityService.ParseTestNumbers(_product.UuidTestNumbers).Count == 0)
-                throw new InvalidDataException("FT 自动计算请先在产品与流程中填写 UUID Test Num；只有汇总结果时可勾选指定良率。");
             foreach (var file in Files)
             {
                 // Populate empty fields with the current recipe; explicitly typed values always win.
