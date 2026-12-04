@@ -269,7 +269,8 @@ relocated = folder / "首测迁移.csv"
 relocated.write_bytes((folder / "常温 first.csv").read_bytes())
 changed = run("edit-registration", *product_args, "--registration", ids[0], "--file", relocated,
     "--test-time", "2026-11-30", "--ini", folder / "layout.ini")
-assert changed["registrationId"] == ids[0] and Path(changed["path"]) == relocated
+assert changed["registrationId"] == ids[0], changed
+assert Path(changed["path"]).samefile(relocated), (changed["path"], relocated)
 assert changed["testTime"].startswith("2026-11-30")
 before = catalog_path.read_bytes()
 fails(1, "edit-registration", *product_args, "--registration", ids[0], "--file", folder / "invalid.csv")
