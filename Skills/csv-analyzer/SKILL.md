@@ -1,9 +1,10 @@
 ---
 name: csv-analyzer
-description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe，读取 STDF 批次和晶圆信息，登记半导体测试文件、计算 CP 或 FT 良率，以及按测项、Site、晶圆和复测口径分析 CSV、Excel、STDF、ZIP 或 TAR 数据。用户要求给产品导入测试数据、查询已有登记、比较首测与末测、查看超限或良率时使用。
+description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe。登记或分析普通 CSV、Excel 前，先核对 INI 的文件格式、表格布局、身份列和批次／晶圆，再试读验证。也用于读取 STDF 批次和晶圆、处理 ZIP 或 TAR、查询已有登记、计算 CP 或 FT 良率，以及按测项、Site、晶圆与复测口径分析测试数据。
 compatibility: Windows x64、Git Bash 和 CSV Analyzer V2.1.3 的命令行包。运行命令的 Windows 用户需要能访问输入文件及所用产品目录。
 metadata:
   version: "2.1.3"
+  revision: "2"
 ---
 
 # CSV Analyzer
@@ -19,9 +20,25 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 "$CLI" --help
 ```
 
-文件参数优先使用 `D:/测试数据/首测.stdf` 这一类 Windows 路径。文件名有空格或中文时整段加引号。所有数据命令会在标准输出写一条 UTF-8 JSON；以进程退出码和 JSON 的 `ok` 判断结果。成功读取 `result`，失败读取 `error.code` 和 `error.message`。退出码 1 是处理失败，2 是参数错误，130 是取消。标准错误可能包含文件名识别提示。
+文件参数优先使用 `D:/测试数据/首测.stdf` 这一类 Windows 路径。文件名有空格或中文时整段加引号。所有数据命令会在标准输出写一条 UTF-8 JSON。以进程退出码和 JSON 的 `ok` 判断结果。成功读取 `result`，失败读取 `error.code` 和 `error.message`。退出码 1 是处理失败，2 是参数错误，130 是取消。标准错误可能包含文件名识别提示。
 
 默认产品目录属于运行命令的 Windows 用户，与桌面数据管理共用。用户指定了另一份目录时，在相关命令中使用同一个 `--catalog` 路径。
+
+## 普通 CSV 和 Excel 先核对 INI
+
+登记或分析普通 CSV、TXT、TSV、Excel 时，按下列步骤确定布局。可复制的模板、带多层表头的样本和预览方法见 [INI 布局与身份列](references/ini-layout.md)。
+
+1. **确认实际来源。** `inspect --file "$file"` 可列出 ZIP／TAR 成员或 Excel 工作表。先确定成员、工作表和所用模板，再看该表的真实单元格和几条测量记录。`inspect` 返回的是来源信息，Excel 的 `worksheets` 只列工作表，普通 CSV 的 `requiresLayout` 只说明是否需要布局。查看 STDF 元数据和读取软件导出的整合 CSV 可直接沿用文件内结构。
+2. **确定生效的 INI。** `analyze --file` 优先用 `--ini`，省略时用当前 Windows 用户的 `%LOCALAPPDATA%\SemiconductorCsvAnalyzer\last_config.ini`。`register` 优先用本次 `--ini`，省略时用产品的默认解析配置。同一次登记使用同一份覆盖配置，不同布局分开处理。`analyze --product ... --registration ...` 使用产品及所登记来源的配置，按登记 ID 分析时省略 `--ini`。新建产品时，传入适配来源的普通或产品 INI。
+3. **按真实表格填写行与列。** `[File]` 核对 CSV 编码、分隔符和引号字段。`[Layout]` 核对 `TestItemRows`、`DataStartRow`、`TestItemStartColumn` 和 LSL、USL、单位、Test Num 等所在行。名称和数据行号均从 1 开始。多行名称用逗号分隔，缺失的可选定义行填 `0`。测项列之间夹着备注或身份等非测量字段时，用 `TestItemColumns` 写明实际测量列。
+4. **逐一核对身份列。** `[IdentityColumns]` 分别检查 `SerialNumberColumn`、`XColumn`、`YColumn`、`SiteColumn`、`WaferColumn`、`SBinColumn` 和 `HBinColumn`。列号从 1 开始，字段确实缺失才填 `0`。普通文件做独立分析时，可用 `[PredictionContext]` 的 `LotColumn` 读批次列。登记到产品时用 `--lot` 指定登记批次。CP 多温匹配要核对 Lot、Wafer、XY；FT 要核对配置的 UUID 测项，UUID 留空时核对原始 SN。产品良率要核对芯片行的 HBIN 列和产品的良品 Bin 配置。
+5. **先试读，再登记。** 用确认过的候选 INI，选一份代表文件和已知测项运行 `analyze --file`。把 `result.records`、`result.sites`、`result.wafers`、`summaries` 的测项名、编号、单位、阈值和有效样本数跟样本对照，并查看 `warnings`。`ok: true` 表示命令完成，行列映射要通过实际值核验。发现列错位时，修改候选副本后重跑；对于没有核对过的不同布局，先查看新样本。
+
+```bash
+"$CLI" analyze --file "$file" --ini "$ini" --test "$known_test" --by-site --by-wafer
+```
+
+分析单个 Excel 工作表时加 `--sheet "$sheet"`。试读原始采样数量时，配置未开启良品优先可用 `--retest all`。`result.records` 是原始记录数，`selectedRecords` 是复测选择后的记录数，`summaries[].count` 是该测项分组可用于统计的有效数值数。
 
 ## 选择工作流
 
@@ -29,20 +46,26 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 
 - 用户只关心 STDF 的批次、晶圆和测试时间，运行 `"$CLI" inspect --file "$file"`，读取 `result.metadata.lotId`、`waferIds` 和 `testTime`。
 - 遇到 ZIP 或 TAR，先用 `inspect` 查成员完整路径，用 `--member` 选中指定成员。同一压缩包可重复填写 `--member`。TAR 默认读取可导入成员，多成员 ZIP 需要显式选择。
-- 遇到 Excel，先用 `inspect` 查工作表。用户指定工作表时通过 `--sheet` 传入名称，其他情况下使用首个可见工作表。
+- 遇到 Excel，先用 `inspect` 查工作表并按该工作表核对布局。用户指定工作表时通过 `--sheet` 传入名称，其他情况下使用首个可见工作表。
 - 登记已有产品前先跑 `products`，在输出的 `products[].steps` 中核对产品、步骤、CP／FT 和温度，优先传产品 ID 和步骤 ID。名称有歧义时根据用户给出的温度或 ID 确定。
 - 用户要求创建产品时，可执行 `"$CLI" create-product --name "$product_name" --ini "$product_ini"`。从桌面端导出的产品 INI 会带入 Testflow；普通解析 INI 创建常温步骤，可用 `--kind FT` 指定类型。
 
 ```bash
 "$CLI" products
+```
+
+登记 STDF 时可从文件读取批次。普通 CSV 或 Excel 用已经核对的布局和实际批次登记。
+
+```bash
 "$CLI" register --product "$product_id" --step "$step_id" --file "$file"
+"$CLI" register --product "$product_id" --step "$step_id" --file "$csv" --ini "$ini" --lot "$lot"
 "$CLI" files --product "$product_id"
 "$CLI" yield --product "$product_id"
 ```
 
 - `register` 对同一步骤可重复使用 `--file`，文件顺序用于同温复测。不同温度分别登记到对应步骤。
 - STDF 可读取文件内的批次、晶圆和时间。CSV／Excel 或缺少批次的 STDF 需要传 `--lot`。需要按用户给定值覆盖时，可传 `--wafer`、`--test-time` 或 `--ini`。CP 跨温匹配使用批次、晶圆、XY，FT 使用批次及配置的 UUID，UUID 留空时用批次及原始 SN。
-- `register` 会写入目录并计算良率。检查 `result.registrations` 的 `registrationId`、`added`、`lot` 和 `wafer`，以及 `failedFiles`。重复登记会返回原 ID。选中文件解析失败时整批退出。
+- `register` 会写入目录并计算良率。检查 `result.registrations` 的 `registrationId`、`added`、`lot` 和 `wafer`，以及 `failedFiles`。重复登记会返回原 ID。要修正已登记文件使用的 INI，在桌面数据管理「编辑登记 / 指定值」中选中文件，通过「可视化设置…」修改解析配置。选中文件解析失败时整批退出。
 - `yield` 默认读取已保存的结果。在 `result.yields` 核对总数、良品、不良、未完成、缺温、身份缺失及 `yieldPercent`。用户需要按当前数据更新统计时，用 `yield --recalculate` 后核对 `current` 和 `fileStatuses`。
 
 ### 分析测项
@@ -50,7 +73,7 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 临时查看文件用 `--file`。已登记的数据用 `files` 查 `registrationId`，再按登记 ID 分析。同一步骤可重复传入 `--registration` 合并分析，保留产品的解析配置和文件登记顺序。
 
 ```bash
-"$CLI" analyze --file "$file" --test 101 --by-site
+"$CLI" analyze --file "$csv" --ini "$ini" --test 101 --by-site
 "$CLI" analyze --product "$product_id" --registration "$registration_id" \
   --test "$test_id_or_name" --wafer "$wafer" --site "$site" --retest last
 ```

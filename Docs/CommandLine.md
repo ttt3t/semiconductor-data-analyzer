@@ -1,6 +1,6 @@
 # Git Bash 命令行
 
-从 V2.1.3 Release 下载 `SemiconductorCsvAnalyzer.Cli-V2.1.3-win-x64.zip` 后解压。Release 还提供 `csv-analyzer-skill-V2.1.3.zip`。解压后，将 `csv-analyzer` 目录交给支持 Agent Skills 的客户端。Skill 会读取其中的 `SKILL.md`，并使用本机 EXE 路径调用命令。
+从 V2.1.3 Release 下载 `SemiconductorCsvAnalyzer.Cli-V2.1.3-win-x64.zip` 后解压。Release 还提供 `csv-analyzer-skill-V2.1.3.zip`。将解压后的整个 `csv-analyzer` 目录交给支持 Agent Skills 的客户端。Skill 入口为 `SKILL.md`，随包的 `references/ini-layout.md` 提供普通 CSV／Excel 的 INI 模板和试读步骤。
 
 `SemiconductorCsvAnalyzer.Cli.exe` 提供产品登记和测项统计。把 EXE 放到本机目录，在 Windows 的 Git Bash 中可直接运行。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。
 
@@ -43,6 +43,8 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 用 `inspect --file` 查看 STDF 基本信息、ZIP / TAR 内部路径或 Excel 工作表名称。指定压缩包成员时填写 `--member '目录/文件名.stdf'`。选同一包的多个成员可重复 `--member`。TAR 默认读取可导入的成员，多成员 ZIP 需要选定成员。单个 Excel 可用 `--sheet 'Measurements'` 选工作表。
 
 ## 分析测项
+
+首次处理普通 CSV／Excel 时，先核对有效 INI 的文件格式、测项行列和芯片身份列。新布局可按 [INI 布局与身份列](../Skills/csv-analyzer/references/ini-layout.md)准备，再用只读分析核验一份代表文件。
 
 直接分析文件时使用 `--file`。CSV / Excel 可用 `--ini`，未填写时使用桌面分析器上次保存的解析配置。STDF 沿用个人读取模式，未保存模式时使用 93k，也可用 `--stdf-mode standard` 或 `--stdf-mode 93k` 指定。
 
