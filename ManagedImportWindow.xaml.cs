@@ -95,17 +95,11 @@ public partial class ManagedImportWindow : Window
                 if (entry.Metadata is not { } metadata) { notes.Add(entry.File.FileName + "：" + entry.Error); continue; }
                 var file = entry.File; var before = original[file.Id]; success++;
                 if (metadata.Warnings.Count > 0) notes.Add(file.FileName + "：警告：" + string.Join("；", metadata.Warnings));
-                if (file.Lot == before.Lot && metadata.LotId.Length > 0) file.Lot = metadata.LotId;
+                bool useTime = file.TestTime == before.TestTime && metadata.TestTime.HasValue;
+                ManagedRegistrationService.ApplyStdfMetadata(file, metadata, file.Lot == before.Lot,
+                    file.WaferOverride == before.WaferOverride, useTime);
+                if (useTime) _fallbackTimes.Remove(file.Id);
                 string[] wafers = metadata.WaferIds;
-                if (file.WaferOverride == before.WaferOverride)
-                {
-                    if (wafers.Length == 1 && metadata.Wafers.All(w => w.WaferId.Length > 0)) file.WaferOverride = wafers[0];
-                    else if (metadata.Wafers.Count > 1) file.WaferOverride = "";
-                }
-                if (file.TestTime == before.TestTime && metadata.TestTime is DateTime time)
-                {
-                    file.TestTime = file.DetectedStdfTestTime = time; file.UseStdfTestTime = true; _fallbackTimes.Remove(file.Id);
-                }
                 if (wafers.Length > 1) notes.Add(file.FileName + $"：保留 {wafers.Length} 个晶圆，按各片测试时间统计");
                 if (metadata.LotId.Length == 0 || wafers.Length == 0 || !metadata.TestTime.HasValue)
                     notes.Add(file.FileName + "：部分基本信息缺失，缺失项沿用文件名识别或登记默认值");

@@ -86,6 +86,47 @@ public static class SummaryService
         return new List<TestItemSummary>(expandedResults);
     }
 
+    internal static List<string> CollectSites(IReadOnlyList<TestItemData> items, IReadOnlyList<CsvRecord>? records = null)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int maxSites = int.MaxValue;
+        if (records != null && records.Count > 0)
+        {
+            var candidateSites = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < records.Count; i++)
+                candidateSites.Add(SiteKey(records[i].Site));
+            maxSites = candidateSites.Count;
+        }
+
+        for (int i = 0; i < items.Count && seen.Count < maxSites; i++)
+        {
+            var item = items[i];
+            var values = item.Values;
+            for (int j = 0; j < values.Count; j++)
+            {
+                if (seen.Add(SiteKey(values.GetRecordAt(j).Site)) && seen.Count >= maxSites)
+                    break;
+            }
+            if (seen.Count >= maxSites) break;
+            var errors = item.Errors;
+            for (int j = 0; j < errors.Count; j++)
+            {
+                if (seen.Add(SiteKey(errors[j].Site)) && seen.Count >= maxSites)
+                    break;
+            }
+        }
+
+        var sites = seen
+            .OrderBy(NumericText.SortKey)
+            .ThenBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (sites.Count == 0)
+            sites.Add("(空)");
+
+        return sites;
+    }
+
     private static string SiteKey(string site) => string.IsNullOrWhiteSpace(site) ? "(空)" : site;
 
     private static TestItemSummary Create(TestItemData item, string site, string? wafer, IReadOnlyList<TestValue> values, int errors,

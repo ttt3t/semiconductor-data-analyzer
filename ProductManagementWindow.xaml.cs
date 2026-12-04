@@ -294,6 +294,16 @@ public partial class ProductManagementWindow : Window
         if (index < 0) catalog.Products.Add(product); else catalog.Products[index] = product;
         _store.Save(catalog); RefreshProducts(product.Id);
     }
+    private void ReloadCatalog_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _store == null) return;
+        try
+        {
+            if (_store.ReloadIfChanged()) RefreshProducts();
+            TxtStatus.Text = "产品目录已刷新";
+        }
+        catch (Exception ex) { TxtStatus.Text = "刷新产品目录失败：" + ex.Message; }
+    }
     private void Standalone_Click(object sender, RoutedEventArgs e) => new MainWindow().Show();
     private ManagedAnalysisConfiguration LinkConfiguration(string productId)
     {
@@ -363,9 +373,7 @@ public partial class ProductManagementWindow : Window
         {
             var product = ProductCatalogStore.Clone(_product);
             product.FilenameRule = dialog.FilenameRule;
-            foreach (var file in dialog.Files)
-                if (!product.Files.Any(f => string.Equals(f.FilePath, file.FilePath, StringComparison.OrdinalIgnoreCase) && f.ArchiveEntry == file.ArchiveEntry &&
-                    f.Worksheet == file.Worksheet && f.StageId == file.StageId && f.Lot == file.Lot && f.WaferOverride == file.WaferOverride)) product.Files.Add(file);
+            foreach (var file in dialog.Files) ManagedRegistrationService.Register(product, file);
             SaveProduct(product); await CalculateAsync(product.Id);
         }
         catch (Exception ex) { TxtStatus.Text = ex.Message; }

@@ -84,7 +84,7 @@ public static class SpreadsheetImportService
     private static string RichText(XElement element) => XmlConvert.DecodeName(string.Concat(element.Descendants()
         .Where(e => e.Name.LocalName == "t" && !e.Ancestors().Any(a => a.Name.LocalName == "rPh")).Select(e => e.Value)));
 
-    private static ImportWorksheet SelectWorksheet(ImportWorksheet[] sheets, string? worksheet) =>
+    internal static ImportWorksheet SelectWorksheet(ImportWorksheet[] sheets, string? worksheet) =>
         worksheet == null ? sheets.FirstOrDefault(s => !s.Hidden) ?? sheets[0] :
             sheets.FirstOrDefault(s => s.Name == worksheet) ?? throw new InvalidDataException($"Excel 工作表已不存在：{worksheet}");
 

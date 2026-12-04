@@ -345,7 +345,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.0 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.3 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -687,7 +687,7 @@ public partial class MainWindow : Window
             List<TestItemSummary> summaries;
             using (ImportProgress.Stage(.65, .95, "生成测试项统计"))
             {
-                sites = CollectSites(scope.Items, scope.Records);
+                sites = SummaryService.CollectSites(scope.Items, scope.Records);
                 summaries = SummaryService.Build(analysis.Items, sites, scope.Wafers, combine, combineWafers, config);
                 ImportProgress.Report(1, true);
             }
@@ -946,47 +946,6 @@ public partial class MainWindow : Window
         "InSpec" => s.InSpecPercent.ToString("F1"),
         _ => ""
     };
-
-    private static List<string> CollectSites(IReadOnlyList<TestItemData> items, IReadOnlyList<CsvRecord>? records = null)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        int maxSites = int.MaxValue;
-        if (records != null && records.Count > 0)
-        {
-            var candidateSites = new HashSet<string>(StringComparer.Ordinal);
-            for (int i = 0; i < records.Count; i++)
-                candidateSites.Add(SiteKey(records[i].Site));
-            maxSites = candidateSites.Count;
-        }
-
-        for (int i = 0; i < items.Count && seen.Count < maxSites; i++)
-        {
-            var item = items[i];
-            var values = item.Values;
-            for (int j = 0; j < values.Count; j++)
-            {
-                if (seen.Add(SiteKey(values.GetRecordAt(j).Site)) && seen.Count >= maxSites)
-                    break;
-            }
-            if (seen.Count >= maxSites) break;
-            var errors = item.Errors;
-            for (int j = 0; j < errors.Count; j++)
-            {
-                if (seen.Add(SiteKey(errors[j].Site)) && seen.Count >= maxSites)
-                    break;
-            }
-        }
-
-        var sites = seen
-            .OrderBy(NumericText.SortKey)
-            .ThenBy(s => s, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (sites.Count == 0)
-            sites.Add("(空)");
-
-        return sites;
-    }
 
     private static string SiteKey(string? site)
         => string.IsNullOrWhiteSpace(site) ? "(空)" : site;

@@ -13,6 +13,7 @@
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Cli\**\*.cs" />
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <Resource Include="app.ico" Condition="Exists('app.ico')" />
     <EmbeddedResource Include="Docs\UserGuide.md" LogicalName="SemiconductorCsvAnalyzer.Docs.UserGuide.md" />

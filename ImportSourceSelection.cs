@@ -43,7 +43,7 @@ public static class ImportSourceSelection
                     token.ThrowIfCancellationRequested();
                     if (!ImportContainerService.IsSpreadsheet(source.ArchiveEntry ?? source.Path)) { sheets.Add(new(source, true)); continue; }
                     var definitions = SpreadsheetImportService.Worksheets(source, token);
-                    var first = definitions.FirstOrDefault(s => !s.Hidden) ?? definitions[0];
+                    var first = SpreadsheetImportService.SelectWorksheet(definitions, null);
                     sheets.AddRange(definitions.Select(s => new Candidate(source with { Worksheet = s.Name }, s == first)));
                 }
                 return sheets.ToArray();

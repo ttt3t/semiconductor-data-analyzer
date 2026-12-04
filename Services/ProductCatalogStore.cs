@@ -33,6 +33,15 @@ public sealed class ProductCatalogStore
         catch (JsonException ex) { throw new InvalidDataException("产品目录损坏，请从 catalog.json.bak 恢复；不会覆盖原目录。", ex); }
     }
     public static T Clone<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value))!;
+    public bool ReloadIfChanged()
+    {
+        if (!File.Exists(FilePath)) return false;
+        var current = Read(FilePath);
+        if (current.Revision == Catalog.Revision) return false;
+        Catalog = current;
+        Saved?.Invoke();
+        return true;
+    }
     public void DeleteProduct(string productId)
     {
         var next = Clone(Catalog);

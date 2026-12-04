@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>SemiconductorCsvAnalyzer.Cli</AssemblyName>
+    <RootNamespace>SemiconductorCsvAnalyzer.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Models/*.cs" Exclude="../Models/WaferDie.cs;../Models/WaferMapPage.cs;../Models/ColumnSearchState.cs;../Models/YieldSimulation.cs" Link="Models/%(Filename)%(Extension)" />
+    <Compile Include="
+      ../Services/AnalysisOperation.cs;../Services/AppSettings.cs;../Services/AtomicFile.cs;../Services/BinStatisticsService.cs;
+      ../Services/ConfigLoader.cs;../Services/CsvParseResult.SerialNumbers.cs;../Services/CsvParser.cs;../Services/CsvText.cs;
+      ../Services/DataFileService.cs;../Services/DatasetService*.cs;../Services/HBinClassifier.cs;
+      ../Services/ImportContainerService.cs;../Services/ImportProgress.cs;../Services/IniLayoutEditor.cs;../Services/IniLayoutPreview.cs;
+      ../Services/IntegratedCsvService.cs;
+      ../Services/LimitDisplay.cs;../Services/ManagedAnalysisService.cs;../Services/ManagedFilenameService.cs;../Services/ManagedRegistrationService.cs;
+      ../Services/MeasurementDisplay.cs;../Services/ProductCatalogStore.cs;../Services/ProductIni.cs;../Services/ProductYieldService*.cs;
+      ../Services/RetestIdentityService.cs;../Services/RetestPreference.cs;../Services/SerialNumberService.cs;../Services/SourceFileReader.cs;
+      ../Services/SpreadsheetImportService.cs;../Services/StatisticsService.cs;../Services/Stdf*.cs;../Services/SummaryService.cs;
+      ../Services/TarImportService.cs;../Services/TestNumberLabel*.cs;../Services/UiPreferencesService.cs;../Services/UnitConversion.cs;
+      ../Services/YieldReadProjection.cs" Link="Services/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
