@@ -1,6 +1,6 @@
 # CSV Analyzer 使用手册
 
-**V2.1.3 · GYF**
+**V2.1.4 · GYF**
 
 用于半导体 CSV / STDF 测试数据的良率统计、晶圆对比、阈值模拟与报告生成。本手册随程序内置，无需联网；点击左侧目录跳转，直接阅读排版后的 Markdown 内容。
 
@@ -431,7 +431,7 @@ Lot=批次A
 
 ### Git Bash 命令行
 
-V2.1.3 的 Release 附带 Windows x64 命令行包和 `csv-analyzer` Agent Skill。命令行可以登记原始文件、计算产品良率和查询测项统计。命令行登记后，可在已打开的数据管理窗口点「刷新产品目录」。完整参数和示例见源码仓库的 `Docs/CommandLine.md`。
+V2.1.4 的 Release 附带 Windows x64 命令行包和 `csv-analyzer` Agent Skill。命令行支持批量登记、产品维护、产品良率计算和测项统计，也可按 SBIN、批次／晶圆和测项范围筛选并导出整合 CSV 或 Fail 芯片／复测良品 XLSX。命令行修改产品目录后，可在已打开的数据管理窗口点「刷新产品目录」。完整参数和示例见源码仓库的 `Docs/CommandLine.md`。
 
 ## 11 · 常见情况
 

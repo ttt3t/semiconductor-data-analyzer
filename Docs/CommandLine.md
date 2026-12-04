@@ -1,8 +1,8 @@
 # Git Bash 命令行
 
-从 V2.1.3 Release 下载 `SemiconductorCsvAnalyzer.Cli-V2.1.3-win-x64.zip` 后解压。Release 还提供 `csv-analyzer-skill-V2.1.3.zip`。将解压后的整个 `csv-analyzer` 目录交给支持 Agent Skills 的客户端。Skill 入口为 `SKILL.md`，随包的 `references/ini-layout.md` 提供普通 CSV／Excel 的 INI 模板和试读步骤。
+从 V2.1.4 Release 下载 `SemiconductorCsvAnalyzer.Cli-V2.1.4-win-x64.zip` 后解压。Release 还提供 `csv-analyzer-skill-V2.1.4.zip`。将解压后的整个 `csv-analyzer` 目录交给支持 Agent Skills 的客户端。随包附有 INI 布局模板、组合筛选和来源清单示例。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4)
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。组合筛选、导出、目录维护和逐来源清单需要用包含这些命令的源码构建 CLI，可通过 `--help` 核对。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.4 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -35,7 +35,7 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 "$CLI" yield --product '产品 A' --recalculate
 ```
 
-- 每次登记属于同一个测试步骤，文件按输入顺序登记。STDF 默认读取文件内的批次、晶圆和测试时间。CSV 与 Excel 用 `--lot` 指定批次。需要手动覆盖时使用 `--lot`、`--wafer` 和 `--test-time '2026-12-04 08:30:00'`。CSV 和 Excel 沿用产品解析 INI，单次登记可用 `--ini` 指定布局。
+- 使用多个 `--file` 时，文件按输入顺序登记到同一个测试步骤。STDF 默认读取文件内的批次、晶圆和测试时间。CSV 与 Excel 用 `--lot` 指定批次。需要手动覆盖时使用 `--lot`、`--wafer` 和 `--test-time '2026-12-04 08:30:00'`。CSV 和 Excel 沿用产品解析 INI，单次登记可用 `--ini` 指定布局。
 - `register` 成功时写入产品目录和新统计。重复登记返回原 ID，`added` 为 `false`。本批选中的文件有解析失败时整批退出，保留上次目录。产品中其他已登记文件的失败数量可在 `failedFiles` 查看。
 - 已运行的数据管理窗口可点击左侧「刷新产品目录」查看更新。
 - `yield` 返回已保存的良率，`current` 表示结果与当前配置和源文件状态是否一致。使用 `--recalculate` 按当前源文件重新计算并保存。
