@@ -6,15 +6,17 @@ internal static class ManagedRegistrationService
 {
     internal static (ManagedDataFile File, bool Added) Register(ManagedProduct product, ManagedDataFile candidate)
     {
-        var existing = product.Files.FirstOrDefault(file =>
-            string.Equals(file.FilePath, candidate.FilePath, OperatingSystem.IsWindows()
-                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
-            file.ArchiveEntry == candidate.ArchiveEntry && file.Worksheet == candidate.Worksheet &&
-            file.StageId == candidate.StageId && file.Lot == candidate.Lot && file.WaferOverride == candidate.WaferOverride);
+        var existing = product.Files.FirstOrDefault(file => SameSource(file, candidate));
         if (existing != null) return (existing, false);
         product.Files.Add(candidate);
         return (candidate, true);
     }
+
+    internal static bool SameSource(ManagedDataFile file, ManagedDataFile candidate) =>
+        string.Equals(file.FilePath, candidate.FilePath, OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+        file.ArchiveEntry == candidate.ArchiveEntry && file.Worksheet == candidate.Worksheet &&
+        file.StageId == candidate.StageId && file.Lot == candidate.Lot && file.WaferOverride == candidate.WaferOverride;
 
     internal static void ApplyStdfMetadata(ManagedDataFile file, StdfFileMetadata metadata,
         bool useLot, bool useWafer, bool useTime)

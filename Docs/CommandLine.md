@@ -2,7 +2,7 @@
 
 从 V2.1.3 Release 下载 `SemiconductorCsvAnalyzer.Cli-V2.1.3-win-x64.zip` 后解压。Release 还提供 `csv-analyzer-skill-V2.1.3.zip`。将解压后的整个 `csv-analyzer` 目录交给支持 Agent Skills 的客户端。Skill 入口为 `SKILL.md`，随包的 `references/ini-layout.md` 提供普通 CSV／Excel 的 INI 模板和试读步骤。
 
-`SemiconductorCsvAnalyzer.Cli.exe` 提供产品登记和测项统计。把 EXE 放到本机目录，在 Windows 的 Git Bash 中可直接运行。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。组合筛选、导出、目录维护和逐来源清单需要用包含这些命令的源码构建 CLI，可通过 `--help` 核对。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -59,6 +59,19 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 - `--test` 接受测试编号或完整名称，可重复填写。默认合并 Site 与晶圆，`--by-site` 和 `--by-wafer` 可分组。用 `--site`、`--wafer` 指定具体范围。
 - `--retest` 可选 `all`、`first`、`last`、`retests`。基于登记记录分析时，默认沿用产品口径，可重复指定同一步骤的登记 ID。直接多选文件时，同批同片的 STDF 自动归组；确认文件属于同一晶圆时，可用 `--same-wafer`。
 - `summaries` 包含 Count、超限数、InSpec%、均值、中位数、标准差、Cpk 和显示阈值。缺少该统计值时返回 JSON 的 `null`。
+
+## 筛选并导出
+
+`analyze` 和 `export` 共用 `--filter`，可以按 SBIN、批次／晶圆与测项范围组合筛选。先用 `analyze` 核对样品数和测项，再用相同条件导出。`.csv` 是可重新打开的整合 CSV，`.xlsx` 是 Fail 芯片与复测良品工作簿。 [筛选 JSON 和导出参数](../Skills/csv-analyzer/references/cli-workflows.md#筛选和导出)
+
+```bash
+"$CLI" analyze --file "$file" --ini "$ini" --filter "$filter_json" --test 101
+"$CLI" export --file "$file" --ini "$ini" --filter "$filter_json" --test 101 --output 'D:/结果/整合.csv'
+```
+
+## 更新产品和登记
+
+用 `export-product` 取出当前产品 INI，用 `update-product` 加载编辑后的 Testflow 或解析配置。`edit-registration` 可改登记信息及重新定位源文件。`remove-registration` 与 `delete-product` 带 `--confirm` 后修改目录，保留源文件。`set-yield` 录入或更新物理分 Bin 良率。跨来源各有布局、工作表、成员或步骤时，用 `register --sources` 批量指定。 [维护命令和来源清单](../Skills/csv-analyzer/references/cli-workflows.md#产品和登记维护)
 
 ## 给本地 agent 调用
 

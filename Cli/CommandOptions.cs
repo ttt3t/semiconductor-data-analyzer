@@ -1,9 +1,19 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace SemiconductorCsvAnalyzer.Cli;
 
 internal sealed class CommandUsageException(string message) : Exception(message);
 
 internal sealed class CommandOptions
 {
+    private static readonly JsonSerializerOptions InputJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+    };
+
     private readonly Dictionary<string, List<string?>> _values = new(StringComparer.Ordinal);
 
     internal CommandOptions(ReadOnlySpan<string> args)
@@ -46,5 +56,12 @@ internal sealed class CommandOptions
         if (!_values.TryGetValue(name, out var values)) return false;
         if (values.Count != 1 || values[0] != null) throw new CommandUsageException($"--{name} 是开关，请填写一次。");
         return true;
+    }
+
+    internal T ReadJson<T>(string name) where T : class
+    {
+        string path = Required(name);
+        return JsonSerializer.Deserialize<T>(File.ReadAllText(path), InputJson)
+            ?? throw new CommandUsageException($"--{name} 的 JSON 内容为空：{path}");
     }
 }

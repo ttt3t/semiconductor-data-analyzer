@@ -38,13 +38,13 @@ public static class IntegratedCsvService
         => SaveRows(path, data.Items, data.Records);
 
     public static int Save(string path, CsvParseResult data, IReadOnlyCollection<string> wafers, RetestMode mode,
-        double? outlierSigma = null, AnalyzerConfig? config = null)
+        double? outlierSigma = null, AnalyzerConfig? config = null, bool overwrite = true)
     {
         if (outlierSigma.HasValue && (!double.IsFinite(outlierSigma.Value) || outlierSigma.Value <= 0))
             throw new ArgumentOutOfRangeException(nameof(outlierSigma), "离群阈值必须大于 0 且为有限数字。");
         var records = SelectRecords(data, wafers, mode, config);
         var bounds = outlierSigma.HasValue ? CalculateOutlierBounds(data.Items, records, outlierSigma.Value) : null;
-        SaveRows(path, data.Items, records, bounds);
+        SaveRows(path, data.Items, records, bounds, overwrite);
         return records.Count;
     }
 
@@ -127,7 +127,7 @@ public static class IntegratedCsvService
     }
 
     private static void SaveRows(string path, IReadOnlyList<TestItemData> items, IReadOnlyList<CsvRecord> records,
-        (double Lower, double Upper)[]? outlierBounds = null)
+        (double Lower, double Upper)[]? outlierBounds = null, bool overwrite = true)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[]? rowBuffer = null;
@@ -240,7 +240,7 @@ public static class IntegratedCsvService
                 }
             }
             AnalysisOperation.CheckCancellation();
-            File.Move(temp, path, overwrite: true);
+            File.Move(temp, path, overwrite);
         }
         finally
         {

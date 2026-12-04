@@ -74,10 +74,12 @@ cmp "$catalog" "$fixture/unchanged.json"
 "${SDA_TEST_PYTHON:-python3}" - "$fixture" "$app" <<'PY'
 from pathlib import Path
 import gzip
+import csv
 import json
 import struct
 import subprocess
 import sys
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 folder = Path(sys.argv[1])
@@ -89,10 +91,15 @@ def result(name):
     return response["result"]
 
 def run(*args):
-    process = subprocess.run([app, *map(str, args)], capture_output=True, check=True, text=True, encoding="utf-8")
+    process = subprocess.run([app, *map(str, args)], capture_output=True, text=True, encoding="utf-8")
     response = json.loads(process.stdout)
-    assert response["ok"], response
+    assert process.returncode == 0 and response["ok"], response
     return response["result"]
+
+def fails(code, *args):
+    process = subprocess.run([app, *map(str, args)], capture_output=True, text=True, encoding="utf-8")
+    response = json.loads(process.stdout)
+    assert process.returncode == code and not response["ok"], response
 
 created = result("create")
 products = result("products")["products"]
@@ -172,4 +179,116 @@ reg = run("register", "--catalog", folder / "catalog.json", "--product", created
 assert reg["registrations"][0]["lot"] == "LOT-STDF" and reg["registrations"][0]["wafer"] == "W02"
 assert run("analyze", "--file", stdf, "--test", "101")["summaries"][0]["mean"] == 2.25
 print("PASS CLI registration, saved yield, Bash arguments, retests, ZIP and Excel selection, STDF metadata, and atomic failure")
+
+catalog_path = folder / "catalog.json"
+product_args = ["--catalog", catalog_path, "--product", created["id"]]
+filter_path = folder / "筛选.json"
+filter_path.write_text(json.dumps({"sBins": ["01"], "locations": [{"lot": "LOT-A", "wafer": "W01"}],
+    "ranges": [{"test": "101", "minimum": 3, "maximum": 5}]}), encoding="utf-8")
+source_args = [*product_args, "--registration", ids[0], "--registration", ids[1], "--test", "101"]
+filtered = run("analyze", *source_args, "--filter", filter_path)
+assert (filtered["records"], filtered["filteredRecords"], filtered["selectedRecords"]) == (3, 1, 1), filtered
+assert filtered["summaries"][0]["mean"] == 4
+
+integrated = folder / "整合.csv"
+assert run("export", *source_args, "--filter", filter_path, "--site", "2", "--output", integrated)["records"] == 1
+reopened = run("analyze", "--file", integrated, "--test", "101")["summaries"][0]
+assert (reopened["mean"], reopened["lowLimit"], reopened["highLimit"]) == (4, 0, 10)
+fails(2, "export", *source_args, "--filter", filter_path, "--output", integrated)
+fails(2, "export", *source_args, "--output", folder / "常温 first.csv", "--overwrite")
+
+filter_path.write_text(json.dumps({"ranges": [{"test": "101", "deviation": {
+    "calculation": "absolute", "baseline": "golden", "goldenRun": 3, "negative": 0, "positive": 0}}]}), encoding="utf-8")
+assert run("analyze", *source_args, "--filter", filter_path, "--retest", "all")["filteredRecords"] == 1
+filter_path.write_text('{"locations":[{"lot":"LOT-A","waver":"W01"}]}', encoding="utf-8")
+fails(2, "analyze", *source_args, "--filter", filter_path)
+
+fail_book = folder / "Fail和复测良品.xlsx"
+failed = run("export", *source_args, "--retest", "all", "--output", fail_book)
+assert failed["failChips"] == 0 and failed["retestGoodChips"] == 1 and failed["records"] == 2, failed
+with ZipFile(fail_book) as saved:
+    names = [s.attrib["name"] for s in ElementTree.fromstring(saved.read("xl/workbook.xml")).iter(f"{{{ns}}}sheet")]
+    assert len(names) == 2 and "复测良品" in names[1], names
+
+ft_ini = folder / "FT配置.ini"
+ft_ini.write_text((folder / "layout.ini").read_text().replace("UnitRow=0", "UnitRow=5").replace("DataStartRow=5", "DataStartRow=6")
+    + "\n[RetestIdentity]\nTestMode=FT\nUuidTestNumbers=101\n[PredictionContext]\nLot=LOT-FT\n", encoding="utf-8")
+ft_args = ["--ini", ft_ini, "--retest", "all"]
+for name, unit, original in (("FT-a.csv", "A", "000001"), ("FT-b.csv", "V", "000002")):
+    file = folder / name
+    file.write_text("SN,X,Y,Site,SBIN,HBIN,Wafer,UUID\nLSL,,,,,,,N/A\nUSL,,,,,,,10\nTest Num,,,,,,,101\n"
+                    f"Unit,,,,,,,{unit}\n1,1,1,1,1,1,W01,{original}\n", encoding="utf-8")
+    ft_args += ["--file", file]
+ft_export = folder / "FT整合.csv"
+run("export", *ft_args, "--output", ft_export)
+ft_roundtrip = run("analyze", "--ini", ft_ini, "--file", ft_export, "--retest", "all")
+assert ft_roundtrip["summaries"] == run("analyze", *ft_args)["summaries"]
+assert len(ft_roundtrip["summaries"]) == 2 and all(row["lsl"] == "N/A" for row in ft_roundtrip["summaries"])
+with ft_export.open(encoding="utf-8-sig", newline="") as source:
+    exported = list(csv.reader(source))
+    assert exported[0][0] == "#CSVAnalyzerIntegrated" and exported[0][1] == "6"
+    header = next(row for row in exported if row and row[0] == "Wafer" and "FtUuid" in row)
+    uid = header.index("FtUuid")
+    assert [row[uid] for row in exported[exported.index(header) + 1:] if not row[0].startswith("#")] == ["000001", "000002"]
+
+product_ini = folder / "产品配置.ini"
+run("export-product", *product_args, "--output", product_ini)
+ini = product_ini.read_text(encoding="utf-8")
+step = created["steps"][0]["id"]
+edited = ini.replace('"Name":"常温"', '"Name":"室温"') + '\nStep2={"Id":"hot","Kind":"CP","Name":"高温","Temperature":85,"Required":true}\n'
+product_ini.write_text(edited, encoding="utf-8")
+updated = run("update-product", *product_args, "--name", "更新后的产品", "--ini", product_ini)
+assert updated["product"]["id"] == created["id"] and updated["product"]["steps"][0]["id"] == step
+assert updated["product"]["steps"][0]["name"] == "室温" and updated["product"]["steps"][1]["temperature"] == 85
+before = catalog_path.read_bytes()
+product_ini.write_text(edited.replace(f'"Id":"{step}"', '"Id":"renumbered"'), encoding="utf-8")
+fails(1, "update-product", *product_args, "--ini", product_ini)
+assert catalog_path.read_bytes() == before
+
+manifest = folder / "批量来源.json"
+second_archive = folder / "另一包.zip"
+with ZipFile(second_archive, "w") as output:
+    output.write(workbook, "sheets/data.xlsx")
+inputs = [
+    {"path": archive.name, "member": "a/first.csv", "step": step, "lot": "LOT-C", "ini": "layout.ini"},
+    {"path": second_archive.name, "member": "sheets/data.xlsx", "sheet": "Hidden", "step": "hot", "lot": "LOT-C"},
+    {"path": workbook.name, "sheet": "Measurements", "step": "hot", "lot": "LOT-D", "testTime": "2026-12-04"},
+]
+manifest.write_text(json.dumps(inputs), encoding="utf-8")
+batch = run("register", *product_args, "--sources", manifest)["registrations"]
+assert [row["worksheet"] for row in batch] == [None, "Hidden", "Measurements"]
+assert not any(row["added"] for row in run("register", *product_args, "--sources", manifest)["registrations"])
+before = catalog_path.read_bytes()
+inputs[0]["lot"] = "ROLLBACK"
+inputs[1]["member"] = "missing.xlsx"
+manifest.write_text(json.dumps(inputs), encoding="utf-8")
+fails(1, "register", *product_args, "--sources", manifest)
+assert catalog_path.read_bytes() == before
+
+relocated = folder / "首测迁移.csv"
+relocated.write_bytes((folder / "常温 first.csv").read_bytes())
+changed = run("edit-registration", *product_args, "--registration", ids[0], "--file", relocated,
+    "--test-time", "2026-11-30", "--ini", folder / "layout.ini")
+assert changed["registrationId"] == ids[0] and Path(changed["path"]) == relocated
+assert changed["testTime"].startswith("2026-11-30")
+before = catalog_path.read_bytes()
+fails(1, "edit-registration", *product_args, "--registration", ids[0], "--file", folder / "invalid.csv")
+assert catalog_path.read_bytes() == before
+
+specified = run("set-yield", *product_args, "--step", step, "--lot", "LOT-MANUAL", "--wafer", "W03",
+    "--total", "100", "--good", "95")["registrationId"]
+combined = run("set-yield", *product_args, "--combined", "CP", "--lot", "LOT-MANUAL", "--wafer", "W03", "--percent", "90.5")
+run("set-yield", *product_args, "--registration", combined["registrationId"], "--percent", "91.5")
+rows = [row for row in run("yield", *product_args)["yields"] if row["lot"] == "LOT-MANUAL"]
+assert any(row["total"] == 100 and row["good"] == 95 and row["failed"] == 5 and row["yieldPercent"] == 95 for row in rows), rows
+assert any(row["isCombined"] and row["total"] is None and row["yieldPercent"] == 91.5 for row in rows), rows
+fails(2, "remove-registration", *product_args, "--registration", ids[0])
+run("remove-registration", *product_args, "--registration", ids[0], "--registration", specified, "--confirm")
+assert relocated.is_file() and run("yield", *product_args)["current"]
+remaining = run("files", *product_args)["files"]
+assert ids[0] not in [file["registrationId"] for file in remaining] and remaining[0]["registrationId"] == ids[1]
+fails(2, "delete-product", *product_args)
+run("delete-product", *product_args, "--confirm")
+assert run("products", "--catalog", catalog_path)["products"] == [] and second_archive.is_file()
+print("PASS CLI combined filters, reopenable CSV, fail XLSX, product INI, batch sources, relocation, specified yield, and safe removal")
 PY

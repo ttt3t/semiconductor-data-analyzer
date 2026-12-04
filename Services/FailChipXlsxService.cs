@@ -20,7 +20,7 @@ public static class FailChipXlsxService
     private sealed record Chip(List<CsvRecord> History, List<CsvRecord> Rows, bool Good);
 
     public static FailChipExportResult Save(string path, CsvParseResult data, AnalyzerConfig config,
-        IReadOnlyCollection<string> wafers, RetestMode mode, double? outlierSigma = null)
+        IReadOnlyCollection<string> wafers, RetestMode mode, double? outlierSigma = null, bool overwrite = true)
     {
         AnalysisOperation.CheckCancellation();
         var selectedWafers = wafers.ToHashSet(StringComparer.Ordinal);
@@ -189,7 +189,7 @@ public static class FailChipXlsxService
                 WriteSheet("复测良品芯片", retestGoods);
                 workbook.Workbook.Save();
             }
-            AnalysisOperation.CheckCancellation(); File.Move(temp, path, true);
+            AnalysisOperation.CheckCancellation(); File.Move(temp, path, overwrite);
             return new(fails.Length, output.Sum(c => c.Rows.Count) + retestGoods.Sum(c => c.Rows.Count), reference?.History[^1].SerialNumber)
                 { RetestGoodChips = retestGoods.Length };
         }
