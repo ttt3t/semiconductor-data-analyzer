@@ -54,6 +54,8 @@ public partial class WaferMapWindow : Window
     public WaferMapWindow(string title, IReadOnlyList<WaferMapPage> pages, string? binName = null)
     {
         InitializeComponent();
+        StackColumnCount.ItemsSource = Enumerable.Range(1, 8);
+        StackColumnCount.SelectedItem = _stackColumns;
         _isBinMap = binName != null;
         _mapTableKind = binName == null ? MapTableKind.PassFail :
             binName.Equals("HBIN", StringComparison.OrdinalIgnoreCase) ? MapTableKind.HBin : MapTableKind.SBin;
@@ -136,7 +138,7 @@ public partial class WaferMapWindow : Window
             TxtCopyStatus.Text = "";
             Map.Dies = null; _pfDies = Array.Empty<WaferDie>(); _heatDies = null; _heatmapScale = null;
             ClearLegend(); DgLegend.ItemsSource = new ListCollectionView(_legend);
-            TxtMapInfo.Text = "没有可显示的 wafer。"; TxtHeatRange.Text = "";
+            TxtMapInfo.Text = "没有可显示的 wafer。";
             ModePanel.Visibility = HeatLegend.Visibility = Visibility.Collapsed;
             DgLegend.Visibility = Visibility.Visible;
         }
@@ -189,7 +191,13 @@ public partial class WaferMapWindow : Window
         ModePanel.Visibility = page.AllowHeatmap ? Visibility.Visible : Visibility.Collapsed;
         HeatMode.IsEnabled = _heatmapScale != null;
         if (_heatmapScale == null) PfMode.IsChecked = true;
-        TxtHeatRange.Text = HeatRangeText();
+        if (_heatmapScale is { } scale)
+        {
+            TxtHeatScaleHigh.Text = HeatValueText(scale.Maximum);
+            TxtHeatScaleCenter.Text = HeatValueText(scale.Center);
+            TxtHeatScaleLow.Text = HeatValueText(scale.Minimum);
+            TxtHeatStatistics.Text = HeatScopeText + HeatStatisticsText(scale);
+        }
         RefreshLegend();
         MapMode_Changed(this, new RoutedEventArgs());
     }
@@ -309,14 +317,18 @@ public partial class WaferMapWindow : Window
         HeatRangeMode_Changed(sender, e);
     }
 
-    private string HeatRangeText() => _heatmapScale == null ? "" :
-        (WaferList.Items.Count > 1 ? "所有 wafer 共用色标（当前 Site）\n" : "") +
+    private string HeatScopeText => WaferList.Items.Count > 1 ? "所有 wafer 共用色标（当前 Site）\n" : "";
+
+    private string HeatValueText(double value) => $"{ChartAxis.Format(value)} {_unit}".TrimEnd();
+
+    private string HeatStatisticsText(HeatmapScale scale) =>
+        (_useCustomRange ? $"实际均值：{HeatValueText(scale.Mean)}\n" : "") + $"σ：{HeatValueText(scale.Sigma)}";
+
+    private string HeatRangeText() => _heatmapScale is not { } scale ? "" : HeatScopeText +
         (_useCustomRange ? "色标：自定义\n" : _useSigmaRange ? $"色标：均值 ± {_heatSigma:G}σ\n" : "色标：最小值 / 均值 / 最大值\n") +
-        $"蓝色：{ChartAxis.Format(_heatmapScale.Minimum)} {_unit}\n" +
-        $"绿色{(_useCustomRange ? "" : "（均值）")}：{ChartAxis.Format(_heatmapScale.Center)} {_unit}\n" +
-        $"红色：{ChartAxis.Format(_heatmapScale.Maximum)} {_unit}\n" +
-        (_useCustomRange ? $"实际均值：{ChartAxis.Format(_heatmapScale.Mean)} {_unit}\n" : "") +
-        $"σ：{ChartAxis.Format(_heatmapScale.Sigma)} {_unit}";
+        $"蓝色：{HeatValueText(scale.Minimum)}\n" +
+        $"绿色{(_useCustomRange ? "" : "（均值）")}：{HeatValueText(scale.Center)}\n" +
+        $"红色：{HeatValueText(scale.Maximum)}\n" + HeatStatisticsText(scale);
 
     private void MapMode_Changed(object sender, RoutedEventArgs e)
     {

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Data;
@@ -9,6 +10,8 @@ namespace SemiconductorCsvAnalyzer;
 
 public partial class WaferMapWindow
 {
+    private sealed record StackRow(WaferMapPage[] Pages, int Columns);
+    private int _stackColumns = 4;
     private IReadOnlyList<WaferMapPage> _stackPages = Array.Empty<WaferMapPage>();
     private readonly Dictionary<string, (int Count, Brush Color)> _stackBinCounts = new(StringComparer.Ordinal);
     private int _stackBinTotal;
@@ -27,9 +30,24 @@ public partial class WaferMapWindow
                         ? (entry.Count + 1, entry.Color) : (1, die.Color);
                     _stackBinTotal++;
                 }
-        // Virtualize rows, each containing at most four existing wafer snapshots.
+        // Virtualize rows of existing wafer snapshots.
         // No per-die UI objects or extra heatmap-colored die lists are allocated.
-        StackRows.ItemsSource = new ListCollectionView(pages.Chunk(4).ToArray());
+        RebuildStackRows();
+    }
+    private void RebuildStackRows()
+        => StackRows.ItemsSource = new ListCollectionView(_stackPages.Chunk(_stackColumns)
+            .Select(pages => new StackRow(pages, _stackColumns)).ToArray());
+    private void StackColumns_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (StackColumnCount.SelectedItem is not int count || count == _stackColumns) return;
+        _stackColumns = count;
+        RebuildStackRows();
+        ScrollStackToSelection();
+    }
+    private void ScrollStackToSelection()
+    {
+        if (WaferList.SelectedIndex >= 0)
+            StackRows.ScrollIntoView(StackRows.Items[WaferList.SelectedIndex / _stackColumns]);
     }
     private void StackMode_Changed(object sender, RoutedEventArgs e)
     {
@@ -51,6 +69,7 @@ public partial class WaferMapWindow
         Map.ClearHover();
         SingleMapView.Visibility = multiple ? Visibility.Collapsed : Visibility.Visible;
         StackRows.Visibility = stacked ? Visibility.Visible : Visibility.Collapsed;
+        StackColumnsPanel.Visibility = StackRows.Visibility;
         CumulativeRows.Visibility = IsCumulative ? Visibility.Visible : Visibility.Collapsed;
         StackHint.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
         StackHint.Text = IsCumulative ? "0% 浅灰，100% 深色；悬停查看次数，单击选择复制" :
@@ -61,9 +80,7 @@ public partial class WaferMapWindow
         BtnCopyMapTable.Content = IsCumulative ? "复制累计占比表格" : "复制 Map 表格";
         BtnCopyMapTable.ToolTip = IsCumulative ? "复制当前选中 Bin / P / F 的逐坐标占比（百分比），带数字坐标轴" :
             "复制当前晶圆的坐标表格，可粘贴到 Excel；SBIN/HBIN 填编号，P/F 填 P 或 F，无效测量填 E，空坐标留空";
-        if (stacked && WaferList.SelectedItem is WaferMapPage selected)
-            for (int i = 0; i < _stackPages.Count; i++)
-                if (ReferenceEquals(_stackPages[i], selected)) { StackRows.ScrollIntoView(StackRows.Items[i / 4]); break; }
+        if (stacked) ScrollStackToSelection();
         RefreshLegend();
         MapMode_Changed(this, new RoutedEventArgs());
     }

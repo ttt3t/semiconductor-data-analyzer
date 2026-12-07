@@ -1,6 +1,6 @@
 # Semiconductor Data Analyzer
 
-**CSV Analyzer V2.1.4 · GYF**
+**CSV Analyzer V2.1.5 · GYF**
 
 A Windows desktop application for semiconductor CSV / STDF test-data analysis, built with .NET 8 and WPF.
 
@@ -28,6 +28,11 @@ A Windows desktop application for semiconductor CSV / STDF test-data analysis, b
 - 良率明细“打开所在位置”按目录去重，每次最多请求 5 个窗口，超出部分在状态栏提示；文件存在性检查在后台进行，可取消。
 
 只启动独立分析器可使用 `SemiconductorCsvAnalyzer.exe --analyzer`。详细口径见 [使用手册](Docs/UserGuide.md)。
+
+## V2.1.5 更新
+
+- SBIN、HBIN、P/F 和热力图的堆叠视图可在同一窗口选择每行显示 1–8 片晶圆，默认 4 片。切换片数时保留选中的晶圆。
+- 热力图色标改为红、绿、蓝从上到下的竖向渐变，箭头标出当前上限、中点和下限，范围变更后同步显示数值和单位。
 
 ## V2.1.4 更新
 
@@ -218,7 +223,7 @@ Fail 芯片 XLSX 拆为“Fail 芯片”和“复测良品芯片”两个工作�
 - **主列表统计**：良率、均值、中位数、总体 σ、Cpk、robust 统计、异常值数、Site 良率差异；支持 Combine Site、筛选、排序和关注项。
 - **Run / Value**：按序列号浏览原始记录；缺失或重复序列号自动编号，保留复测身份；超限 Value 标红，良率渐变着色。
 - **图表与 Map**：直方图、散点图、SBIN / HBIN / P/F Map；支持多晶圆、均值中心热力图、Site 边框和 BIN 数字。
-- **Map 堆叠视图**：SBIN / HBIN / P/F（含热力图）均可切换每行 4 片的紧凑视图，片上方显示晶圆号和当前 Map 口径的良率。按可见行绘图，共用原有位图渲染与热力色标；SBIN / HBIN 图例汇总全部晶圆的 BIN、数量和占比，勾选统一作用于所有晶圆。单击选中晶圆用于复制表格，双击进入单片；单片图例恢复为该晶圆统计。
+- **Map 堆叠视图**可为 SBIN、HBIN、P/F 或热力图选择每行 1–8 片，默认 4 片。每片上方显示晶圆号和当前 Map 口径的良率。按可见行绘图，共用原有位图渲染与热力色标。SBIN / HBIN 图例汇总全部晶圆的 BIN、数量和占比，勾选统一作用于所有晶圆。单击选中晶圆用于复制表格，双击进入单片。
 - **BIN / Wafer Table**：自定义 SBIN 分类，按 Site、Wafer 比较数量及占比；分类趋势折线图附带数据表，可勾选需要显示的分类。
 - **复测与整合**：首测与复测均保留、仅首测、复测覆盖首测、只保留复测；只保留复测按芯片和测项去掉首次，保留后续全部复测。支持多文件批量追加、调整导入顺序，并选择测项匹配方式及限值来源。整批成功后统一刷新，失败时保留当前数据。
 - **阈值模拟与良率预测**：确认有效测项、调整上下限或关闭测项，联合判断整颗芯片；缺测预测区分确认结果、估计结果与无法估计。
@@ -230,7 +235,7 @@ Fail 芯片 XLSX 拆为“Fail 芯片”和“复测良品芯片”两个工作�
 
 ## 下载运行
 
-从 V2.1.4 Release 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。每包同时包含桌面 EXE、CLI EXE 和 `csv-analyzer` Skill 文件夹。自带运行时版的桌面和 CLI 解压即可使用。依赖框架版的桌面需 .NET 8 Desktop Runtime x64，其中也包含 CLI 所需的 .NET 8 Runtime。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 V2.1.5 Release 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。每包同时包含桌面 EXE、CLI EXE 和 `csv-analyzer` Skill 文件夹。自带运行时版的桌面和 CLI 解压即可使用。依赖框架版的桌面需 .NET 8 Desktop Runtime x64，其中也包含 CLI 所需的 .NET 8 Runtime。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [V2.1.5 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.5) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 ## 开发与运行
 

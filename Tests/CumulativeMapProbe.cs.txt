@@ -4,8 +4,10 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using Rectangle = System.Windows.Shapes.Rectangle;
 using System.Windows.Threading;
 using SemiconductorCsvAnalyzer;
 using SemiconductorCsvAnalyzer.Controls;
@@ -118,8 +120,26 @@ static class Probe
         Check(rows.ItemsSource == null && tiles.All(t => t.DisplayPage == null), "leaving cumulative mode releases dense tile snapshots");
         cumulative.IsChecked = true; Loaded(window);
         Check(rows.Items.Count == 2, "cached sparse counts restore cumulative view");
-        ((CheckBox)window.FindName("ChkStacked")).IsChecked = true; Pump();
+        var stacked = (CheckBox)window.FindName("ChkStacked");
+        stacked.IsChecked = true; Pump();
         Check(cumulative.IsChecked == false && rows.ItemsSource == null, "stacked and cumulative modes are mutually exclusive");
+        if (kind == "SBIN")
+        {
+            var columns = (ComboBox)window.FindName("StackColumnCount");
+            var stackRows = (ListBox)window.FindName("StackRows");
+            var wafers = (ListBox)window.FindName("WaferList");
+            Check(columns.SelectedItem is 4 && stackRows.Items.Count == 3, "stacked view starts with four wafers per row");
+            window.SelectWafer("W10");
+            var selectedWafer = wafers.SelectedItem;
+            columns.SelectedItem = 3;
+            window.UpdateLayout(); Pump(); window.UpdateLayout();
+            var grids = Children<UniformGrid>(stackRows).ToArray();
+            Check(stackRows.Items.Count == 4 && grids.Length > 0 && grids.All(grid => grid.Columns == 3), "changing the column count regroups the real stacked tiles");
+            Check(ReferenceEquals(wafers.SelectedItem, selectedWafer) && Children<WaferMapTile>(stackRows).Any(t => ReferenceEquals(t.Page, selectedWafer)),
+                "regrouping keeps the selected wafer visible even in the last row");
+            stacked.IsChecked = false; stacked.IsChecked = true; Pump();
+            Check(stackRows.Items.Count == 4 && columns.SelectedItem is 3, "the column choice survives switching Map views");
+        }
         window.SetPages(VisualFixture(23)); cumulative.IsChecked = true; Loaded(window);
         var realized = Children<WaferMapTile>(rows).ToArray();
         Check(realized.Length >= 4 && realized.Length < 23, "only visible category rows materialize maps");
@@ -145,6 +165,28 @@ static class Probe
         Check(Children<WaferMapTile>((ListBox)window.FindName("CumulativeRows")).Count() == 2 && ((FrameworkElement)window.FindName("HeatLegend")).Visibility == Visibility.Collapsed, "PF produces two probability maps while measurement heat scale is hidden");
         Save(window, folder, "PF-cumulative.png"); checkbox.IsChecked = false; Pump();
         Check(((FrameworkElement)window.FindName("HeatLegend")).Visibility == Visibility.Visible, "original measurement heatmap restores after cumulative mode");
+        ((RadioButton)window.FindName("MinMaxRangeMode")).IsChecked = true;
+        var bar = (Rectangle)window.FindName("HeatColorBar");
+        var gradient = (LinearGradientBrush)bar.Fill;
+        var heatPanel = (FrameworkElement)window.FindName("HeatLegend");
+        var high = (TextBlock)window.FindName("TxtHeatScaleHigh");
+        var center = (TextBlock)window.FindName("TxtHeatScaleCenter");
+        var low = (TextBlock)window.FindName("TxtHeatScaleLow");
+        window.UpdateLayout(); Pump(); window.UpdateLayout();
+        var origin = bar.TranslatePoint(default, heatPanel);
+        double CenterY(TextBlock label) => label.TranslatePoint(new Point(0, label.ActualHeight * .5), heatPanel).Y;
+        Check(gradient.StartPoint.Y == 0 && gradient.EndPoint.Y == 1 && bar.ActualHeight > bar.ActualWidth * 5 &&
+            gradient.GradientStops.Select(s => s.Color).SequenceEqual(new[] { 10d, 0d, -10d }
+                .Select(v => ((SolidColorBrush)pfPages[0].HeatmapScale!.ColorForValue(v)).Color)), "the vertical bar uses the Map's red, green and blue anchors");
+        Check(high.Text == "10 V" && center.Text == "0 V" && low.Text == "-10 V" &&
+            Math.Abs(CenterY(high) - origin.Y) < 1 && Math.Abs(CenterY(center) - (origin.Y + bar.ActualHeight * .5)) < 1 &&
+            Math.Abs(CenterY(low) - (origin.Y + bar.ActualHeight)) < 1, "the labels line up with the top, center, and bottom of the bar");
+        ((TextBox)window.FindName("TxtHeatBlue")).Text = "-5";
+        ((TextBox)window.FindName("TxtHeatGreen")).Text = "2";
+        ((TextBox)window.FindName("TxtHeatRed")).Text = "30";
+        ((RadioButton)window.FindName("CustomRangeMode")).IsChecked = true;
+        Check(high.Text == "30 V" && center.Text == "2 V" && low.Text == "-5 V", "custom heat ranges update the same three labels");
+        Save(window, folder, "PF-heat-scale.png");
         window.Close();
     }
     [STAThread] static int Main(string[] args)
