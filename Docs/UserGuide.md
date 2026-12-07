@@ -431,7 +431,7 @@ Lot=批次A
 
 ### Git Bash 命令行
 
-V2.1.4 的 Release 附带 Windows x64 命令行包和 `csv-analyzer` Agent Skill。命令行支持批量登记、产品维护、产品良率计算和测项统计，也可按 SBIN、批次／晶圆和测项范围筛选并导出整合 CSV 或 Fail 芯片／复测良品 XLSX。命令行修改产品目录后，可在已打开的数据管理窗口点「刷新产品目录」。完整参数和示例见源码仓库的 `Docs/CommandLine.md`。
+V2.1.4 的两个 Windows x64 ZIP 均附带命令行 EXE 和 `csv-analyzer` Agent Skill。CLI 需要 .NET 8 Runtime x64。命令行支持批量登记、产品维护、产品良率计算和测项统计，也可按 SBIN、批次／晶圆和测项范围筛选并导出整合 CSV 或 Fail 芯片／复测良品 XLSX。命令行修改产品目录后，可在已打开的数据管理窗口点「刷新产品目录」。完整参数和示例见源码仓库的 `Docs/CommandLine.md`。
 
 ## 11 · 常见情况
 

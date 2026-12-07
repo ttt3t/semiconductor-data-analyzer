@@ -3,14 +3,14 @@ name: csv-analyzer
 description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe。从 CSV、Excel、STDF 或压缩包分析测项，按 SBIN、批次／晶圆和测项范围筛选并导出数据，登记或维护 CP／FT 产品及良率。处理普通 CSV 和 Excel 时先核对 INI 布局和身份列。
 metadata:
   version: "2.1.4"
-  revision: "1"
+  revision: "2"
 ---
 
 # CSV Analyzer
 
 ## 找到命令行工具
 
-使用 Windows x64 上的 Git Bash。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help`。本说明对应 `SemiconductorCsvAnalyzer.Cli-V2.1.4-win-x64.zip` 中的 EXE。运行筛选、导出或维护示例前，核对帮助中列出了相应命令。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4)
+使用 Windows x64 上的 Git Bash。两种 V2.1.4 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 位于桌面 EXE 和 `csv-analyzer` 文件夹旁。CLI 需要 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4)
 
 路径示例如下。把变量中的路径替换成实际路径，并保留引号。
 
