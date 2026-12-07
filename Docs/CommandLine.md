@@ -1,6 +1,6 @@
 # Git Bash 命令行
 
-从 V2.1.4 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。两包中的 CLI 均需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 V2.1.4 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.4 CLI，可通过 `--help` 查看命令。
 
@@ -83,9 +83,14 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 dotnet build Cli/SemiconductorCsvAnalyzer.Cli.csproj -c Release
 ```
 
-生成发行包使用的 Windows x64 依赖框架单文件 EXE。
+为两种 Windows x64 发行包分别生成 CLI 单文件 EXE。将自带运行时 CLI 放进自带运行时包，将依赖框架 CLI 放进依赖框架包。
 
 ```bash
 dotnet publish Cli/SemiconductorCsvAnalyzer.Cli.csproj -c Release -r win-x64 \
-  --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+  --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -o obj/cli-self-contained
+
+dotnet publish Cli/SemiconductorCsvAnalyzer.Cli.csproj -c Release -r win-x64 \
+  --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -o obj/cli-framework-dependent
 ```

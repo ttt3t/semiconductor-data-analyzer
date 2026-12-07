@@ -230,7 +230,7 @@ Fail 芯片 XLSX 拆为“Fail 芯片”和“复测良品芯片”两个工作�
 
 ## 下载运行
 
-从 V2.1.4 Release 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。每包同时包含桌面 EXE、CLI EXE 和 `csv-analyzer` Skill 文件夹。桌面自带运行时版可直接启动桌面功能，依赖框架版需 .NET 8 Desktop Runtime x64。两包中的 CLI 均需 .NET 8 Runtime x64，Desktop Runtime 已包含它。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 V2.1.4 Release 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。每包同时包含桌面 EXE、CLI EXE 和 `csv-analyzer` Skill 文件夹。自带运行时版的桌面和 CLI 解压即可使用。依赖框架版的桌面需 .NET 8 Desktop Runtime x64，其中也包含 CLI 所需的 .NET 8 Runtime。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [V2.1.4 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.4) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 ## 开发与运行
 
@@ -321,4 +321,4 @@ Map 表格检查：`bash Tests/run-map-table-copy.sh` 验证坐标方向、空�
 
 ## 发布包约定
 
-Release 提供桌面自带运行时和桌面依赖框架两种 Windows x64 ZIP。每包包含一个可整体移动的程序文件夹，内有 `SemiconductorCsvAnalyzer.exe`、`SemiconductorCsvAnalyzer.Cli.exe`、`csv-analyzer/` 及「数据分析」「数据管理」快捷方式。桌面运行时按所选版本提供，两包共用同一份依赖框架的 CLI。
+Release 提供自带运行时和依赖框架两种 Windows x64 ZIP。每包包含一个可整体移动的程序文件夹，内有 `SemiconductorCsvAnalyzer.exe`、`SemiconductorCsvAnalyzer.Cli.exe`、`csv-analyzer/` 及「数据分析」「数据管理」快捷方式。桌面和 CLI 使用各自发行包对应的运行时模式。
