@@ -345,7 +345,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.5 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.6 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -1017,7 +1017,7 @@ public partial class MainWindow : Window
         !_isBusy && !_closing && _currentItem != null && ReferenceEquals(_currentItem, _displayedItem) &&
         _displayedHistogramMode == _binMode && _displayedWafer == _currentWafer &&
         _displayedSite == (_combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite) &&
-        Histogram.View.HasValue;
+        (Histogram.HasOverlay || Histogram.View.HasValue);
 
     private bool UpdateHistogramRange(double scale, double centerOffset)
     {
@@ -1086,6 +1086,7 @@ public partial class MainWindow : Window
 
     private void ScheduleDetail()
     {
+        RememberPlotSelection();
         _detailPending = _currentItem != null;
         _detailVersion++;
         _detailCancellation?.Cancel();
@@ -1136,6 +1137,9 @@ public partial class MainWindow : Window
             _binMode, _config.HistogramBinCount(_binMode), _config.IncludeOutOfLimitData,
             _config.ShowLowLimit, _config.ShowHighLimit, _config.ShowMean, _config.ShowThreeSigma,
             _currentWafer, _scatterOrder, _data.Wafers, _histogramRangeScale, _histogramCenterOffset);
+        var histogramSelections = _histogramSelections.ToArray();
+        var scatterSelections = _scatterSelections.ToArray();
+        var overlayCache = _overlayCache;
         using var cancellation = new CancellationTokenSource();
         _detailCancellation = cancellation;
         string siteLabel = request.Site == null ? "ALL Sites" : $"Site {request.Site}";
@@ -1153,7 +1157,11 @@ public partial class MainWindow : Window
             await _detailGate.WaitAsync(cancellation.Token);
             entered = true;
             var cache = _detailCache;
-            var result = await Task.Run(() => cache.Calculate(request, cancellation.Token), cancellation.Token);
+            var (result, overlays) = await Task.Run(() =>
+            {
+                var detail = cache.Calculate(request, cancellation.Token);
+                return (detail, BuildPlotOverlays(request, detail, histogramSelections, scatterSelections, overlayCache, cancellation.Token));
+            }, cancellation.Token);
             if (_closing || cancellation.IsCancellationRequested || version != _detailVersion ||
                 DgTestItems.IsScrollActive) return;
             var stats = result.Statistics;
@@ -1171,6 +1179,8 @@ public partial class MainWindow : Window
                     lslText, uslText, view: result.HistogramView);
             if (!ReferenceEquals(_displayedScatter, result.Scatter))
                 ScatterPlot.SetSeries(result.Scatter, request.Item.DisplayLowLimit, request.Item.DisplayHighLimit, request.Item.ShownUnit);
+            Histogram.SetOverlay(overlays.Histogram, request.HistogramRangeScale, request.HistogramCenterOffset);
+            ScatterPlot.SetOverlay(overlays.Scatter);
             ScatterPlot.ShowConnections = _config.ScatterShowConnections;
             ScatterPlot.SetReferenceLines(stats.Count > 0 ? stats.Mean * request.Item.DisplayFactor : null,
                 stats.Count > 0 ? stats.StdDev * request.Item.DisplayFactor : null,
@@ -1213,6 +1223,11 @@ public partial class MainWindow : Window
         // Drop the old item/row references even when filtering leaves no selection.
         // An already running worker finishes against its own cache instance.
         _detailCache = new DetailCache();
+        _histogramSelections.Clear();
+        _scatterSelections.Clear();
+        _overlayCache = new();
+        Histogram?.SetOverlay([], 1, 0);
+        ScatterPlot?.SetOverlay([]);
         if (TxtItemTitle != null) TxtItemTitle.Text = "选择测试项查看分布";
         if (TxtUnit != null) TxtUnit.Text = "";
         if (Histogram != null) Histogram.Title = "";

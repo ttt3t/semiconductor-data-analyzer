@@ -7,7 +7,7 @@ using SemiconductorCsvAnalyzer.Services;
 
 namespace SemiconductorCsvAnalyzer.Controls;
 
-public class HistogramControl : CachedPlotControl
+public partial class HistogramControl : CachedPlotControl
 {
     // Bars/ticks are inexpensive vectors; keep them sharp while resizing, without a second bitmap.
     public HistogramControl() => UseBitmapCache = false;
@@ -146,7 +146,7 @@ public class HistogramControl : CachedPlotControl
         InvalidatePlot();
     }
 
-    protected override bool HasPlotContent => View.HasValue || Bins is { Count: > 0 };
+    protected override bool HasPlotContent => HasOverlay || View.HasValue || Bins is { Count: > 0 };
 
     protected override void OnToolTipOpening(ToolTipEventArgs e)
     {
@@ -164,6 +164,7 @@ public class HistogramControl : CachedPlotControl
     private void UpdateFrequencyToolTip(Point position)
     {
         if (ToolTip is not ToolTip tip) return;
+        if (HasOverlay) { tip.Content = OverlayToolTip(position); return; }
         string hint = "按住左键左右拖动横轴范围，滚轮缩放，双击恢复默认范围";
         if (Bins is { Count: > 0 } bins && _horizontalScale is { } scale && PlotBounds.Contains(position))
         {
@@ -196,6 +197,7 @@ public class HistogramControl : CachedPlotControl
         _renderCount++;
         PlotBounds = Rect.Empty;
         _horizontalScale = null;
+        if (HasOverlay) { DrawOverlay(dc); return; }
         double w = ActualWidth, h = ActualHeight;
         dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, Math.Max(0, w), Math.Max(0, h)));
         if (w < 160 || h < 90) return;
@@ -432,7 +434,7 @@ public class HistogramControl : CachedPlotControl
         ? "<0.01%" : value.ToString("0.##", CultureInfo.InvariantCulture) + "%";
 
     private static void DrawCumulativeLine(DrawingContext dc, IList<HistogramBin> bins,
-        HistogramHorizontalScale scale, Rect plot, long total)
+        HistogramHorizontalScale scale, Rect plot, long total, Pen? pen = null)
     {
         var line = new StreamGeometry();
         using (var path = line.Open())
@@ -451,7 +453,7 @@ public class HistogramControl : CachedPlotControl
             path.LineTo(new Point(plot.Right, y), true, false);
         }
         line.Freeze();
-        dc.DrawGeometry(null, CumulativePen, line);
+        dc.DrawGeometry(null, pen ?? CumulativePen, line);
     }
 
     private void DrawCumulativeAxis(DrawingContext dc, Rect plot, int target)

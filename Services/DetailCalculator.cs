@@ -26,23 +26,35 @@ public static class DetailCalculator
         return ApplyHistogramRange(request, prepared, original, token);
     }
 
-    internal static PreparedDetail Prepare(DetailRequest request, CancellationToken token)
+    internal static DetailResult CalculateOverlay(DetailRequest request, bool histogram, bool scatter, CancellationToken token)
+    {
+        if (histogram) return CreateHistogram(request, Prepare(request, token, scatter), token);
+        return new(new StatisticsResult(), [], 0, 0, BuildScatter(request, SelectValues(request, token), token));
+    }
+
+    private static IReadOnlyList<TestValue> SelectValues(DetailRequest request, CancellationToken token)
+    {
+        var values = request.Item.Values;
+        if (request.Site == null && request.Wafer == null) return values;
+        var filtered = new List<int>();
+        for (int i = 0; i < values.Count; i++)
+        {
+            if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+            var value = values[i];
+            if ((request.Site == null || (string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site) == request.Site) &&
+                (request.Wafer == null || value.WaferId == request.Wafer)) filtered.Add(i);
+        }
+        return new IndexedTestValues(values, filtered);
+    }
+
+    private static ScatterSeries BuildScatter(DetailRequest request, IReadOnlyList<TestValue> values, CancellationToken token) =>
+        ScatterSeries.BuildSorted(values, request.Item.LowLimit, request.Item.HighLimit, request.ScatterOrder, token,
+            request.WaferOrder, trackChips: true).Scale(request.Item.DisplayFactor);
+
+    internal static PreparedDetail Prepare(DetailRequest request, CancellationToken token, bool includeScatter = true)
     {
         var item = request.Item;
-        IReadOnlyList<TestValue> values = item.Values;
-        if (request.Site != null || request.Wafer != null)
-        {
-            var filtered = new List<int>();
-            for (int i = 0; i < item.Values.Count; i++)
-            {
-                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-                var value = item.Values[i];
-                if ((request.Site == null || (string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site) == request.Site) &&
-                    (request.Wafer == null || value.WaferId == request.Wafer))
-                    filtered.Add(i);
-            }
-            values = new IndexedTestValues(item.Values, filtered);
-        }
+        var values = SelectValues(request, token);
         token.ThrowIfCancellationRequested();
         var statistics = StatisticsService.Calculate(values, item.LowLimit, item.HighLimit);
         token.ThrowIfCancellationRequested();
@@ -50,8 +62,7 @@ public static class DetailCalculator
         var integerLimits = factor > 0 && double.IsFinite(factor)
             ? HistogramService.FindIntegerLimits(values, factor, item.LowLimit, item.HighLimit, token)
             : null;
-        var scatter = ScatterSeries.BuildSorted(values, item.LowLimit, item.HighLimit, request.ScatterOrder, token, request.WaferOrder, trackChips: true);
-        return new(values, statistics, scatter.Scale(factor), integerLimits);
+        return new(values, statistics, includeScatter ? BuildScatter(request, values, token) : ScatterSeries.Empty, integerLimits);
     }
 
     internal static DetailResult CreateHistogram(DetailRequest request, PreparedDetail prepared, CancellationToken token)

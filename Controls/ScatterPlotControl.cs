@@ -112,9 +112,11 @@ public class ScatterPlotControl : CachedPlotControl
     {
         _scaleY = 1; _offsetY = 0;
         if (_pointCount == 0) return; // Keep the lock across the temporary empty series while loading another item.
-        double pad = (_series.Maximum - _series.Minimum) * 0.05;
-        if (pad <= 0) pad = Math.Max(Math.Abs(_series.Minimum) * 0.01, 1e-12);
-        var range = (_series.Minimum - pad, _series.Maximum + pad);
+        double min = HasOverlay ? _overlay.Min(layer => layer.Data.Minimum) : _series.Minimum;
+        double max = HasOverlay ? _overlay.Max(layer => layer.Data.Maximum) : _series.Maximum;
+        double pad = (max - min) * 0.05;
+        if (pad <= 0) pad = Math.Max(Math.Abs(min) * 0.01, 1e-12);
+        var range = (min - pad, max + pad);
         if (UseLimitRange && LimitRange(Lsl, Usl) is { } limits) range = limits;
         if (IsYAxisLocked)
         {
@@ -143,7 +145,7 @@ public class ScatterPlotControl : CachedPlotControl
     private const string InteractionHelp = "滚轮缩放 · 左键平移 · 右键拖动框选 · 双击左键重置";
     private double Dpi => VisualTreeHelper.GetDpi(this).PixelsPerDip;
     public string Unit { get; private set; } = "";
-    public string HorizontalAxisTitle => _series.Order switch
+    public string HorizontalAxisTitle => HasOverlay ? "样本序号" : _series.Order switch
         { ScatterOrder.Site => "Site", ScatterOrder.Wafer => "Wafer", _ => "样本序号" };
 
     private static T Freeze<T>(T f) where T : Freezable
@@ -187,6 +189,8 @@ public class ScatterPlotControl : CachedPlotControl
     private bool _hasPlot;
     private Point? _hover;
     private ScatterSeries _series = ScatterSeries.Empty;
+    private PlotOverlay<ScatterSeries>[] _overlay = [];
+    private bool HasOverlay => _overlay.Length != 0;
     private int _pointCount;
     private FormattedText[] _groupLabels = Array.Empty<FormattedText>();
     private double _groupLabelDpi;
@@ -195,6 +199,7 @@ public class ScatterPlotControl : CachedPlotControl
     private WriteableBitmap? _pointBitmap;
     private double _pointBitmapDpi;
     private uint[] _pixelBuffer = Array.Empty<uint>();
+    private uint[] _layerPixels = [];
     private byte[] _occupancy = Array.Empty<byte>();
     private double _stampDpi;
     private int _stampRadius;
@@ -252,6 +257,7 @@ public class ScatterPlotControl : CachedPlotControl
         _pointBitmap = null;
         _pointBitmapDpi = 0;
         _pixelBuffer = Array.Empty<uint>();
+        _layerPixels = [];
         _occupancy = Array.Empty<byte>();
     }
 
@@ -268,7 +274,7 @@ public class ScatterPlotControl : CachedPlotControl
 
     public void SetSeries(ScatterSeries series, double? lsl, double? usl, string unit)
     {
-        if (_lockedYRange is { } locked && MeasurementDisplay.ConversionFactor(Unit, unit) is double ratio)
+        if (!HasOverlay && _lockedYRange is { } locked && MeasurementDisplay.ConversionFactor(Unit, unit) is double ratio)
             _lockedYRange = double.IsFinite(locked.Min * ratio) && double.IsFinite(locked.Max * ratio)
                 ? (locked.Min * ratio, locked.Max * ratio) : null;
         _batch++;
@@ -278,6 +284,19 @@ public class ScatterPlotControl : CachedPlotControl
         Unit = unit ?? "";
         _batch--;
         ApplySeries(series);
+    }
+
+    internal void SetOverlay(PlotOverlay<ScatterSeries>[] layers)
+    {
+        if (_overlay.SequenceEqual(layers)) return;
+        _overlay = layers;
+        if (!HasOverlay) _layerPixels = [];
+        _scaleX = 1; _offsetX = 0;
+        UpdatePlotRanges();
+        CancelRightGesture();
+        InvalidateArrange();
+        InvalidatePlot();
+        _overlayLayer.InvalidateVisual();
     }
 
     private static void OnDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -306,7 +325,7 @@ public class ScatterPlotControl : CachedPlotControl
     protected override Size ArrangeOverride(Size finalSize)
     {
         const double left = ChartAxis.PlotLeft, right = ChartAxis.PlotRight, bottom = ChartAxis.PlotBottom;
-        double top = string.IsNullOrWhiteSpace(Title) ? 32 : Math.Max(32, ChartAxis.HeadingFontSize(finalSize) + 15);
+        double top = HasOverlay ? 49 : string.IsNullOrWhiteSpace(Title) ? 32 : Math.Max(32, ChartAxis.HeadingFontSize(finalSize) + 15);
         double nextW = Math.Max(0, finalSize.Width - left - right);
         double nextH = Math.Max(0, finalSize.Height - top - bottom);
         bool sizeChanged = _plotW != nextW || _plotH != nextH;
@@ -550,27 +569,29 @@ public class ScatterPlotControl : CachedPlotControl
         _series = series;
         _markedPoints = _chipMarks.CreateMask(series);
         _groupLabels = Array.Empty<FormattedText>();
-        _pointCount = series.SampleCount;
-        if (_pointCount == 0) ReleaseRasterBuffers();
         _hoverTimer.Stop();
         _hover = null;
         _dragStart = null;
         if (IsMouseCaptured) ReleaseMouseCapture();
         _scaleX = _scaleY = 1;
         _offsetX = _offsetY = 0;
-        if (_pointCount > 0)
-        {
-            bool grouped = series.Order != ScatterOrder.SerialNumber;
-            _dataMinX = grouped || _pointCount == 1 ? 0.5 : 1;
-            _dataMaxX = grouped || _pointCount == 1 ? _pointCount + 0.5 : _pointCount;
-        }
-        UpdateVerticalRange();
-        _hasPlot = _plotW >= 20 && _plotH >= 20 && _pointCount > 0;
+        UpdatePlotRanges();
         AutomationProperties.SetHelpText(this, "横轴：" + HorizontalAxisTitle +
             (series.Order == ScatterOrder.SerialNumber ? "（从 1 开始）；" : "分组，组内按 SN 排序；") +
             "纵轴：测量值。绘制视野内全部有效测量点，不抽样、不聚合。" + InteractionHelp);
         InvalidatePlot();
         _overlayLayer.InvalidateVisual();
+    }
+
+    private void UpdatePlotRanges()
+    {
+        _pointCount = HasOverlay ? Math.Max(_series.SampleCount, _overlay.Max(layer => layer.Data.SampleCount)) : _series.SampleCount;
+        if (_pointCount == 0) ReleaseRasterBuffers();
+        bool centered = _pointCount == 1 || !HasOverlay && _series.Order != ScatterOrder.SerialNumber;
+        _dataMinX = centered ? .5 : 1;
+        _dataMaxX = centered ? _pointCount + .5 : _pointCount;
+        UpdateVerticalRange();
+        _hasPlot = _plotW >= 20 && _plotH >= 20 && _pointCount > 0;
     }
 
     protected override void DrawPlot(DrawingContext dc)
@@ -583,11 +604,12 @@ public class ScatterPlotControl : CachedPlotControl
 
         if (w >= 180 && h >= 120)
         {
-            string valueTitle = ChartAxis.ValueTitle(Unit);
+            string valueTitle = HasOverlay ? PlotOverlay.ValueTitle(_overlay) : ChartAxis.ValueTitle(Unit);
             double captionWidth = Math.Min(140, (w - 32) / 3);
             ChartAxis.DrawTitle(dc, this, valueTitle, new Rect(8, 3, captionWidth, 24));
             double captionEnd = 8 + Math.Min(captionWidth, ChartAxis.Text(this, valueTitle).Width);
-            ChartAxis.DrawHeading(dc, this, Title, captionEnd + 12, w - ChartAxis.PlotRight);
+            ChartAxis.DrawHeading(dc, this, HasOverlay ? "散点图堆叠" : Title, captionEnd + 12, w - ChartAxis.PlotRight);
+            if (HasOverlay) PlotOverlay.DrawLegend(dc, this, _overlay, _left, w - ChartAxis.PlotRight, 23);
             var axisTitle = ChartAxis.Text(this, HorizontalAxisTitle);
             ChartAxis.DrawTitle(dc, this, HorizontalAxisTitle,
                 new Rect(Math.Max(4, (_left + w - ChartAxis.PlotRight - axisTitle.Width) / 2),
@@ -601,7 +623,7 @@ public class ScatterPlotControl : CachedPlotControl
         GetVisibleRange(out double visMinX, out double visMaxX, out double visMinY, out double visMaxY);
 
         var yTicks = ChartAxis.Ticks(visMinY, visMaxY, Math.Max(3, (int)(_plotH / 32)));
-        bool grouped = _series.Order != ScatterOrder.SerialNumber;
+        bool grouped = !HasOverlay && _series.Order != ScatterOrder.SerialNumber;
         var xTicks = grouped ? Array.Empty<double>() :
             ChartAxis.Ticks(visMinX, visMaxX, Math.Max(1, (int)(_plotW / 85)), integers: true);
         double yStep = yTicks.Count > 1 ? yTicks[1] - yTicks[0] : visMaxY - visMinY;
@@ -674,9 +696,8 @@ public class ScatterPlotControl : CachedPlotControl
 
     private void RenderPointsBitmap(DrawingContext dc, Rect plotRect, double visMinX, double visMaxX)
     {
-        var points = _series.Points;
         var markedPoints = _markedPoints;
-        if (points.Length == 0 || _plotW < 1 || _plotH < 1) return;
+        if (_pointCount == 0 || _plotW < 1 || _plotH < 1) return;
 
         // Offscreen report export renders at 144 DPI (1.5x); match it so exported scatter plots stay crisp.
         double renderDpi = PresentationSource.FromVisual(this) == null ? Math.Max(1.5, Dpi) : Dpi;
@@ -737,26 +758,38 @@ public class ScatterPlotControl : CachedPlotControl
 
         int r = _stampRadius;
         double edgeSamples = scaleX > 0 ? (r + 1) / scaleX : 1;
-        int start = ScatterSeries.LowerBound(points, visMinX - edgeSamples);
-        // Connections share the existing bitmap and scratch storage, behind every point.
-        if (ShowConnections)
-            ScatterRaster.DrawConnections(_pixelBuffer, bmpW, bmpH, _series,
-                visMinX, visMaxX, scaleX, biasX, scaleY, biasY);
-
-        for (int i = start; i < points.Length && points[i].Index <= visMaxX + edgeSamples; i++)
+        void DrawPoints(ScatterSeries series, uint[] pixels, Color? traceColor, bool marksOnly = false)
         {
-            var point = points[i];
-            double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX);
-            double y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
-            if (!double.IsFinite(x) || !double.IsFinite(y) ||
-                x < -r - .5 || x >= bmpW + r + .5 || y < -r - .5 || y >= bmpH + r + .5) continue;
-            int ix = (int)Math.Round(x), iy = (int)Math.Round(y);
+            uint? color = traceColor is Color tint ? ScatterRaster.Premultiply(tint.R, tint.G, tint.B, 160) : null;
+            if (!marksOnly && ShowConnections)
+                ScatterRaster.DrawConnections(pixels, bmpW, bmpH, series, visMinX, visMaxX, scaleX, biasX, scaleY, biasY,
+                    traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 68) : ScatterRaster.Connection);
+            var points = series.Points;
+            int start = ScatterSeries.LowerBound(points, visMinX - edgeSamples);
+            for (int i = start; i < points.Length && points[i].Index <= visMaxX + edgeSamples; i++)
+            {
+                bool marked = color == null && i < markedPoints.Length && markedPoints[i];
+                if (marksOnly && !marked) continue;
+                var point = points[i];
+                double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX), y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
+                if (!double.IsFinite(x) || !double.IsFinite(y) || x < -r - .5 || x >= bmpW + r + .5 || y < -r - .5 || y >= bmpH + r + .5) continue;
+                uint ink = color ?? (marked ? ScatterRaster.Mark : point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass);
+                ScatterRaster.StampCross(pixels, bmpW, bmpH, (int)Math.Round(x), (int)Math.Round(y), r, _stampOffsets,
+                    ink, color.HasValue || marksOnly ? null : _occupancy);
+            }
+        }
 
-            uint color = i < markedPoints.Length && markedPoints[i] ? ScatterRaster.Mark
-                : point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass;
-            // Count crossed pixels, including duplicate centers and partial X intersections.
-            // Reuse the existing coverage byte buffer; no per-point WPF visuals or lists.
-            ScatterRaster.StampCross(_pixelBuffer, bmpW, bmpH, ix, iy, r, _stampOffsets, color, _occupancy);
+        if (!HasOverlay) DrawPoints(_series, _pixelBuffer, null);
+        else
+        {
+            if (_layerPixels.Length != _pixelBuffer.Length) _layerPixels = new uint[_pixelBuffer.Length];
+            foreach (var layer in _overlay)
+            {
+                Array.Clear(_layerPixels, 0, pixelCount);
+                DrawPoints(layer.Data, _layerPixels, layer.Color);
+                ScatterRaster.CompositeLayer(_pixelBuffer, _layerPixels, pixelCount);
+            }
+            if (markedPoints.Length > 0) DrawPoints(_series, _pixelBuffer, null, marksOnly: true);
         }
 
         _pointBitmap.WritePixels(new Int32Rect(0, 0, bmpW, bmpH), _pixelBuffer, bmpW * sizeof(uint), 0);

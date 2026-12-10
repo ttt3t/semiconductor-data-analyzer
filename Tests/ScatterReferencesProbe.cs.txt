@@ -79,8 +79,9 @@ static class Probe
             Save((FrameworkElement)settings.Content, "scatter-settings.png"); settings.Close();
 
             var item = new TestItemData { Id = "a", Name = "Reference", DisplayName = "Reference", Unit = "V", LowLimit = 20, HighLimit = 80 };
-            var records = Enumerable.Range(0, 25).Select(i => new CsvRecord { Id = "r" + i, SerialNumber = (i + 1).ToString(), WaferId = "W", Site = i % 2 == 0 ? "1" : "2", X = i, Y = 0, HBin = "1", SBin = "1", Measurements = new() { ["a"] = (i == 0 ? 0 : i == 24 ? 100 : 50).ToString() } }).ToList();
-            var data = DatasetService.Build(new() { item }, records); using var lease = new DatasetLease(records);
+            var comparison = new TestItemData { Id = "b", Name = "Comparison", DisplayName = "Comparison", Unit = "V", LowLimit = 20, HighLimit = 80 };
+            var records = Enumerable.Range(0, 25).Select(i => new CsvRecord { Id = "r" + i, SerialNumber = (i + 1).ToString(), WaferId = "W", Site = i % 2 == 0 ? "1" : "2", X = i, Y = 0, HBin = "1", SBin = "1", Measurements = new() { ["a"] = (i == 0 ? 0 : i == 24 ? 100 : 50).ToString(), ["b"] = (i < 8 ? 120 : 50).ToString() } }).ToList();
+            var data = DatasetService.Build(new() { item, comparison }, records); using var lease = new DatasetLease(records);
             var plot = new ScatterPlotControl { Width = 900, Height = 460 };
             var series = ScatterSeries.BuildSorted(item.Values, 20, 80, ScatterOrder.SerialNumber, trackChips: true);
             plot.SetSeries(series, 20, 80, "V"); var window = new Window { Content = plot, SizeToContent = SizeToContent.WidthAndHeight }; window.Show(); Pump();
@@ -160,6 +161,29 @@ static class Probe
             activePlot.UseLimitRange = false; Save(activePlot, "main-selected-site.png");
             // The main window's clipboard command must carry the configured lines unchanged.
             Call(main, "CopyScatter_Click", main, new RoutedEventArgs()); using (var png = (MemoryStream)Clipboard.GetData("PNG")) Check(Same(Decode(png), ChartImage.Capture(activePlot, ChartImage.SizeOf(activePlot))), "copied PNG includes the configured references");
+
+            var histogramStack = (CheckBox)main.FindName("ChkHistogramStack");
+            var scatterStack = (CheckBox)main.FindName("ChkScatterStack");
+            var second = grid.Items.OfType<TestItemSummary>().Single(row => row.Data.Name != summary.Data.Name && row.Site == summary.Site && row.Wafer == summary.Wafer);
+            histogramStack.IsChecked = scatterStack.IsChecked = true;
+            Ready(main);
+            Check(((Array)Field(hist, "_overlay")!).Length == 1 && ((Array)Field(activePlot, "_overlay")!).Length == 1, "enabling overlays immediately captures the active test item");
+            var singleHistogram = ChartImage.Capture(hist, ChartImage.SizeOf(hist));
+            var singleScatter = ChartImage.Capture(activePlot, ChartImage.SizeOf(activePlot));
+            grid.SelectedItem = second;
+            grid.SelectedItem = summary;
+            Ready(main);
+            Check(((Array)Field(hist, "_overlay")!).Length == 2 && ((Array)Field(activePlot, "_overlay")!).Length == 2, "quickly selecting and revisiting rows preserves both layers without duplicates");
+            Check(!Same(singleHistogram, ChartImage.Capture(hist, ChartImage.SizeOf(hist))) && !Same(singleScatter, ChartImage.Capture(activePlot, ChartImage.SizeOf(activePlot))) && (double)Field(activePlot, "_dataMaxY")! > 120, "both charts render the comparison and the scatter axis includes the full range");
+            Save(hist, "histogram-overlay.png");
+            Save(activePlot, "scatter-overlay.png");
+            histogramStack.IsChecked = false;
+            Ready(main);
+            Check(((Array)Field(hist, "_overlay")!).Length == 0 && ((Array)Field(activePlot, "_overlay")!).Length == 2, "turning off histogram stacking leaves the scatter comparison intact");
+            histogramStack.IsChecked = true;
+            scatterStack.IsChecked = false;
+            Ready(main);
+            Check(((Array)Field(hist, "_overlay")!).Length == 1 && ((Array)Field(activePlot, "_overlay")!).Length == 0, "re-enabling stacking starts a fresh comparison from the active item");
             main.Close();
 
             var stats = StatisticsService.Calculate(item.Values, 20, 80); var size = new ChartImageSize(900, 460);

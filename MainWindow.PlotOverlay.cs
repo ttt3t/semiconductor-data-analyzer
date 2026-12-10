@@ -1,0 +1,86 @@
+using System.Windows;
+using SemiconductorCsvAnalyzer.Controls;
+using SemiconductorCsvAnalyzer.Models;
+using SemiconductorCsvAnalyzer.Services;
+
+namespace SemiconductorCsvAnalyzer;
+
+public partial class MainWindow
+{
+    private readonly record struct PlotSelection(TestItemData Item, string? Site, string? Wafer);
+    private sealed record OverlayCacheEntry(DetailRequest Request, bool Histogram, bool Scatter, DetailResult Result);
+    private readonly List<PlotSelection> _histogramSelections = new(), _scatterSelections = new();
+    private Dictionary<PlotSelection, OverlayCacheEntry> _overlayCache = new();
+
+    private void PlotStack_Changed(object sender, RoutedEventArgs e)
+    {
+        if (Histogram == null || ScatterPlot == null) return;
+        if (ReferenceEquals(sender, ChkHistogramStack))
+        {
+            ResetHistogramRange();
+            if (ChkHistogramStack.IsChecked != true)
+            {
+                _histogramSelections.Clear();
+                Histogram.SetOverlay([], 1, 0);
+            }
+        }
+        else if (ChkScatterStack.IsChecked != true)
+        {
+            _scatterSelections.Clear();
+            ScatterPlot.SetOverlay([]);
+        }
+        if (_histogramSelections.Count == 0 && _scatterSelections.Count == 0) _overlayCache = new();
+        ScheduleDetail();
+    }
+
+    private void RememberPlotSelection()
+    {
+        if (_currentItem == null) return;
+        var selection = new PlotSelection(_currentItem,
+            _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite, _currentWafer);
+        if (ChkHistogramStack?.IsChecked == true && !_histogramSelections.Contains(selection)) _histogramSelections.Add(selection);
+        if (ChkScatterStack?.IsChecked == true && !_scatterSelections.Contains(selection)) _scatterSelections.Add(selection);
+    }
+
+    private static (PlotOverlay<DetailResult>[] Histogram, PlotOverlay<ScatterSeries>[] Scatter) BuildPlotOverlays(
+        DetailRequest request, DetailResult current, PlotSelection[] histogram, PlotSelection[] scatter,
+        Dictionary<PlotSelection, OverlayCacheEntry> cache, CancellationToken token)
+    {
+        if (histogram.Length == 0 && scatter.Length == 0) { cache.Clear(); return ([], []); }
+        var histogramKeys = histogram.ToHashSet();
+        var scatterKeys = scatter.ToHashSet();
+        foreach (var stale in cache.Keys.Where(key => !histogramKeys.Contains(key) && !scatterKeys.Contains(key)).ToArray())
+            cache.Remove(stale);
+
+        var active = new PlotSelection(request.Item, request.Site, request.Wafer);
+        foreach (var key in histogram.Concat(scatter).Distinct())
+        {
+            token.ThrowIfCancellationRequested();
+            bool needsHistogram = histogramKeys.Contains(key), needsScatter = scatterKeys.Contains(key);
+            // Histogram zoom crops the comparison window as a whole, so the underlying bins stay stable.
+            var layerRequest = request with { Item = key.Item, Site = key.Site, Wafer = key.Wafer,
+                HistogramRangeScale = 1, HistogramCenterOffset = 0 };
+            if (cache.TryGetValue(key, out var entry) && entry.Request == layerRequest &&
+                entry.Histogram == needsHistogram && entry.Scatter == needsScatter) continue;
+
+            var result = key == active && (!needsHistogram || (request.HistogramRangeScale == 1 && request.HistogramCenterOffset == 0))
+                ? current : DetailCalculator.CalculateOverlay(layerRequest, needsHistogram, needsScatter, token);
+            if (!needsScatter) result = result with { Scatter = ScatterSeries.Empty };
+            cache[key] = new(layerRequest, needsHistogram, needsScatter, result);
+        }
+
+        PlotOverlay<T>[] Layers<T>(PlotSelection[] selections, Func<DetailResult, T> data, Func<DetailResult, bool> hasData) =>
+            selections.Select((key, index) => (key, index, result: cache[key].Result))
+                .Where(entry => hasData(entry.result))
+                .Select(entry =>
+                {
+                    var key = entry.key;
+                    string unit = key.Item.ShownUnit;
+                    string label = key.Item.DisplayName + (key.Site == null ? "" : $" · Site {key.Site}") +
+                        (key.Wafer == null ? "" : $" · Wafer {key.Wafer}") + (string.IsNullOrEmpty(unit) ? "" : $" ({unit})");
+                    return new PlotOverlay<T>(label, unit, PlotOverlay.ColorAt(entry.index), data(entry.result));
+                }).ToArray();
+        return (Layers(histogram, result => result, result => result.HistogramView.HasValue),
+            Layers(scatter, result => result.Scatter, result => result.Scatter.Points.Length > 0));
+    }
+}

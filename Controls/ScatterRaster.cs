@@ -15,6 +15,25 @@ internal static class ScatterRaster
     internal const uint Connection = 0x800f3c64;
     private static readonly uint[][] DensityColors = { Colors(20, 100, 20), Colors(220, 60, 60), Colors(30, 120, 200) };
 
+    internal static uint Premultiply(byte r, byte g, byte b, int alpha) => (uint)(alpha << 24 |
+        (r * alpha + 127) / 255 << 16 | (g * alpha + 127) / 255 << 8 | (b * alpha + 127) / 255);
+
+    // One opacity per measurement layer, regardless of how many crosses share a pixel.
+    internal static void CompositeLayer(uint[] destination, uint[] layer, int count)
+    {
+        uint Over(uint top, uint bottom, uint inverse) => top + (bottom * inverse + 127) / 255;
+        for (int i = 0; i < count; i++)
+        {
+            uint top = layer[i];
+            if (top == 0) continue;
+            uint bottom = destination[i], inverse = 255 - (top >> 24);
+            destination[i] = Over(top >> 24, bottom >> 24, inverse) << 24 |
+                Over((top >> 16) & 255, (bottom >> 16) & 255, inverse) << 16 |
+                Over((top >> 8) & 255, (bottom >> 8) & 255, inverse) << 8 |
+                Over(top & 255, bottom & 255, inverse);
+        }
+    }
+
     private static uint[] Colors(int r, int g, int b)
     {
         var colors = new uint[10];
@@ -76,7 +95,7 @@ internal static class ScatterRaster
     }
 
     internal static void DrawConnections(uint[] pixels, int width, int height, ScatterSeries series,
-        double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY)
+        double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY, uint color = Connection)
     {
         var points = series.Points;
         if (points.Length < 2) return;
@@ -90,7 +109,7 @@ internal static class ScatterRaster
         {
             if (verticalX < 0) return;
             for (int y = verticalMin; y <= verticalMax; y++)
-                if (y % 6 < 3) pixels[y * width + verticalX] = Connection;
+                if (y % 6 < 3) pixels[y * width + verticalX] = color;
             verticalX = -1;
         }
 
@@ -125,7 +144,7 @@ internal static class ScatterRaster
             int sx = ax < bx ? 1 : -1, sy = ay < by ? 1 : -1, error = dx - dy;
             while (true)
             {
-                if ((dx >= dy ? ax : ay) % 6 < 3) pixels[ay * width + ax] = Connection;
+                if ((dx >= dy ? ax : ay) % 6 < 3) pixels[ay * width + ax] = color;
                 if (ax == bx && ay == by) break;
                 int twice = error * 2;
                 if (twice > -dy) { error -= dy; ax += sx; }
