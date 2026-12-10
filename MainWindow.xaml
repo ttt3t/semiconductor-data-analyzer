@@ -745,7 +745,7 @@
                                       ToolTip="最大非零分箱频数超过最小非零频数的 100 倍时，使用对数纵轴"/>
                             <CheckBox x:Name="ChkHistogramStack" Content="堆叠" VerticalAlignment="Center" Margin="9,0,3,0"
                                       Checked="PlotStack_Changed" Unchecked="PlotStack_Changed" AutomationProperties.Name="堆叠直方图"
-                                      ToolTip="勾选后依次选择测项，取消勾选清空堆叠"/>
+                                      ToolTip="依次选择测项，显示可用左键拖动旋转的直方图瀑布"/>
                         </WrapPanel>
                         </DockPanel>
                         <controls:HistogramControl x:Name="Histogram" SizeChanged="Chart_SizeChanged"
@@ -802,7 +802,7 @@
                                              IsChecked="True" Checked="ScatterZoomAll_Checked" ToolTip="显示全部测量值的纵轴范围"/>
                                 <CheckBox x:Name="ChkScatterStack" Content="堆叠" VerticalAlignment="Center" Margin="9,0,3,0"
                                           Checked="PlotStack_Changed" Unchecked="PlotStack_Changed" AutomationProperties.Name="堆叠散点图"
-                                          ToolTip="勾选后依次选择测项，取消勾选清空堆叠"/>
+                                          ToolTip="依次选择测项，显示可用左键拖动旋转的散点图瀑布"/>
                             </WrapPanel>
                         </DockPanel>
                         <controls:ScatterPlotControl x:Name="ScatterPlot" SizeChanged="Chart_SizeChanged" ChipMarksChanged="ScatterChipMarks_Changed"/>

@@ -10,7 +10,7 @@ using SemiconductorCsvAnalyzer.Services;
 
 namespace SemiconductorCsvAnalyzer.Controls;
 
-public class ScatterPlotControl : CachedPlotControl
+public partial class ScatterPlotControl : CachedPlotControl
 {
     public static readonly DependencyProperty ValuesProperty =
         DependencyProperty.Register(nameof(Values), typeof(IList<TestValue>), typeof(ScatterPlotControl),
@@ -171,6 +171,7 @@ public class ScatterPlotControl : CachedPlotControl
         CancelRightGesture();
         _chipMarks.Clear();
         _markedPoints = Array.Empty<bool>();
+        _waterfallImages.Clear();
         // Raster scratch belongs to the renderer. It is reset at the next frame;
         // clearing marks must not change a buffer an in-progress frame enumerates.
         InvalidatePlot();
@@ -199,7 +200,6 @@ public class ScatterPlotControl : CachedPlotControl
     private WriteableBitmap? _pointBitmap;
     private double _pointBitmapDpi;
     private uint[] _pixelBuffer = Array.Empty<uint>();
-    private uint[] _layerPixels = [];
     private byte[] _occupancy = Array.Empty<byte>();
     private double _stampDpi;
     private int _stampRadius;
@@ -250,6 +250,7 @@ public class ScatterPlotControl : CachedPlotControl
         MouseLeave += OnMouseLeave;
         MouseRightButtonDown += OnMouseRightButtonDown;
         MouseRightButtonUp += OnMouseRightButtonUp;
+        _waterfall.Attach(this, () => HasOverlay);
     }
 
     private void ReleaseRasterBuffers()
@@ -257,8 +258,9 @@ public class ScatterPlotControl : CachedPlotControl
         _pointBitmap = null;
         _pointBitmapDpi = 0;
         _pixelBuffer = Array.Empty<uint>();
-        _layerPixels = [];
         _occupancy = Array.Empty<byte>();
+        _waterfallImages.Clear();
+        _waterfallProjection = null;
     }
 
     public void SetData(IList<TestValue>? values, double? lsl, double? usl, string unit = "")
@@ -286,13 +288,30 @@ public class ScatterPlotControl : CachedPlotControl
         ApplySeries(series);
     }
 
-    internal void SetOverlay(PlotOverlay<ScatterSeries>[] layers)
+    internal void SetOverlay(PlotOverlay<ScatterSeries>[] layers, int activeLayer = -1)
     {
-        if (_overlay.SequenceEqual(layers)) return;
-        _overlay = layers;
-        if (!HasOverlay) _layerPixels = [];
-        _scaleX = 1; _offsetX = 0;
-        UpdatePlotRanges();
+        if (_overlay.SequenceEqual(layers))
+        {
+            if (_activeWaterfallLayer == activeLayer) return;
+        }
+        else
+        {
+            _overlay = layers;
+            _waterfallProjection = null;
+            if (!HasOverlay)
+            {
+                _waterfallImages.Clear();
+                _waterfall.Reset(this);
+            }
+            else
+                foreach (var removed in _waterfallImages.Keys.Where(layer => !layers.Contains(layer)).ToArray())
+                    _waterfallImages.Remove(removed);
+            _scaleX = 1; _offsetX = 0;
+            UpdatePlotRanges();
+        }
+        _activeWaterfallLayer = activeLayer;
+        _hover = null;
+        UpdateInteractionHelp();
         CancelRightGesture();
         InvalidateArrange();
         InvalidatePlot();
@@ -358,6 +377,14 @@ public class ScatterPlotControl : CachedPlotControl
     {
         CancelRightGesture();
         Point mouse = e.GetPosition(this);
+        if (HasOverlay)
+        {
+            if (_waterfallProjection is not { } projection) return;
+            Point face = projection.Unproject(mouse, Math.Max(0, _activeWaterfallLayer));
+            mouse = projection.Face.Contains(face)
+                ? new Point(face.X + _left, face.Y + _top)
+                : new Point(_left + _plotW / 2, _top + _plotH / 2);
+        }
         if (_pointCount == 0 || !IsInPlot(mouse)) return;
         ZoomAt(mouse, e.Delta);
         e.Handled = true;
@@ -408,6 +435,11 @@ public class ScatterPlotControl : CachedPlotControl
     {
         CancelRightGesture();
         _dragStart = null;
+        if (HasOverlay)
+        {
+            if (_activeWaterfallLayer < 0 || !_waterfallProjection.HasValue) return false;
+            start = ActiveFacePoint(start);
+        }
         if (!IsInPlot(start)) return false;
         Focus();
         _rightStart = _rightPosition = start;
@@ -442,7 +474,7 @@ public class ScatterPlotControl : CachedPlotControl
     private void CompleteRightGesture(Point end)
     {
         if (_rightStart is not Point start) return;
-        _rightPosition = end;
+        _rightPosition = HasOverlay ? ActiveFacePoint(end) : end;
         var rectangle = SelectionRectangle();
         bool select = _selecting;
         long revision = _markRevision;
@@ -459,6 +491,7 @@ public class ScatterPlotControl : CachedPlotControl
                 _chipMarks.AddRectangle(series, x1, x2, y1, y2))
             {
                 _markedPoints = _chipMarks.CreateMask(series);
+                _waterfallImages.Clear();
                 InvalidatePlot();
                 ChipMarksChanged?.Invoke(this, EventArgs.Empty);
             }
@@ -494,7 +527,7 @@ public class ScatterPlotControl : CachedPlotControl
         if (_rightStart.HasValue)
         {
             if (e.RightButton != MouseButtonState.Pressed) { CancelRightGesture(); return; }
-            _rightPosition = current;
+            _rightPosition = HasOverlay ? ActiveFacePoint(current) : current;
             if (_selecting && !_hoverTimer.IsEnabled) _hoverTimer.Start();
             e.Handled = true;
         }
@@ -507,7 +540,7 @@ public class ScatterPlotControl : CachedPlotControl
             InvalidatePlot();
             _overlayLayer.InvalidateVisual();
         }
-        else QueueHover(current);
+        else if (!HasOverlay) QueueHover(current);
     }
 
     private void QueueHover(Point point)
@@ -576,9 +609,7 @@ public class ScatterPlotControl : CachedPlotControl
         _scaleX = _scaleY = 1;
         _offsetX = _offsetY = 0;
         UpdatePlotRanges();
-        AutomationProperties.SetHelpText(this, "横轴：" + HorizontalAxisTitle +
-            (series.Order == ScatterOrder.SerialNumber ? "（从 1 开始）；" : "分组，组内按 SN 排序；") +
-            "纵轴：测量值。绘制视野内全部有效测量点，不抽样、不聚合。" + InteractionHelp);
+        UpdateInteractionHelp();
         InvalidatePlot();
         _overlayLayer.InvalidateVisual();
     }
@@ -587,12 +618,17 @@ public class ScatterPlotControl : CachedPlotControl
     {
         _pointCount = HasOverlay ? Math.Max(_series.SampleCount, _overlay.Max(layer => layer.Data.SampleCount)) : _series.SampleCount;
         if (_pointCount == 0) ReleaseRasterBuffers();
-        bool centered = _pointCount == 1 || !HasOverlay && _series.Order != ScatterOrder.SerialNumber;
+        bool centered = HasOverlay || _pointCount == 1 || _series.Order != ScatterOrder.SerialNumber;
         _dataMinX = centered ? .5 : 1;
         _dataMaxX = centered ? _pointCount + .5 : _pointCount;
         UpdateVerticalRange();
         _hasPlot = _plotW >= 20 && _plotH >= 20 && _pointCount > 0;
     }
+
+    private void UpdateInteractionHelp() => AutomationProperties.SetHelpText(this,
+        HasOverlay ? PlotWaterfall.Controls + " · 右键框选当前测项" : "横轴：" + HorizontalAxisTitle +
+        (_series.Order == ScatterOrder.SerialNumber ? "（从 1 开始）；" : "分组，组内按 SN 排序；") +
+        "纵轴：测量值。绘制视野内全部有效测量点，不抽样、不聚合。" + InteractionHelp);
 
     protected override void DrawPlot(DrawingContext dc)
     {
@@ -601,15 +637,15 @@ public class ScatterPlotControl : CachedPlotControl
         double w = ActualWidth;
         double h = ActualHeight;
         dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, Math.Max(0, w), Math.Max(0, h)));
+        if (HasOverlay) { DrawWaterfall(dc); return; }
 
         if (w >= 180 && h >= 120)
         {
-            string valueTitle = HasOverlay ? PlotOverlay.ValueTitle(_overlay) : ChartAxis.ValueTitle(Unit);
+            string valueTitle = ChartAxis.ValueTitle(Unit);
             double captionWidth = Math.Min(140, (w - 32) / 3);
             ChartAxis.DrawTitle(dc, this, valueTitle, new Rect(8, 3, captionWidth, 24));
             double captionEnd = 8 + Math.Min(captionWidth, ChartAxis.Text(this, valueTitle).Width);
-            ChartAxis.DrawHeading(dc, this, HasOverlay ? "散点图堆叠" : Title, captionEnd + 12, w - ChartAxis.PlotRight);
-            if (HasOverlay) PlotOverlay.DrawLegend(dc, this, _overlay, _left, w - ChartAxis.PlotRight, 23);
+            ChartAxis.DrawHeading(dc, this, Title, captionEnd + 12, w - ChartAxis.PlotRight);
             var axisTitle = ChartAxis.Text(this, HorizontalAxisTitle);
             ChartAxis.DrawTitle(dc, this, HorizontalAxisTitle,
                 new Rect(Math.Max(4, (_left + w - ChartAxis.PlotRight - axisTitle.Width) / 2),
@@ -623,7 +659,7 @@ public class ScatterPlotControl : CachedPlotControl
         GetVisibleRange(out double visMinX, out double visMaxX, out double visMinY, out double visMaxY);
 
         var yTicks = ChartAxis.Ticks(visMinY, visMaxY, Math.Max(3, (int)(_plotH / 32)));
-        bool grouped = !HasOverlay && _series.Order != ScatterOrder.SerialNumber;
+        bool grouped = _series.Order != ScatterOrder.SerialNumber;
         var xTicks = grouped ? Array.Empty<double>() :
             ChartAxis.Ticks(visMinX, visMaxX, Math.Max(1, (int)(_plotW / 85)), integers: true);
         double yStep = yTicks.Count > 1 ? yTicks[1] - yTicks[0] : visMaxY - visMinY;
@@ -727,6 +763,14 @@ public class ScatterPlotControl : CachedPlotControl
         Array.Clear(_occupancy, 0, pixelCount);
         EnsureStamp(bitmapScale < 1 ? Math.Min(bmpW / _plotW, bmpH / _plotH) : renderDpi);
 
+        RasterizePoints(_series, _pixelBuffer, _occupancy, markedPoints, null, bmpW, bmpH, visMinX, visMaxX);
+        _pointBitmap.WritePixels(new Int32Rect(0, 0, bmpW, bmpH), _pixelBuffer, bmpW * sizeof(uint), 0);
+        dc.DrawImage(_pointBitmap, plotRect);
+    }
+
+    private void RasterizePoints(ScatterSeries series, uint[] pixels, byte[]? coverage, bool[] markedPoints,
+        Color? traceColor, int bmpW, int bmpH, double visMinX, double visMaxX)
+    {
         double pxPerDipX = bmpW / _plotW;
         double pxPerDipY = bmpH / _plotH;
 
@@ -758,42 +802,21 @@ public class ScatterPlotControl : CachedPlotControl
 
         int r = _stampRadius;
         double edgeSamples = scaleX > 0 ? (r + 1) / scaleX : 1;
-        void DrawPoints(ScatterSeries series, uint[] pixels, Color? traceColor, bool marksOnly = false)
+        uint? color = traceColor is Color tint ? ScatterRaster.Premultiply(tint.R, tint.G, tint.B, 172) : null;
+        if (ShowConnections)
+            ScatterRaster.DrawConnections(pixels, bmpW, bmpH, series, visMinX, visMaxX, scaleX, biasX, scaleY, biasY,
+                traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 76) : ScatterRaster.Connection);
+        var points = series.Points;
+        int start = ScatterSeries.LowerBound(points, visMinX - edgeSamples);
+        for (int i = start; i < points.Length && points[i].Index <= visMaxX + edgeSamples; i++)
         {
-            uint? color = traceColor is Color tint ? ScatterRaster.Premultiply(tint.R, tint.G, tint.B, 160) : null;
-            if (!marksOnly && ShowConnections)
-                ScatterRaster.DrawConnections(pixels, bmpW, bmpH, series, visMinX, visMaxX, scaleX, biasX, scaleY, biasY,
-                    traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 68) : ScatterRaster.Connection);
-            var points = series.Points;
-            int start = ScatterSeries.LowerBound(points, visMinX - edgeSamples);
-            for (int i = start; i < points.Length && points[i].Index <= visMaxX + edgeSamples; i++)
-            {
-                bool marked = color == null && i < markedPoints.Length && markedPoints[i];
-                if (marksOnly && !marked) continue;
-                var point = points[i];
-                double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX), y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
-                if (!double.IsFinite(x) || !double.IsFinite(y) || x < -r - .5 || x >= bmpW + r + .5 || y < -r - .5 || y >= bmpH + r + .5) continue;
-                uint ink = color ?? (marked ? ScatterRaster.Mark : point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass);
-                ScatterRaster.StampCross(pixels, bmpW, bmpH, (int)Math.Round(x), (int)Math.Round(y), r, _stampOffsets,
-                    ink, color.HasValue || marksOnly ? null : _occupancy);
-            }
+            var point = points[i];
+            double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX), y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
+            if (!double.IsFinite(x) || !double.IsFinite(y) || x < -r - .5 || x >= bmpW + r + .5 || y < -r - .5 || y >= bmpH + r + .5) continue;
+            bool marked = i < markedPoints.Length && markedPoints[i];
+            uint ink = marked ? ScatterRaster.Mark : color ?? (point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass);
+            ScatterRaster.StampCross(pixels, bmpW, bmpH, (int)Math.Round(x), (int)Math.Round(y), r, _stampOffsets, ink, coverage);
         }
-
-        if (!HasOverlay) DrawPoints(_series, _pixelBuffer, null);
-        else
-        {
-            if (_layerPixels.Length != _pixelBuffer.Length) _layerPixels = new uint[_pixelBuffer.Length];
-            foreach (var layer in _overlay)
-            {
-                Array.Clear(_layerPixels, 0, pixelCount);
-                DrawPoints(layer.Data, _layerPixels, layer.Color);
-                ScatterRaster.CompositeLayer(_pixelBuffer, _layerPixels, pixelCount);
-            }
-            if (markedPoints.Length > 0) DrawPoints(_series, _pixelBuffer, null, marksOnly: true);
-        }
-
-        _pointBitmap.WritePixels(new Int32Rect(0, 0, bmpW, bmpH), _pixelBuffer, bmpW * sizeof(uint), 0);
-        dc.DrawImage(_pointBitmap, plotRect);
     }
 
     private void DrawGroupBoundaries(DrawingContext dc, double min, double max)
@@ -857,9 +880,18 @@ public class ScatterPlotControl : CachedPlotControl
             if (o.IsResizePreview) return;
             if (o._selecting)
             {
-                dc.DrawRectangle(SelectionFill, SelectionPen, o.SelectionRectangle());
+                Rect selected = o.SelectionRectangle();
+                if (o.HasOverlay && o._waterfallProjection is { } scene)
+                {
+                    selected.Offset(-o._left, -o._top);
+                    dc.PushTransform(new MatrixTransform(scene.Layer(o._activeWaterfallLayer)));
+                    dc.DrawRectangle(SelectionFill, SelectionPen, selected);
+                    dc.Pop();
+                }
+                else dc.DrawRectangle(SelectionFill, SelectionPen, selected);
                 return;
             }
+            if (o.HasOverlay) return;
             if (o._hover is not Point hp || !o.IsInPlot(hp))
                 return;
 

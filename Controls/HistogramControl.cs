@@ -10,7 +10,12 @@ namespace SemiconductorCsvAnalyzer.Controls;
 public partial class HistogramControl : CachedPlotControl
 {
     // Bars/ticks are inexpensive vectors; keep them sharp while resizing, without a second bitmap.
-    public HistogramControl() => UseBitmapCache = false;
+    public HistogramControl()
+    {
+        UseBitmapCache = false;
+        _waterfall.Attach(this, () => HasOverlay);
+        Unloaded += (_, _) => { _waterfallCache = null; _waterfallProjection = null; };
+    }
 
     private static readonly PropertyChangedCallback InvalidateIfIdle = (d, _) =>
     {

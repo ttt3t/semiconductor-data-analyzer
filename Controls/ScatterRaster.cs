@@ -18,22 +18,6 @@ internal static class ScatterRaster
     internal static uint Premultiply(byte r, byte g, byte b, int alpha) => (uint)(alpha << 24 |
         (r * alpha + 127) / 255 << 16 | (g * alpha + 127) / 255 << 8 | (b * alpha + 127) / 255);
 
-    // One opacity per measurement layer, regardless of how many crosses share a pixel.
-    internal static void CompositeLayer(uint[] destination, uint[] layer, int count)
-    {
-        uint Over(uint top, uint bottom, uint inverse) => top + (bottom * inverse + 127) / 255;
-        for (int i = 0; i < count; i++)
-        {
-            uint top = layer[i];
-            if (top == 0) continue;
-            uint bottom = destination[i], inverse = 255 - (top >> 24);
-            destination[i] = Over(top >> 24, bottom >> 24, inverse) << 24 |
-                Over((top >> 16) & 255, (bottom >> 16) & 255, inverse) << 16 |
-                Over((top >> 8) & 255, (bottom >> 8) & 255, inverse) << 8 |
-                Over(top & 255, bottom & 255, inverse);
-        }
-    }
-
     private static uint[] Colors(int r, int g, int b)
     {
         var colors = new uint[10];

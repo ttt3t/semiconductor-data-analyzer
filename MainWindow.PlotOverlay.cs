@@ -42,11 +42,12 @@ public partial class MainWindow
         if (ChkScatterStack?.IsChecked == true && !_scatterSelections.Contains(selection)) _scatterSelections.Add(selection);
     }
 
-    private static (PlotOverlay<DetailResult>[] Histogram, PlotOverlay<ScatterSeries>[] Scatter) BuildPlotOverlays(
+    private static ((PlotOverlay<DetailResult>[] Layers, int Active) Histogram,
+        (PlotOverlay<ScatterSeries>[] Layers, int Active) Scatter) BuildPlotOverlays(
         DetailRequest request, DetailResult current, PlotSelection[] histogram, PlotSelection[] scatter,
         Dictionary<PlotSelection, OverlayCacheEntry> cache, CancellationToken token)
     {
-        if (histogram.Length == 0 && scatter.Length == 0) { cache.Clear(); return ([], []); }
+        if (histogram.Length == 0 && scatter.Length == 0) { cache.Clear(); return (([], -1), ([], -1)); }
         var histogramKeys = histogram.ToHashSet();
         var scatterKeys = scatter.ToHashSet();
         foreach (var stale in cache.Keys.Where(key => !histogramKeys.Contains(key) && !scatterKeys.Contains(key)).ToArray())
@@ -69,17 +70,23 @@ public partial class MainWindow
             cache[key] = new(layerRequest, needsHistogram, needsScatter, result);
         }
 
-        PlotOverlay<T>[] Layers<T>(PlotSelection[] selections, Func<DetailResult, T> data, Func<DetailResult, bool> hasData) =>
-            selections.Select((key, index) => (key, index, result: cache[key].Result))
-                .Where(entry => hasData(entry.result))
-                .Select(entry =>
-                {
-                    var key = entry.key;
-                    string unit = key.Item.ShownUnit;
-                    string label = key.Item.DisplayName + (key.Site == null ? "" : $" · Site {key.Site}") +
-                        (key.Wafer == null ? "" : $" · Wafer {key.Wafer}") + (string.IsNullOrEmpty(unit) ? "" : $" ({unit})");
-                    return new PlotOverlay<T>(label, unit, PlotOverlay.ColorAt(entry.index), data(entry.result));
-                }).ToArray();
+        (PlotOverlay<T>[] Layers, int Active) Layers<T>(PlotSelection[] selections, Func<DetailResult, T> data, Func<DetailResult, bool> hasData)
+        {
+            var layers = new List<PlotOverlay<T>>(selections.Length);
+            int currentIndex = -1;
+            for (int i = 0; i < selections.Length; i++)
+            {
+                var key = selections[i];
+                var result = cache[key].Result;
+                if (!hasData(result)) continue;
+                if (key == active) currentIndex = layers.Count;
+                string unit = key.Item.ShownUnit;
+                string label = key.Item.DisplayName + (key.Site == null ? "" : $" · Site {key.Site}") +
+                    (key.Wafer == null ? "" : $" · Wafer {key.Wafer}") + (string.IsNullOrEmpty(unit) ? "" : $" ({unit})");
+                layers.Add(new PlotOverlay<T>(label, unit, PlotOverlay.ColorAt(i), data(result)));
+            }
+            return (layers.ToArray(), currentIndex);
+        }
         return (Layers(histogram, result => result, result => result.HistogramView.HasValue),
             Layers(scatter, result => result.Scatter, result => result.Scatter.Points.Length > 0));
     }

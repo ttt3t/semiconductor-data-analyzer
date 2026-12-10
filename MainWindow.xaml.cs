@@ -1179,8 +1179,8 @@ public partial class MainWindow : Window
                     lslText, uslText, view: result.HistogramView);
             if (!ReferenceEquals(_displayedScatter, result.Scatter))
                 ScatterPlot.SetSeries(result.Scatter, request.Item.DisplayLowLimit, request.Item.DisplayHighLimit, request.Item.ShownUnit);
-            Histogram.SetOverlay(overlays.Histogram, request.HistogramRangeScale, request.HistogramCenterOffset);
-            ScatterPlot.SetOverlay(overlays.Scatter);
+            Histogram.SetOverlay(overlays.Histogram.Layers, request.HistogramRangeScale, request.HistogramCenterOffset, overlays.Histogram.Active);
+            ScatterPlot.SetOverlay(overlays.Scatter.Layers, overlays.Scatter.Active);
             ScatterPlot.ShowConnections = _config.ScatterShowConnections;
             ScatterPlot.SetReferenceLines(stats.Count > 0 ? stats.Mean * request.Item.DisplayFactor : null,
                 stats.Count > 0 ? stats.StdDev * request.Item.DisplayFactor : null,
