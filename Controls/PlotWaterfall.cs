@@ -102,7 +102,8 @@ internal readonly record struct WaterfallProjection(Rect Face, Matrix Front, Vec
 internal static class PlotWaterfall
 {
     internal const string Controls = "左键拖动旋转 · 滚轮缩放 · 双击恢复视角";
-    private static readonly Pen Grid = MakePen(Color.FromRgb(218, 225, 233), .8);
+    private static readonly Pen Grid = MakePen(Color.FromArgb(126, 162, 165, 170), .85);
+    private static readonly Pen LayerGrid = MakePen(Color.FromArgb(80, 162, 165, 170), .75);
     private static readonly Pen Edge = MakePen(Color.FromRgb(101, 116, 134), 1.15);
     private static readonly Pen Cumulative = MakePen(Color.FromRgb(124, 58, 175), .8);
     private static readonly Brush Floor = Brushes.AliceBlue;
@@ -137,18 +138,31 @@ internal static class PlotWaterfall
             dc.DrawGeometry(Floor, Grid, floor);
         }
 
-        foreach (var tick in xTicks)
+        for (int i = back; i >= 0; i--)
         {
-            var rear = At(tick.Offset, face.Height, back);
-            dc.DrawLine(Grid, At(tick.Offset, 0, back), rear);
-            if (back > 0) dc.DrawLine(Grid, At(tick.Offset, face.Height), rear);
+            var pen = i == back ? Grid : LayerGrid;
+            foreach (var tick in xTicks)
+                dc.DrawLine(pen, At(tick.Offset, 0, i), At(tick.Offset, face.Height, i));
+            foreach (var tick in yTicks)
+                dc.DrawLine(pen, At(0, tick.Offset, i), At(face.Width, tick.Offset, i));
         }
-        foreach (var tick in yTicks)
-            dc.DrawLine(Grid, At(0, tick.Offset, back), At(face.Width, tick.Offset, back));
         if (back > 0)
         {
+            foreach (var tick in xTicks)
+                dc.DrawLine(Grid, At(tick.Offset, face.Height), At(tick.Offset, face.Height, back));
             dc.DrawLine(Grid, backLeft, At(0, 0, back));
             dc.DrawLine(Grid, backRight, At(face.Width, 0, back));
+
+            // Extend the Y ticks along depth on the side visible from the current angle.
+            double side = scene.Step.X < 0 ? 0 : face.Width;
+            if (Math.Abs(scene.Step.X * back) >= 1)
+            {
+                dc.DrawLine(Grid, At(side, 0), At(side, 0, back));
+                foreach (var tick in yTicks)
+                    dc.DrawLine(Grid, At(side, tick.Offset), At(side, tick.Offset, back));
+                for (int i = 1; i < back; i++)
+                    dc.DrawLine(LayerGrid, At(side, 0, i), At(side, face.Height, i));
+            }
         }
 
         var clip = new RectangleGeometry(face);
