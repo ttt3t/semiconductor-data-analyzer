@@ -806,11 +806,11 @@ public partial class ScatterPlotControl : CachedPlotControl
         if (ShowConnections)
             ScatterRaster.DrawConnections(pixels, bmpW, bmpH, series, visMinX, visMaxX, scaleX, biasX, scaleY, biasY,
                 traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 76) : ScatterRaster.Connection);
-        var points = series.Points;
-        int start = ScatterSeries.LowerBound(points, visMinX - edgeSamples);
-        for (int i = start; i < points.Length && points[i].Index <= visMaxX + edgeSamples; i++)
+        int start = series.RasterStart(visMinX - edgeSamples);
+        for (int i = start; i < series.RasterCount; i++)
         {
-            var point = points[i];
+            var point = series.RasterPoint(i);
+            if (point.Index > visMaxX + edgeSamples) break;
             double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX), y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
             if (!double.IsFinite(x) || !double.IsFinite(y) || x < -r - .5 || x >= bmpW + r + .5 || y < -r - .5 || y >= bmpH + r + .5) continue;
             bool marked = i < markedPoints.Length && markedPoints[i];

@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Runtime.InteropServices;
 using SemiconductorCsvAnalyzer.Models;
 
@@ -5,11 +6,11 @@ namespace SemiconductorCsvAnalyzer.Services;
 
 public static class SummaryService
 {
-    public static List<TestItemSummary> Build(IReadOnlyList<TestItemData> items, IReadOnlyList<string> sites,
+    public static IReadOnlyList<TestItemSummary> Build(IReadOnlyList<TestItemData> items, IReadOnlyList<string> sites,
         bool combineSites, AnalyzerConfig config)
         => Build(items, sites, Array.Empty<string>(), combineSites, true, config);
 
-    public static List<TestItemSummary> Build(IReadOnlyList<TestItemData> items, IReadOnlyList<string> sites,
+    public static IReadOnlyList<TestItemSummary> Build(IReadOnlyList<TestItemData> items, IReadOnlyList<string> sites,
         IReadOnlyList<string> wafers, bool combineSites, bool combineWafers, AnalyzerConfig config)
     {
         AnalysisOperation.CheckCancellation();
@@ -40,10 +41,10 @@ public static class SummaryService
 
         string?[] waferGroups = combineWafers ? new string?[] { null } : wafers.Select(w => (string?)w).ToArray();
         string[] siteGroups = combineSites ? new[] { TestItemSummary.CombinedSite } : sites as string[] ?? sites.ToArray();
-        int groupsPerItem = waferGroups.Length * siteGroups.Length;
+        int groupsPerItem = checked(waferGroups.Length * siteGroups.Length);
         if (groupsPerItem == 0) return new List<TestItemSummary>();
 
-        var expandedResults = new TestItemSummary[itemCount * groupsPerItem];
+        var expandedResults = new TestItemSummary?[checked(itemCount * groupsPerItem)];
 
         void BuildItem(int itemIndex)
         {
@@ -73,9 +74,11 @@ public static class SummaryService
                 foreach (string site in siteGroups)
                 {
                     var key = (wafer, site);
-                    expandedResults[offset++] = Create(item, site, wafer, new IndexedTestValues(values,
-                        groups.TryGetValue(key, out var indices) ? indices : Array.Empty<int>()),
-                        errors.GetValueOrDefault(key), config);
+                    if (groups.TryGetValue(key, out var indices) || errors.ContainsKey(key))
+                        expandedResults[offset] = Create(item, site, wafer,
+                            indices == null ? Array.Empty<TestValue>() : new IndexedTestValues(values, indices),
+                            errors.GetValueOrDefault(key), config);
+                    offset++;
                 }
             if (reportProgress) ImportProgress.Report((double)Interlocked.Increment(ref completedItems) / itemCount);
         }
@@ -83,7 +86,56 @@ public static class SummaryService
         if (itemCount == 1) BuildItem(0);
         else Parallel.For(0, itemCount, new ParallelOptions { CancellationToken = AnalysisOperation.Token }, BuildItem);
 
-        return new List<TestItemSummary>(expandedResults);
+        return new GroupedSummaries(expandedResults, items, waferGroups, siteGroups, config);
+    }
+
+    // ListCollectionView needs stable row identities and non-generic IList. Empty combinations
+    // only allocate a row when displayed, searched, sorted, exported or used by a Run.
+    internal sealed class GroupedSummaries(TestItemSummary?[] rows, IReadOnlyList<TestItemData> items,
+        string?[] wafers, string[] sites, AnalyzerConfig config) : IReadOnlyList<TestItemSummary>, IList
+    {
+        private readonly int _stride = wafers.Length * sites.Length;
+        private int _previousRunGroup = -1;
+        public int Count => rows.Length;
+        public TestItemSummary this[int index] => rows[index] ??= Create(items[index / _stride],
+            sites[index % sites.Length], wafers[index % _stride / sites.Length], Array.Empty<TestValue>(), 0, config);
+
+        // Update just the old and new wafer/site across all tests, including cells hidden by retest selection.
+        internal IEnumerable<TestItemSummary> RunRows(string site, string? wafer)
+        {
+            int w = wafers[0] == null ? 0 : Array.IndexOf(wafers, wafer);
+            int s = sites.Length == 1 && sites[0] == TestItemSummary.CombinedSite ? 0 : Array.IndexOf(sites, site);
+            int next = wafer == null || w < 0 || s < 0 ? -1 : w * sites.Length + s;
+            int previous = _previousRunGroup;
+            _previousRunGroup = next;
+            for (int i = 0; i < rows.Length; i += _stride)
+            {
+                if (previous >= 0 && previous != next) yield return this[i + previous];
+                if (next >= 0) yield return this[i + next];
+            }
+        }
+
+        public IEnumerator<TestItemSummary> GetEnumerator()
+        {
+            for (int i = 0; i < Count; i++) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        object? IList.this[int i] { get => this[i]; set => throw new NotSupportedException(); }
+        int IList.IndexOf(object? value) => value is TestItemSummary row ? Array.IndexOf(rows, row) : -1;
+        bool IList.Contains(object? value) => ((IList)this).IndexOf(value) >= 0;
+        void ICollection.CopyTo(Array array, int index)
+        {
+            foreach (var row in this) array.SetValue(row, index++);
+        }
+        object ICollection.SyncRoot => this;
+        bool ICollection.IsSynchronized => false;
+        bool IList.IsReadOnly => true;
+        bool IList.IsFixedSize => true;
+        int IList.Add(object? value) => throw new NotSupportedException();
+        void IList.Insert(int index, object? value) => throw new NotSupportedException();
+        void IList.Remove(object? value) => throw new NotSupportedException();
+        void IList.RemoveAt(int index) => throw new NotSupportedException();
+        void IList.Clear() => throw new NotSupportedException();
     }
 
     internal static List<string> CollectSites(IReadOnlyList<TestItemData> items, IReadOnlyList<CsvRecord>? records = null)

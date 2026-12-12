@@ -20,14 +20,12 @@ public static class FailChipXlsxService
     private sealed record Chip(List<CsvRecord> History, List<CsvRecord> Rows, bool Good);
 
     public static FailChipExportResult Save(string path, CsvParseResult data, AnalyzerConfig config,
-        IReadOnlyCollection<string> wafers, RetestMode mode, double? outlierSigma = null, bool overwrite = true)
+        IReadOnlyCollection<string> wafers, RetestMode mode, double? outlierSigma = null, bool overwrite = true, CsvParseResult? fullHistory = null)
     {
         AnalysisOperation.CheckCancellation();
-        var selectedWafers = wafers.ToHashSet(StringComparer.Ordinal);
-        if (selectedWafers.Count == 0 || selectedWafers.Except(data.Wafers).Any()) throw new InvalidDataException("请选择有效晶圆。");
         if (outlierSigma.HasValue && (!double.IsFinite(outlierSigma.Value) || outlierSigma <= 0)) throw new InvalidDataException("离群点 σ 必须大于 0。");
-        var source = data.Records.Where(r => selectedWafers.Contains(r.WaferId)).ToList();
-        var selected = DatasetService.SelectRetestRecords(source, mode, config);
+        var source = (fullHistory ?? data).Records;
+        var selected = IntegratedCsvService.SelectRecords(data, wafers, mode, config, fullHistory);
         var byId = selected.ToDictionary(r => r.Id, StringComparer.Ordinal);
         var classifier = new HBinClassifier(config);
         var chips = source.GroupBy(DatasetService.ChipKey).Select(g =>

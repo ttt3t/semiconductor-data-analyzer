@@ -7,7 +7,7 @@ namespace SemiconductorCsvAnalyzer.Controls;
 public partial class HistogramControl
 {
     private sealed record WaterfallCache(Rect Face, double Dpi, bool Percentage, bool Log, bool Counts, bool Cumulative,
-        HistogramHorizontalScale Scale, long[] Totals, DrawingGroup[] Layers,
+        HistogramHorizontalScale Scale, long[] Totals, DrawingGroup[] Layers, double[][] BarTops,
         (double, string)[] XTicks, (double, string)[] YTicks, string FrequencyTitle);
 
     private readonly WaterfallCamera _waterfall = new();
@@ -39,6 +39,7 @@ public partial class HistogramControl
         string hint = PlotWaterfall.Controls;
         if (_waterfallProjection is not { } scene || _waterfallCache is not { } cache)
             return hint;
+        var hits = new List<string>();
         for (int i = 0; i < _overlay.Length; i++)
         {
             Point local = scene.Unproject(position, i);
@@ -47,9 +48,13 @@ public partial class HistogramControl
             double value = cache.Scale.Unmap(local.X);
             var bins = layer.Data.Bins;
             int index = HistogramService.FindBin(bins, layer.Data.HistogramView!.Value.IntegerLimits.HasValue ? Math.Round(value) : value);
-            int count = index >= 0 ? bins[index].Count : 0;
-            return $"{layer.Label} · {ChartAxis.Format(value)} · {count} 个 · {FormatPercentage(Percentage(count, cache.Totals[i]))}\n{hint}";
+            if (index < 0 || bins[index].Count == 0 || local.Y < cache.BarTops[i][index]) continue;
+            int count = bins[index].Count;
+            string text = $"{layer.Label} · {ChartAxis.Format(value)} · {count} 个 · {FormatPercentage(Percentage(count, cache.Totals[i]))}";
+            if (i == _activeWaterfallLayer) hits.Insert(0, "▶ " + text);
+            else hits.Add(text);
         }
+        if (hits.Count > 0) return string.Join("\n", hits) + "\n" + hint;
         return hint + "\n" + string.Join("\n", _overlay.Select(layer => layer.Label));
     }
 
@@ -93,6 +98,7 @@ public partial class HistogramControl
             double MapY(double frequency) => face.Height - Transform(frequency) / maxPosition * (face.Height - (ShowBinCounts ? 13 : 0));
 
             var drawings = new DrawingGroup[_overlay.Length];
+            var barTops = new double[_overlay.Length][];
             for (int i = 0; i < _overlay.Length; i++)
             {
                 var layer = _overlay[i];
@@ -102,13 +108,15 @@ public partial class HistogramControl
                 var drawing = new DrawingGroup();
                 using (DrawingContext graph = drawing.Open())
                 {
-                    foreach (var bin in layer.Data.Bins)
+                    barTops[i] = new double[layer.Data.Bins.Count];
+                    for (int j = 0; j < layer.Data.Bins.Count; j++)
                     {
+                        var bin = layer.Data.Bins[j];
                         if (bin.Count == 0 || bin.To < from || bin.From > to) continue;
                         double start = scale.Map(integer ? bin.From - .5 : bin.From);
                         double end = scale.Map(integer ? bin.To + .5 : bin.To);
                         double frequency = Frequency(bin.Count, i);
-                        double y = MapY(frequency);
+                        double y = barTops[i][j] = MapY(frequency);
                         if (end > start) graph.DrawRectangle(fill, stroke, new Rect(start, y, end - start, face.Height - y));
                         else graph.DrawLine(stroke, new Point(start, y), new Point(start, face.Height));
                         if (ShowBinCounts && end - start >= 26)
@@ -140,7 +148,7 @@ public partial class HistogramControl
             string title = ShowPercentage ? "频数（%）" : "频数（个）";
             if (log) title += " · 对数";
             _waterfallCache = cache = new(face, dpi, ShowPercentage, AutoLogFrequency, ShowBinCounts,
-                ShowCumulativePercentage, scale, totals, drawings, xTicks, displayYTicks.ToArray(), title);
+                ShowCumulativePercentage, scale, totals, drawings, barTops, xTicks, displayYTicks.ToArray(), title);
         }
 
         var projection = _waterfall.Project(bounds, face.Size, _overlay.Length);

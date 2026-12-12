@@ -26,7 +26,7 @@
 
 - `absolute` 使用测项单位，`relative` 使用百分数。基准可选 `mean`、`median`、`waferMean`、`specCenter`、`custom` 或 `golden`。`custom` 填 `reference`。`golden` 填已核对的 `reference`，或用 `goldenRun` 指定合并输入中从 1 开始的原始记录序号。`negative` 和 `positive` 分别是下方、上方的非负偏差，可只填一侧。
 - `standardDeviation` 用 `negative` 传非负 σ 倍数，服务用实测均值计算对称区间。样品范围会使用所选复测口径计算，范围筛选后再进行统计或导出。设置良品优先时使用 `--retest last`。
-- `records` 是输入原始记录数，`filteredRecords` 是样品筛选后的原始记录数，`selectedRecords` 是复测选择后的记录数。`--test`、`--site`、`--wafer` 还可限制最终统计或导出范围。
+- `records` 是输入原始记录数，`filteredRecords` 是样品筛选后的原始记录数，`selectedRecords` 是复测选择后的记录数。`--test`、`--site`、`--wafer` 在复测选择后限制最终统计和导出范围。Fail 分类基于样品筛选后的完整芯片历史，跨 Site 的初测失败可能已在其他 Site 转良。FT 多文件分析请检查 `warnings` 中的 UUID 缺失数量及对应来源。
 
 ```bash
 "$CLI" analyze --product "$product" --registration "$registration" \
@@ -36,7 +36,7 @@
 "$CLI" export --file "$stdf" --retest all --output 'D:/结果/Fail和复测良品.xlsx'
 ```
 
-`export` 支持 `analyze` 同样的文件来源与登记 ID。输出目录应已存在。格式可从扩展名推断，也可用 `--format csv` 或 `--format fail-xlsx` 指定。可用 `--outlier-sigma` 剔除超过指定 σ 的测量点。检查 `result.path`、`records`，以及 XLSX 的 `failChips`、`retestGoodChips`。整合 CSV 可用 `analyze --file` 重新读取，无须布局 INI。Fail XLSX 依据原始 HBIN 及良品配置判定芯片类别，测项范围用于筛选样品。该格式在没有 Fail 或复测良品时返回处理失败。
+`export` 支持 `analyze` 同样的文件来源与登记 ID。输出目录应已存在。格式可从扩展名推断，也可用 `--format csv` 或 `--format fail-xlsx` 指定。可用 `--outlier-sigma` 剔除超过指定 σ 的测量点。检查 `result.path`、`records`，以及 XLSX 的 `failChips`、`retestGoodChips`。整合 CSV 可用 `analyze --file` 重新读取，无须布局 INI。复核 FT 时仍需传入相同身份配置的 `--ini`。Fail XLSX 依据原始 HBIN 及良品配置判定芯片类别，测项范围用于筛选样品。该格式在没有 Fail 或复测良品时返回处理失败。
 
 ## 产品和登记维护
 

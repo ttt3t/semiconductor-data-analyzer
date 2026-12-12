@@ -1,8 +1,8 @@
 # Git Bash 命令行
 
-从 V2.1.6 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.6 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.6) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 V2.1.7 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.7 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.7) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.6 CLI，可通过 `--help` 查看命令。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.7 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -38,7 +38,7 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 - 使用多个 `--file` 时，文件按输入顺序登记到同一个测试步骤。STDF 默认读取文件内的批次、晶圆和测试时间。CSV 与 Excel 用 `--lot` 指定批次。需要手动覆盖时使用 `--lot`、`--wafer` 和 `--test-time '2026-12-04 08:30:00'`。CSV 和 Excel 沿用产品解析 INI，单次登记可用 `--ini` 指定布局。
 - `register` 成功时写入产品目录和新统计。重复登记返回原 ID，`added` 为 `false`。本批选中的文件有解析失败时整批退出，保留上次目录。产品中其他已登记文件的失败数量可在 `failedFiles` 查看。
 - 已运行的数据管理窗口可点击左侧「刷新产品目录」查看更新。
-- `yield` 返回已保存的良率，`current` 表示结果与当前配置和源文件状态是否一致。使用 `--recalculate` 按当前源文件重新计算并保存。
+- `yield` 返回已保存的良率，`current` 表示结果与当前配置和源文件状态是否一致。使用 `--recalculate` 按当前源文件重新计算并保存。有文件读取失败时 `current=false`。如果 `usingPreviousResult=true`，`yields` 和 `calculatedUtc` 来自上次完整计算，`fileStatuses` 说明最近一次失败。处理失败文件后重新计算，确认 `current=true` 且 `failedFiles=0`。
 
 用 `inspect --file` 查看 STDF 基本信息、ZIP / TAR 内部路径或 Excel 工作表名称。指定压缩包成员时填写 `--member '目录/文件名.stdf'`。选同一包的多个成员可重复 `--member`。TAR 默认读取可导入的成员，多成员 ZIP 需要选定成员。单个 Excel 可用 `--sheet 'Measurements'` 选工作表。
 
@@ -62,7 +62,7 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 
 ## 筛选并导出
 
-`analyze` 和 `export` 共用 `--filter`，可以按 SBIN、批次／晶圆与测项范围组合筛选。先用 `analyze` 核对样品数和测项，再用相同条件导出。`.csv` 是可重新打开的整合 CSV，`.xlsx` 是 Fail 芯片与复测良品工作簿。 [筛选 JSON 和导出参数](../Skills/csv-analyzer/references/cli-workflows.md#筛选和导出)
+`analyze` 和 `export` 共用 `--filter`，可以按 SBIN、批次／晶圆与测项范围组合筛选。先用 `analyze` 核对样品数和测项，再用相同条件导出。样品筛选完成后，复测选择与 Fail 分类使用筛选范围内的完整芯片历史，`--site`、`--wafer` 和 `--test` 只限制最终输出。`.csv` 是可重新打开的整合 CSV，`.xlsx` 是 Fail 芯片与复测良品工作簿。 [筛选 JSON 和导出参数](../Skills/csv-analyzer/references/cli-workflows.md#筛选和导出)
 
 ```bash
 "$CLI" analyze --file "$file" --ini "$ini" --filter "$filter_json" --test 101

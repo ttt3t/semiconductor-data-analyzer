@@ -66,7 +66,7 @@ public partial class MainWindow
 
             var result = key == active && (!needsHistogram || (request.HistogramRangeScale == 1 && request.HistogramCenterOffset == 0))
                 ? current : DetailCalculator.CalculateOverlay(layerRequest, needsHistogram, needsScatter, token);
-            if (!needsScatter) result = result with { Scatter = ScatterSeries.Empty };
+            result = result with { Scatter = needsScatter ? result.Scatter.ForWaterfall(key.Item.DisplayFactor) : ScatterSeries.Empty };
             cache[key] = new(layerRequest, needsHistogram, needsScatter, result);
         }
 
@@ -88,6 +88,6 @@ public partial class MainWindow
             return (layers.ToArray(), currentIndex);
         }
         return (Layers(histogram, result => result, result => result.HistogramView.HasValue),
-            Layers(scatter, result => result.Scatter, result => result.Scatter.Points.Length > 0));
+            Layers(scatter, result => result.Scatter, result => result.Scatter.RasterCount > 0));
     }
 }

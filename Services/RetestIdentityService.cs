@@ -134,11 +134,22 @@ public static class RetestIdentityService
         }
     }
 
+    internal static string Signature(AnalyzerConfig config) =>
+        "UUID" + CurrentEncoding + ":" + config.TestMode + ":" + string.Join(",", config.UuidTestNumbers) + ":" +
+        string.Join(",", config.MissingTokens.Concat(config.NotApplicableTokens));
+
+    internal static void IncludeProductTokens(AnalyzerConfig file, AnalyzerConfig product)
+    {
+        // A sentinel declared at either level is never a valid DUT identifier.
+        var known = file.MissingTokens.Concat(file.NotApplicableTokens).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        file.MissingTokens.AddRange(product.MissingTokens.Where(known.Add));
+        file.NotApplicableTokens.AddRange(product.NotApplicableTokens.Where(known.Add));
+    }
+
     public static CsvParseResult Prepare(CsvParseResult data, AnalyzerConfig config)
     {
         AnalysisOperation.CheckCancellation();
-        string signature = "UUID" + CurrentEncoding + ":" + config.TestMode + ":" + string.Join(",", config.UuidTestNumbers) + ":" +
-            string.Join(",", config.MissingTokens.Concat(config.NotApplicableTokens));
+        string signature = Signature(config);
         if (data.RetestIdentitySignature == signature || config.TestMode == TestAnalysisMode.CP && data.Records.All(r => !r.IsFtIdentity)) return data;
         Reader? reader = CreateReader(data.Items, config);
         int missing = 0;

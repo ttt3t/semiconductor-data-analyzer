@@ -81,13 +81,12 @@ internal static class ScatterRaster
     internal static void DrawConnections(uint[] pixels, int width, int height, ScatterSeries series,
         double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY, uint color = Connection)
     {
-        var points = series.Points;
-        if (points.Length < 2) return;
+        if (series.RasterCount < 2) return;
         // Include neighbors outside the horizontal viewport so clipped lines reach its edges.
-        int start = Math.Max(0, ScatterSeries.LowerBound(points, visibleMinX) - 1);
-        int end = Math.Min(points.Length - 1, ScatterSeries.LowerBound(points, visibleMaxX));
+        int start = Math.Max(0, series.RasterStart(visibleMinX) - 1);
+        int end = Math.Min(series.RasterCount - 1, series.RasterStart(visibleMaxX));
         var groups = series.Groups;
-        int group = groups.Length > 0 ? ScatterSeries.LowerBoundGroup(groups, points[start].Index) : 0;
+        int group = groups.Length > 0 ? ScatterSeries.LowerBoundGroup(groups, series.RasterPoint(start).Index) : 0;
         int verticalX = -1, verticalMin = 0, verticalMax = 0;
         void FlushVertical()
         {
@@ -99,7 +98,7 @@ internal static class ScatterRaster
 
         for (int i = start + 1; i <= end; i++)
         {
-            var a = points[i - 1]; var b = points[i];
+            var a = series.RasterPoint(i - 1); var b = series.RasterPoint(i);
             bool boundary = group < groups.Length && b.Index > groups[group].EndIndex;
             if (boundary)
                 while (group < groups.Length && b.Index > groups[group].EndIndex) group++;

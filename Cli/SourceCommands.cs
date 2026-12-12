@@ -183,10 +183,10 @@ internal static partial class SourceCommands
         var scope = new AnalyzerExportSelection(data, scopes).Prepare(wafers);
         if (format == "csv")
         {
-            int records = IntegratedCsvService.Save(output, scope.Data, scope.Wafers, selection.Mode, sigma, selection.Config, overwrite);
+            int records = IntegratedCsvService.Save(output, scope.Data, scope.Wafers, selection.Mode, sigma, selection.Config, overwrite, data);
             return new { path = output, format, records, wafers = scope.Wafers };
         }
-        var result = FailChipXlsxService.Save(output, scope.Data, selection.Config, scope.Wafers, selection.Mode, sigma, overwrite);
+        var result = FailChipXlsxService.Save(output, scope.Data, selection.Config, scope.Wafers, selection.Mode, sigma, overwrite, data);
         return new { path = output, format, result.Records, result.FailChips, result.RetestGoodChips, result.ReferenceSerial, wafers = scope.Wafers };
     }
 

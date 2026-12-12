@@ -15,7 +15,10 @@ public sealed record XlsxReportOptions(IReadOnlyCollection<string> Wafers, Retes
     ScatterOrder ScatterOrder = ScatterOrder.SerialNumber,
     ChartImageSize? HistogramSize = null, ChartImageSize? ScatterSize = null, bool ScatterUseLimitRange = false,
     bool HistogramShowBinCounts = false, bool HistogramAutoLogFrequency = true, bool HistogramShowPercentage = false,
-    IReadOnlyList<ExportTestScope>? TestScopes = null);
+    IReadOnlyList<ExportTestScope>? TestScopes = null)
+{
+    internal CsvParseResult? History { get; init; }
+}
 
 public static class XlsxReportService
 {
@@ -32,7 +35,7 @@ public static class XlsxReportService
     {
         if (!cancellationToken.CanBeCanceled) cancellationToken = AnalysisOperation.Token;
         var token = cancellationToken;
-        var lease = new DatasetLease(data.Records);
+        var lease = new DatasetLease((options.History ?? data).Records);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var worker = new Thread(() =>
         {
@@ -107,7 +110,7 @@ public static class XlsxReportService
         if (options.OutlierSigma is double n && (!double.IsFinite(n) || n <= 0))
             throw new ArgumentOutOfRangeException(nameof(options.OutlierSigma));
         progress.At("筛选晶圆与复测记录");
-        var records = IntegratedCsvService.SelectRecords(data, options.Wafers, options.RetestMode, config);
+        var records = IntegratedCsvService.SelectRecords(data, options.Wafers, options.RetestMode, config, options.History);
         progress.At("计算导出离群范围");
         var bounds = options.OutlierSigma.HasValue
             ? IntegratedCsvService.CalculateOutlierBounds(data.Items, records, options.OutlierSigma.Value) : null;
@@ -347,18 +350,20 @@ public static class XlsxReportService
         sheet.Columns(15, 20).Width = 12;
         int row = 7, index = 0;
         var mode = options.RetestMode == RetestMode.First ? RetestMode.First : RetestMode.Last;
+        var history = (options.History ?? data).Records;
+        var retained = RetestPreference.SelectWhole(history, mode, config);
+        if (options.RetestMode == RetestMode.OnlyRetests)
+        {
+            var retested = DatasetService.SelectRetestRecords(history, RetestMode.OnlyRetests)
+                .Select(DatasetService.ChipKey).ToHashSet();
+            retained.RemoveAll(r => !retested.Contains(DatasetService.ChipKey(r)));
+        }
+        var chosenIds = retained.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var group in data.Records.Where(r => options.Wafers.Contains(r.WaferId)).GroupBy(r => (Lot: r.Lot.Trim(), r.WaferId)))
         {
             AnalysisOperation.CheckCancellation();
             string wafer = group.Key.WaferId;
-            var raw = group.ToList();
-            if (options.RetestMode == RetestMode.OnlyRetests)
-            {
-                var retested = DatasetService.SelectRetestRecords(raw, RetestMode.OnlyRetests)
-                    .Select(DatasetService.ChipKey).ToHashSet();
-                raw = raw.Where(r => retested.Contains(DatasetService.ChipKey(r))).ToList();
-            }
-            var chosen = RetestPreference.SelectWhole(raw, mode, config);
+            var chosen = group.Where(r => chosenIds.Contains(r.Id)).ToList();
             var dies = chosen.Where(r => r.X.HasValue && r.Y.HasValue).Select(r =>
             {
                 string category = soft ? r.SBin : r.HBin;
@@ -366,7 +371,7 @@ public static class XlsxReportService
                 return new WaferDie { X = r.X!.Value, Y = r.Y!.Value, WaferId = wafer, Lot = group.Key.Lot, Site = r.Site,
                     Category = category, Color = colors[category] };
             }).ToList();
-            var stats = BinStatisticsService.Build(raw, mode, config);
+            var stats = BinStatisticsService.Build(chosen, mode, config);
             sheet.Cell(row, 2).Value = (group.Key.Lot.Length > 0 ? "LOT：" + group.Key.Lot + " · " : "") + "Wafer：" + wafer;
             sheet.Cell(row, 2).Style.Font.Bold = true;
             sheet.Row(row).Height = 27;
@@ -374,7 +379,7 @@ public static class XlsxReportService
             var map = new WaferMapControl { Dies = dies,
                 ShowBinNumbers = options.ShowBinNumbers, ShowSiteBorders = options.ShowSiteBorders };
             if (dies.Count > 0) Plot(sheet, row + 3, 2, map, "Wafer_" + index++, 740, 500);
-            else sheet.Cell(row + 4, 2).Value = raw.Count == 0
+            else sheet.Cell(row + 4, 2).Value = chosen.Count == 0
                 ? "该晶圆没有符合当前复测口径的记录。" : "该晶圆没有完整 X/Y 坐标，无法绘制 Map；统计如下。";
             map.Dies = null;
             WriteHeader(sheet, row + 3, 13, "颜色", soft ? "SBIN" : "HBIN");

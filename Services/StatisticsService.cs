@@ -186,7 +186,7 @@ public static class StatisticsService
         if (n == 0)
             return new StatisticsResult();
 
-        double sum = 0;
+        double mean = values[0];
         double min = double.PositiveInfinity;
         double max = double.NegativeInfinity;
         int below = 0, above = 0, inSpec = 0;
@@ -196,7 +196,7 @@ public static class StatisticsService
         for (int i = 0; i < n; i++)
         {
             double x = values[i];
-            sum += x;
+            mean += (x - mean) / (i + 1);
             if (x < min) min = x;
             if (x > max) max = x;
             bool lowFail = hasLsl && x < lslVal;
@@ -207,7 +207,7 @@ public static class StatisticsService
             if (!lowFail && !highFail) inSpec++;
         }
 
-        double mean = sum / n;
+        // Keep constant columns exact, including non-binary decimals such as 0.1.
         double varSum = 0;
         for (int i = 0; i < n; i++)
         {
@@ -230,7 +230,7 @@ public static class StatisticsService
             InSpecPercent = 100.0 * inSpec / n
         };
 
-        if (sigma < 1e-15)
+        if (sigma == 0)
             return result;
 
         if (hasLsl && hasUsl)

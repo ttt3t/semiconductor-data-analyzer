@@ -38,22 +38,45 @@ public static class IntegratedCsvService
         => SaveRows(path, data.Items, data.Records);
 
     public static int Save(string path, CsvParseResult data, IReadOnlyCollection<string> wafers, RetestMode mode,
-        double? outlierSigma = null, AnalyzerConfig? config = null, bool overwrite = true)
+        double? outlierSigma = null, AnalyzerConfig? config = null, bool overwrite = true, CsvParseResult? history = null)
     {
         if (outlierSigma.HasValue && (!double.IsFinite(outlierSigma.Value) || outlierSigma.Value <= 0))
             throw new ArgumentOutOfRangeException(nameof(outlierSigma), "离群阈值必须大于 0 且为有限数字。");
-        var records = SelectRecords(data, wafers, mode, config);
+        var records = SelectRecords(data, wafers, mode, config, history);
         var bounds = outlierSigma.HasValue ? CalculateOutlierBounds(data.Items, records, outlierSigma.Value) : null;
         SaveRows(path, data.Items, records, bounds, overwrite);
         return records.Count;
     }
 
-    internal static List<CsvRecord> SelectRecords(CsvParseResult data, IReadOnlyCollection<string> wafers, RetestMode mode, AnalyzerConfig? config = null)
+    internal static List<CsvRecord> SelectRecords(CsvParseResult data, IReadOnlyCollection<string> wafers, RetestMode mode, AnalyzerConfig? config = null,
+        CsvParseResult? history = null)
     {
         var selected = wafers.ToHashSet(StringComparer.Ordinal);
         if (selected.Count == 0 || selected.Except(data.Wafers).Any())
             throw new InvalidDataException("请至少选择一个有效晶圆。");
-        return DatasetService.SelectRetestRecords(data.Records.Where(r => selected.Contains(r.WaferId)).ToList(), mode, config);
+        // Site, wafer and column filters restrict output, never the history used to pick a retest.
+        var records = DatasetService.SelectRetestRecords((history ?? data).Records, mode, config);
+        if (history == null || ReferenceEquals(history, data))
+            return selected.Count == data.Wafers.Count ? records : records.Where(r => selected.Contains(r.WaferId)).ToList();
+
+        var visible = data.Records.ToDictionary(r => r.Id, StringComparer.Ordinal);
+        var result = new List<CsvRecord>();
+        foreach (var row in records)
+        {
+            AnalysisOperation.CheckCancellation();
+            if (!selected.Contains(row.WaferId) || !visible.TryGetValue(row.Id, out var scoped)) continue;
+            if (ReferenceEquals(row, scoped)) { result.Add(row); continue; }
+            var values = row.Measurements.SelectKeys(scoped.Measurements.ContainsKey);
+            if (values.Count == 0 && row.Measurements.Count != 0) continue;
+            if (ReferenceEquals(values, row.Measurements)) result.Add(row);
+            else
+            {
+                var copy = DatasetService.CloneRecord(row);
+                copy.Measurements = values;
+                result.Add(copy);
+            }
+        }
+        return result;
     }
 
     internal static (double Lower, double Upper)[] CalculateOutlierBounds(IReadOnlyList<TestItemData> items,

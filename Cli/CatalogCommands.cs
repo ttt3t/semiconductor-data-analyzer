@@ -53,7 +53,7 @@ internal static partial class CatalogCommands
         options.Allow("catalog", "product");
         var store = Open(options);
         var product = FindProduct(store, options.Required("product"));
-        var statuses = product.Snapshot?.Files.ToLookup(file => file.FileId, StringComparer.Ordinal);
+        var statuses = product.Snapshot?.FileStatuses.ToLookup(file => file.FileId, StringComparer.Ordinal);
         return new
         {
             product = DescribeProduct(product),
@@ -153,14 +153,14 @@ internal static partial class CatalogCommands
         if (options.Flag("recalculate"))
         {
             product = ProductCatalogStore.Clone(product);
-            product.Snapshot = ProductYieldService.Calculate(product, AnalysisOperation.Token);
+            ProductYieldService.ApplyCalculation(product, ProductYieldService.Calculate(product, AnalysisOperation.Token));
             Save(store, product);
         }
         var snapshot = product.Snapshot ?? throw new InvalidDataException("该产品还没有良率结果，请先登记数据或使用 --recalculate。");
         return new
         {
             product = DescribeProduct(product), current = ProductYieldService.CheckSources(product, AnalysisOperation.Token).Current,
-            snapshot.CalculatedUtc, snapshot.FailedFiles, fileStatuses = snapshot.Files,
+            snapshot.CalculatedUtc, snapshot.FailedFiles, usingPreviousResult = snapshot.FailedAttempt != null, fileStatuses = snapshot.FileStatuses,
             yields = snapshot.Yields.Select(row => new { row.Kind, row.StageId, row.StageName, row.Lot, row.Wafer, row.IsCombined,
                 total = row.HasSampleCount ? (int?)row.Total : null, good = row.HasSampleCount ? (int?)row.Good : null,
                 failed = row.HasSampleCount ? (int?)row.Failed : null, row.Pending, row.MissingTemperature, row.MissingIdentity,

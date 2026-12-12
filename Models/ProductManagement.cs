@@ -89,7 +89,10 @@ public sealed class ManagementSnapshot
     public List<ManagedStageBinCount> StageBins { get; set; } = new();
     public List<ManagedCombinedBinCount> CombinedBins { get; set; } = new();
     public List<ManagedRadialCount> Radial { get; set; } = new();
-    [JsonIgnore] public int FailedFiles => Files.Count(f => f.Error.Length > 0);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ManagedFileResult>? FailedAttempt { get; set; }
+    [JsonIgnore] public List<ManagedFileResult> FileStatuses => FailedAttempt ?? Files;
+    [JsonIgnore] public int FailedFiles => FileStatuses.Count(f => f.Error.Length > 0);
 }
 
 public sealed record ManagedStageBinCount(string Kind, string Lot, string Wafer, string StageId, string Period,

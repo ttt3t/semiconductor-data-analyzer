@@ -53,6 +53,55 @@ static class Probe
     static void Configure(ScatterPlotControl plot, StatisticsResult stats, double factor, AnalyzerConfig config) =>
         plot.SetReferenceLines(stats.Mean * factor, stats.StdDev * factor, config.ScatterShowLowLimit, config.ScatterShowHighLimit, config.ScatterShowMean, config.ScatterShowThreeSigma);
 
+    static void CheckWaterfallLayers()
+    {
+        var hist = new HistogramControl();
+        const BindingFlags binding = BindingFlags.Instance | BindingFlags.NonPublic;
+        var set = typeof(HistogramControl).GetMethod("SetOverlay", binding)!;
+        var layerType = set.GetParameters()[0].ParameterType.GetElementType()!;
+        var layers = Array.CreateInstance(layerType, 2);
+        for (int n = 0; n < 2; n++)
+        {
+            var bins = Enumerable.Range(0, 10).Select(i => new HistogramBin
+                { From = i, To = i + 1, Count = i == (n == 0 ? 1 : 5) ? 10 : 0 }).ToList();
+            var detail = new DetailResult(new StatisticsResult(), bins, 0, 0, ScatterSeries.Empty);
+            typeof(DetailResult).GetProperty("HistogramView", binding)!.SetValue(detail, new HistogramView(0, 10, 0, 0, 10));
+            layers.SetValue(Activator.CreateInstance(layerType, n == 0 ? "FRONT" : "BACK", "V",
+                n == 0 ? Colors.Blue : Colors.Red, detail), n);
+        }
+        set.Invoke(hist, new object[] { layers, 1.0, 0.0, 1 });
+        hist.Measure(new Size(900, 450));
+        hist.Arrange(new Rect(0, 0, 900, 450));
+        foreach (bool percent in new[] { false, true })
+        {
+            hist.ShowPercentage = percent;
+            if (percent) Call(Field(hist, "_waterfall")!, "Rotate", new Vector(-85, -20));
+            using (var dc = new DrawingGroup().Open()) Call(hist, "DrawPlot", dc);
+            var scene = Field(hist, "_waterfallProjection")!;
+            var face = (Rect)scene.GetType().GetProperty("Face")!.GetValue(scene)!;
+            var screen = Call(scene, "Project", new Point(face.Width * .55, face.Height * .65), 1)!;
+            var text = (string)Call(hist, "OverlayToolTip", screen)!;
+            Check(text.Contains("BACK") && text.Contains("10 个") && !text.Contains("FRONT"), "tooltip hits visible rear bar even through front plane");
+        }
+
+        var samples = new[] { new TestValue(new CsvRecord { SerialNumber = "2" }, 7),
+            new TestValue(new CsvRecord { SerialNumber = "1" }, 3) };
+        var full = ScatterSeries.BuildSorted(samples, null, null, ScatterOrder.SerialNumber, trackChips: true).Scale(1000);
+        var compact = (ScatterSeries)Call(full, "ForWaterfall", 1000d)!;
+        var marks = new ScatterChipMarks();
+        marks.AddRectangle(full, 1, 1, 3000, 3000);
+        Check(compact.Points.Length == 0 && ((ScatterPoint)Call(compact, "RasterPoint", 0)!).Value == 3000 &&
+            marks.CreateMask(compact).SequenceEqual(new[] { true, false }), "compact layers preserve sorted values, units and exact marks");
+
+        var rows = SummaryService.Build(new[] { new TestItemData() }, new[] { "1", "2" }, new[] { "A", "B" }, false, false, new());
+        var view = new System.Windows.Data.ListCollectionView((System.Collections.IList)rows);
+        var cell = (TestItemSummary)view.GetItemAt(3);
+        Check(view.Count == 4 && cell.Count == 0 && cell.Wafer == "B" && cell.Site == "2" && view.IndexOf(cell) == 3,
+            "empty wafer/site combinations keep stable identities in WPF");
+        view.Filter = o => ((TestItemSummary)o).Wafer == "B";
+        Check(view.Count == 2 && ReferenceEquals(cell, view.GetItemAt(1)), "filtering keeps empty rows and selection identity");
+    }
+
     [STAThread] static int Main(string[] args)
     {
         try
@@ -62,6 +111,7 @@ static class Probe
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             var unhandled = new List<Exception>(); app.DispatcherUnhandledException += (_, e) => { unhandled.Add(e.Exception); Console.Error.WriteLine(e.Exception); e.Handled = true; };
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, P("user"));
+            CheckWaterfallLayers();
             var config = new AnalyzerConfig(); string text = ConfigLoader.Serialize(config) + "\n; preserve user comment\n";
             var original = ConfigLoader.Parse(text);
             var settings = new SettingsWindow(original, _ => Task.CompletedTask); settings.Show(); Pump();

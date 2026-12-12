@@ -214,9 +214,9 @@ internal static partial class CatalogCommands
     {
         var token = AnalysisOperation.Token;
         bool current = ProductYieldService.CheckSources(product, token).Current;
-        if (!current) product.Snapshot = ProductYieldService.Calculate(product, token);
+        if (!current) ProductYieldService.ApplyCalculation(product, ProductYieldService.Calculate(product, token));
         var required = requiredRegistrations.ToHashSet(StringComparer.Ordinal);
-        var errors = product.Snapshot!.Files.Where(file => required.Contains(file.FileId) && file.Error.Length > 0)
+        var errors = product.Snapshot!.FileStatuses.Where(file => required.Contains(file.FileId) && file.Error.Length > 0)
             .Select(file => $"{FindRegistration(product, file.FileId).FileName}：{file.Error}").ToArray();
         if (errors.Length > 0) throw new InvalidDataException(string.Join(Environment.NewLine, errors));
         if (!current) Save(store, product);

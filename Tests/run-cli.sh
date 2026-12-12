@@ -231,6 +231,66 @@ with ft_export.open(encoding="utf-8-sig", newline="") as source:
     uid = header.index("FtUuid")
     assert [row[uid] for row in exported[exported.index(header) + 1:] if not row[0].startswith("#")] == ["000001", "000002"]
 
+# A Site or wafer restriction applies after retest selection. Keep full history for HBIN and test order.
+layout = folder / "layout.ini"
+base_ini = layout.read_text(encoding="utf-8")
+cross = folder / "cross-site.csv"
+columns = "SN,X,Y,Site,SBIN,HBIN,Wafer,Voltage\nLSL,,,,,,,0\nUSL,,,,,,,10\nTest Num,,,,,,,101\n"
+cross.write_text(columns + "001,1,1,1,5,5,W01,12\n001,1,1,2,1,1,W01,4\n002,2,2,1,1,1,W01,6\n", encoding="utf-8")
+cross_args = ["--file", cross, "--ini", layout, "--site", "1", "--retest", "last"]
+site_csv = folder / "site1.csv"
+assert run("analyze", *cross_args)["summaries"][0]["mean"] == 6
+assert run("export", *cross_args, "--output", site_csv)["records"] == 1
+assert run("analyze", "--file", site_csv, "--ini", layout)["summaries"][0]["mean"] == 6
+fails(1, "export", *cross_args, "--output", folder / "no-fail.xlsx")
+first = run("export", *cross_args[:-1], "first", "--output", folder / "first-pass.xlsx")
+assert (first["failChips"], first["retestGoodChips"]) == (0, 1)
+assert run("export", "--file", cross, "--ini", layout, "--site", "2", "--retest", "retests",
+           "--output", folder / "only-retests.csv")["records"] == 1
+ft_sn = folder / "ft-sn.ini"
+ft_sn.write_text(base_ini + "\n[RetestIdentity]\nTestMode=FT\n", encoding="utf-8")
+cross.write_text(cross.read_text(encoding="utf-8").replace("W01,4", "W02,4"), encoding="utf-8")
+assert run("export", "--file", cross, "--ini", ft_sn, "--wafer", "W01", "--retest", "last",
+           "--output", folder / "ft-wafer.csv")["records"] == 1
+
+constant = folder / "constant.csv"
+constant.write_text(columns + "".join(f"{i},{i},1,1,1,1,W01,0.1\n" for i in range(10000)), encoding="utf-8")
+summary = run("analyze", "--file", constant, "--ini", layout)["summaries"][0]
+assert summary["mean"] == .1 and summary["sigma"] == 0 and summary["cpk"] is None
+constant.write_text(columns.replace(",10\n", ",1e-15\n") + "1,1,1,1,1,1,W01,2e-16\n2,2,1,2,1,1,W01,4e-16\n", encoding="utf-8")
+assert abs(run("analyze", "--file", constant, "--ini", layout)["summaries"][0]["cpk"] - 1) < 1e-12
+
+uuid_ini = folder / "uuid.ini"
+uuid_ini.write_text(base_ini + "\n[RetestIdentity]\nTestMode=FT\nUuidTestNumbers=999\n", encoding="utf-8")
+warning = run("analyze", "--ini", uuid_ini, "--file", cross, "--file", constant)["warnings"]
+assert any("5 / 5" in w and "999" in w and cross.name in w and constant.name in w for w in warning)
+uuid_ini.write_text(base_ini + "\n[RetestIdentity]\nTestMode=FT\nUuidTestNumbers=101\n", encoding="utf-8")
+file_ini = folder / "file.ini"
+file_ini.write_text(base_ini + "\n[PredictionContext]\nMissingTokens=NOID\n", encoding="utf-8")
+uuid_file = folder / "uuid.csv"
+uuid_file.write_text("SN,X,Y,Site,SBIN,HBIN,Wafer,UUID,Voltage\nLSL,,,,,,,,0\nUSL,,,,,,,,10\nTest Num,,,,,,,101,102\n"
+                     "A,1,1,1,5,5,W01,NOID,12\nB,2,2,2,1,1,W01,NOID,4\n", encoding="utf-8")
+identity_catalog = folder / "identity.json"
+identity_product = run("create-product", "--catalog", identity_catalog, "--name", "identity", "--ini", uuid_ini)
+product = ["--catalog", identity_catalog, "--product", identity_product["id"]]
+registration = ["register", *product, "--step", identity_product["steps"][0]["id"], "--lot", "L", "--file", uuid_file, "--ini", file_ini]
+registered = run(*registration)["registrations"][0]
+checked = run("analyze", *product, "--registration", registered["registrationId"], "--test", "102")
+assert checked["selectedRecords"] == 2 and checked["summaries"][0]["fails"] == 1 and checked["warnings"]
+good = run("yield", *product)
+assert good["yields"][0]["missingIdentity"] == 2 and good["yields"][0]["total"] == 2
+if sys.platform == "win32":
+    import msvcrt
+    with uuid_file.open("r+b") as locked:
+        msvcrt.locking(locked.fileno(), msvcrt.LK_NBLCK, 1)
+        failed = run("yield", *product, "--recalculate")
+    assert not failed["current"] and failed["failedFiles"] == 1 and failed["usingPreviousResult"]
+    assert failed["yields"] == good["yields"] and failed["calculatedUtc"] == good["calculatedUtc"]
+    assert not run("yield", *product)["current"]
+    assert run(*registration)["failedFiles"] == 0
+    assert run("yield", *product)["current"]
+print("PASS cross-site and FT export, UUID sentinels and warnings, stable Cpk, and retry after read failure")
+
 product_ini = folder / "产品配置.ini"
 run("export-product", *product_args, "--output", product_ini)
 ini = product_ini.read_text(encoding="utf-8")

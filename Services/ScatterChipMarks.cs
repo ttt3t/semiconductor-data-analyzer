@@ -25,7 +25,7 @@ public sealed class ScatterChipMarks
     public bool[] CreateMask(ScatterSeries series)
     {
         if (_records.Count == 0 || !series.HasChipIdentities) return Array.Empty<bool>();
-        var mask = new bool[series.Points.Length];
+        var mask = new bool[series.RasterCount];
         for (int i = 0; i < mask.Length; i++)
             if (series.RecordAtPoint(i) is { } record) mask[i] = _records.Contains(record.Id);
         return mask;

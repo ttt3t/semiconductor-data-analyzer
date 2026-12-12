@@ -21,9 +21,41 @@ public sealed class ScatterSeries
     public ScatterGroup[] Groups { get; private init; } = Array.Empty<ScatterGroup>();
     private IReadOnlyList<TestValue>? _identityValues;
     internal bool HasChipIdentities => _identityValues != null;
+    private double _waterfallFactor;
+
+    // The active plot owns the full series for selection. A waterfall layer needs just
+    // the original numeric column and, only when reordered, the sorted row indexes.
+    internal ScatterSeries ForWaterfall(double factor)
+    {
+        if (_identityValues == null || Points.Length != SampleCount) return this;
+        var values = _identityValues;
+        for (int i = 0; i < Points.Length; i++)
+            if (Points[i].SourceIndex != i)
+            {
+                values = new IndexedTestValues(values, Points.Select(p => p.SourceIndex).ToArray());
+                break;
+            }
+        return new ScatterSeries { _identityValues = values, _waterfallFactor = factor,
+            Minimum = Minimum, Maximum = Maximum, SampleCount = SampleCount, Groups = Groups, Order = Order };
+    }
+
+    internal int RasterCount => _waterfallFactor == 0 ? Points.Length : SampleCount;
+    internal int RasterStart(double x) => _waterfallFactor == 0 ? LowerBound(Points, x)
+        : (int)Math.Clamp(Math.Ceiling(x) - 1, 0, SampleCount);
+    internal ScatterPoint RasterPoint(int index)
+    {
+        if (_waterfallFactor == 0) return Points[index];
+        double value = _identityValues switch
+        {
+            TestValueColumn column => column.GetValueAt(index),
+            IndexedTestValues selected => selected.GetValueAt(index),
+            _ => _identityValues![index].Value
+        };
+        return new(index + 1, value * _waterfallFactor, false);
+    }
     internal CsvRecord? RecordAtPoint(int index)
     {
-        int row = Points[index].SourceIndex;
+        int row = _waterfallFactor == 0 ? Points[index].SourceIndex : index;
         return _identityValues switch
         {
             TestValueColumn column => column.GetRecordAt(row),

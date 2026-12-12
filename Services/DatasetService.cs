@@ -271,6 +271,8 @@ public static partial class DatasetService
         }).ToArray();
         double total = weights.Sum(), consumed = 0, readEnd = merge ? .9 : 1;
         var result = existing;
+        var identityWarnings = new List<string>();
+        if (existing?.MissingUuidCount > 0) identityWarnings.Add(existing.RetestIdentityNotice);
         using var tarBatch = new TarImportBatch(sources);
         for (int i = 0; i < sources.Count; i++)
         {
@@ -282,9 +284,11 @@ public static partial class DatasetService
                     i + 1 == sources.Count ? readEnd : readEnd * (consumed + weights[i]) / total, $"文件 {i + 1}/{sources.Count}");
                 CsvParseResult incoming;
                 using (ImportProgress.Stage(0, .96, "")) incoming = ParseSource(source, config, tarBatch);
+                if (incoming.MissingUuidCount > 0)
+                    identityWarnings.Add($"{ImportContainerService.DisplayName(source)}：{incoming.RetestIdentityNotice}");
                 using (ImportProgress.Stage(.96, 1, "合并文件定义"))
                     result = result == null ? incoming : MergeDefinitions(result, incoming, source.Options ??
-                        throw new InvalidDataException("追加文件缺少导入选项。"));
+                        throw new InvalidDataException("追加文件缺少导入选项。"), reuseBatch: !ReferenceEquals(result, existing));
                 ImportProgress.Report(1, true);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -293,13 +297,23 @@ public static partial class DatasetService
         }
         if (!merge) return result!;
         using var mergeProgress = ImportProgress.Stage(.9, 1, "建立合并数据列与索引");
-        return CompleteMerge(result!);
+        var merged = CompleteMerge(result!);
+        if (config.TestMode == TestAnalysisMode.FT)
+        {
+            // Check ambiguity on the union of definitions. Keep each file's original UUID and sentinels.
+            _ = RetestIdentityService.CreateReader(merged.Items, config);
+            merged.RetestIdentitySignature = RetestIdentityService.Signature(config);
+            if (merged.MissingUuidCount > 0)
+                merged.RetestIdentityNotice = $"FT UUID：{merged.MissingUuidCount:N0} / {merged.Records.Count:N0} 条记录缺少身份，已独立保留。\n" +
+                    string.Join("\n", identityWarnings);
+        }
+        return merged;
     }
 
     public static CsvParseResult Merge(CsvParseResult existing, CsvParseResult incoming, ImportOptions options)
         => CompleteMerge(MergeDefinitions(existing, incoming, options));
 
-    private static CsvParseResult MergeDefinitions(CsvParseResult existing, CsvParseResult incoming, ImportOptions options)
+    private static CsvParseResult MergeDefinitions(CsvParseResult existing, CsvParseResult incoming, ImportOptions options, bool reuseBatch = false)
     {
         string MatchNumber(TestItemData item) => item.UnitMergeNumber ?? item.TestNumber;
         string BaseNumber(TestItemData item) => long.TryParse(TestNumberLabel.Base(MatchNumber(item)), out long number)
@@ -480,8 +494,10 @@ public static partial class DatasetService
             }
             waferMap.Add(wafer, name);
         }
-        // A subsequent serial normalization must never edit records held by the active dataset.
-        var records = existing.Records.Select(CloneRecord).ToList();
+        var previousWafers = existing.Wafers;
+        var origins = StdfWaferMerge.Merge(existing, incoming, waferMap);
+        // Isolate a live dataset once. Further files append to the private batch until commit.
+        var records = reuseBatch ? existing.Records : existing.Records.Select(CloneRecord).ToList();
         var schemas = new Dictionary<MeasurementSchema, MeasurementSchema>();
         RawMeasurementStore? fallbackStore = null;
         MeasurementSchema? fallbackSchema = null;
@@ -523,15 +539,17 @@ public static partial class DatasetService
         catch { fallbackStore?.Dispose(); throw; }
         string notice = unitWarnings.Messages.Length == 0 ? "" :
             $"单位处理：换算 {conversions} 项、空单位沿用 {adoptions} 项、独立保留 {splits} 项。\n" + string.Join("\n", unitWarnings.Messages);
-        return new CsvParseResult
+        var result = new CsvParseResult
         {
             Items = items, Records = records,
+            MissingUuidCount = existing.MissingUuidCount + incoming.MissingUuidCount,
             ImportWarning = StdfWarnings.Combine(existing.ImportWarning, incoming.ImportWarning, notice),
-            StdfWaferOrigins = StdfWaferMerge.Merge(existing, incoming, waferMap),
+            StdfWaferOrigins = origins,
             SerialNumberNotice = string.Join("\n\n", new[] { existing.SerialNumberNotice, incoming.SerialNumberNotice }
-                .Where(notice => notice.Length > 0)),
-            ReassignedSerialNumberCount = records.Count(r => r.OriginalSerialNumber != null)
+                .Where(notice => notice.Length > 0))
         };
+        result.CacheMergedWafers(previousWafers.Concat(waferMap.Values));
+        return result;
     }
 
     private static CsvParseResult CompleteMerge(CsvParseResult definitions)
@@ -548,7 +566,8 @@ public static partial class DatasetService
             while (!labels.Add(item.DisplayName)) item.DisplayName = $"{label} ({suffix++})";
         }
         string priorNotice = definitions.SerialNumberNotice;
-        merged.ReassignedSerialNumberCount = definitions.ReassignedSerialNumberCount;
+        merged.ReassignedSerialNumberCount = merged.Records.Count(r => r.OriginalSerialNumber != null);
+        merged.MissingUuidCount = definitions.MissingUuidCount;
         if (SerialNumberService.Normalize(merged))
             merged.SerialNumberNotice = "整合数据：" + merged.SerialNumberNotice;
         if (priorNotice.Length > 0)
@@ -564,9 +583,13 @@ public static partial class DatasetService
             layout.TestMode = config.TestMode; layout.UuidTestNumbers = config.UuidTestNumbers;
             layout.PassHBins = config.PassHBins; layout.PartialPassHBins = config.PartialPassHBins;
             layout.PassSBins = config.PassSBins; layout.PartialPassSBins = config.PartialPassSBins;
-            layout.MissingTokens = config.MissingTokens; layout.NotApplicableTokens = config.NotApplicableTokens;
+            if (source.RegistrationId != null && config.TestMode == TestAnalysisMode.FT && config.UuidTestNumbers.Count > 0)
+                RetestIdentityService.IncludeProductTokens(layout, config);
+            else { layout.MissingTokens = config.MissingTokens; layout.NotApplicableTokens = config.NotApplicableTokens; }
         }
         var data = DataFileService.ParseSource(source, layout, tarBatch);
+        if (source.RegistrationId != null && config.TestMode == TestAnalysisMode.FT)
+            data.RetestIdentitySignature = RetestIdentityService.Signature(config);
         if (source.WaferOverride is { Length: > 0 } && data.Devices.Select(d => d.WaferId).Distinct().Skip(1).Any())
             throw new InvalidDataException("含多晶圆的文件不能整体覆盖为一个片号，请在登记中清空晶圆覆盖值。");
         if (source.WaferOverride != null || source.LotOverride != null || source.ShowLotInWafer)

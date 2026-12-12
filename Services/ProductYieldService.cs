@@ -37,6 +37,8 @@ public static partial class ProductYieldService
         config.PassSBins = original.PassSBins; config.PartialPassSBins = original.PartialPassSBins;
         config.SBinCategories = original.SBinCategories;
         config.SBinDescriptions = original.SBinDescriptions;
+        if (file.ConfigText.Length > 0 && original.TestMode == TestAnalysisMode.FT && original.UuidTestNumbers.Count > 0)
+            RetestIdentityService.IncludeProductTokens(config, original);
         config.TestMode = original.TestMode;
         config.UuidTestNumbers = original.UuidTestNumbers;
         config.PreferGoodRetest = original.PreferGoodRetest;
@@ -61,7 +63,7 @@ public static partial class ProductYieldService
 
     private static int SnapshotSchema(ManagedProduct product)
     {
-        if (!string.IsNullOrWhiteSpace(product.UuidTestNumbers)) return 9;
+        if (!string.IsNullOrWhiteSpace(product.UuidTestNumbers)) return 11;
         var ftStages = product.Flow.Where(stage => stage.Kind == "FT").Select(stage => stage.Id).ToHashSet();
         return product.Files.Any(file => !file.UseSpecifiedYield && ftStages.Contains(file.StageId)) ? 10 : 9;
     }
@@ -84,8 +86,8 @@ public static partial class ProductYieldService
     internal static SourceStatus CheckSources(ManagedProduct product, CancellationToken token)
     {
         var snapshot = product.Snapshot;
-        bool current = snapshot != null && snapshot.DefinitionSignature == Signature(product);
-        var priorById = snapshot?.Files.ToLookup(f => f.FileId, StringComparer.Ordinal);
+        bool current = snapshot is { FailedFiles: 0 } && snapshot.DefinitionSignature == Signature(product);
+        var priorById = snapshot?.FileStatuses.ToLookup(f => f.FileId, StringComparer.Ordinal);
         var stamps = new Dictionary<string, FileStamp>(StringComparer.Ordinal);
         var statuses = new Dictionary<string, string>(product.Files.Count, StringComparer.Ordinal);
         foreach (var entry in product.Files)
@@ -108,6 +110,17 @@ public static partial class ProductYieldService
     }
 
     public static bool IsCurrent(ManagedProduct product) => product.Snapshot != null && CheckSources(product, default).Current;
+
+    internal static void ApplyCalculation(ManagedProduct product, ManagementSnapshot attempt)
+    {
+        // Only reuse aggregates from a complete run with exactly the same registrations and rules.
+        var previous = product.Snapshot;
+        if (attempt.FailedFiles > 0 && previous != null && previous.DefinitionSignature == attempt.DefinitionSignature &&
+            previous.Files.All(file => file.Error.Length == 0))
+            previous.FailedAttempt = attempt.Files;
+        else
+            product.Snapshot = attempt;
+    }
 
     public static ManagementSnapshot Calculate(ManagedProduct product, CancellationToken token = default, IProgress<string>? progress = null)
     {

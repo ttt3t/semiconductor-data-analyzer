@@ -2,7 +2,7 @@
 name: csv-analyzer
 description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe。从 CSV、Excel、STDF 或压缩包分析测项，按 SBIN、批次／晶圆和测项范围筛选并导出数据，登记或维护 CP／FT 产品及良率。处理普通 CSV 和 Excel 时先核对 INI 布局和身份列。
 metadata:
-  version: "2.1.6"
+  version: "2.1.7"
   revision: "1"
 ---
 
@@ -10,7 +10,7 @@ metadata:
 
 ## 找到命令行工具
 
-使用 Windows x64 上的 Git Bash。两种 V2.1.6 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 位于桌面 EXE 和 `csv-analyzer` 文件夹旁。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.6 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.6)
+使用 Windows x64 上的 Git Bash。两种 V2.1.7 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 位于桌面 EXE 和 `csv-analyzer` 文件夹旁。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.7 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.7)
 
 路径示例如下。把变量中的路径替换成实际路径，并保留引号。
 
@@ -65,7 +65,7 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 - `register` 对同一步骤可重复使用 `--file`，文件顺序用于同温复测。不同温度分别登记到对应步骤。
 - STDF 可读取文件内的批次、晶圆和时间。CSV／Excel 或缺少批次的 STDF 需要传 `--lot`。需要按用户给定值覆盖时，可传 `--wafer`、`--test-time` 或 `--ini`。CP 跨温匹配使用批次、晶圆、XY，FT 使用批次及配置的 UUID，UUID 留空时用批次及原始 SN。
 - `register` 会写入目录并计算良率。检查 `result.registrations` 的 `registrationId`、`added`、`lot` 和 `wafer`，以及 `failedFiles`。重复登记返回原 ID。选中文件解析失败时整批退出。用 `edit-registration` 修正已登记文件的 INI 或路径，保留原登记 ID。
-- `yield` 默认读取已保存的结果。在 `result.yields` 核对总数、良品、不良、未完成、缺温、身份缺失及 `yieldPercent`。用户需要按当前数据更新统计时，用 `yield --recalculate` 后核对 `current` 和 `fileStatuses`。
+- `yield` 默认读取已保存的结果。在 `result.yields` 核对总数、良品、不良、未完成、缺温、身份缺失及 `yieldPercent`。用户需要按当前数据更新统计时，用 `yield --recalculate` 后核对 `current`、`failedFiles` 和 `fileStatuses`。只有 `current=true` 且 `failedFiles=0` 才能按最新完整结果汇报。`usingPreviousResult=true` 时说明本次读取失败，显示的是 `calculatedUtc` 对应的上次完整结果。解除文件占用或修正来源后再重算。
 
 ### 分析测项
 

@@ -82,7 +82,7 @@ public partial class ProductManagementWindow : Window
         _product = product;
         if (changed)
         {
-            _fileResults = product?.Snapshot?.Files.ToLookup(f => f.FileId, StringComparer.Ordinal);
+            _fileResults = product?.Snapshot?.FileStatuses.ToLookup(f => f.FileId, StringComparer.Ordinal);
             _sourceStatus = null;
             _sourceCheck?.Cancel();
             if (product != null) _ = RefreshSourceStatusAsync(product);
@@ -139,8 +139,9 @@ public partial class ProductManagementWindow : Window
         var snapshot = _product?.Snapshot;
         TxtNotice.Text = snapshot == null ? "" :
             _sourceStatus == null ? "正在后台核对源文件，当前显示上次统计。" :
-            !_sourceStatus.Current ? "原文件、路径或测试配置已变化，当前显示上次统计，请重新计算。" :
+            snapshot.FailedAttempt != null ? $"上次重算有 {snapshot.FailedFiles} 个文件失败，当前保留 {snapshot.CalculatedUtc.ToLocalTime():g} 的完整结果，请在数据文件页核对后重算。" :
             snapshot.FailedFiles > 0 ? $"{snapshot.FailedFiles} 个文件未参与计算，统计仅覆盖成功读取的数据。请在数据文件页查看原因。" :
+            !_sourceStatus.Current ? "原文件、路径或测试配置已变化，当前显示上次统计，请重新计算。" :
             snapshot.Files.Any(f => f.Warning.Length > 0) ? $"{snapshot.Files.Count(f => f.Warning.Length > 0)} 个文件带警告，已保留可读数据参与计算；缺少 HBIN 的记录按未完成处理。请在数据文件页查看详情。" : "";
         NoticePanel.Visibility = TxtNotice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -420,9 +421,10 @@ public partial class ProductManagementWindow : Window
                 TxtStatus.Text = "产品配置已更新，请重新计算";
                 return false;
             }
-            product.Snapshot = result; SaveProduct(product);
-            TxtStatus.Text = result.FailedFiles > 0 ? $"计算完成，{result.FailedFiles} 个文件未覆盖，请查看数据文件页。" : "计算完成。";
-            return true;
+            ProductYieldService.ApplyCalculation(product, result);
+            SaveProduct(product);
+            TxtStatus.Text = result.FailedFiles > 0 ? $"计算未完成，{result.FailedFiles} 个文件失败，请查看数据文件页。" : "计算完成。";
+            return result.FailedFiles == 0;
         }
         catch (OperationCanceledException) { if (!_closed && version == _version) TxtStatus.Text = "已取消，保留上次统计。"; }
         catch (Exception ex) { if (!_closed && version == _version) TxtStatus.Text = "计算未完成：" + ex.Message; }

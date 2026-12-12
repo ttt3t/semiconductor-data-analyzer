@@ -48,22 +48,23 @@ public static class MapDataService
         var classifier = new HBinClassifier(config);
         var sbins = soft ? HBinClassifier.ForSBin(config) : null;
         string basis = !soft ? "HBIN" : sbins == null ? "SBIN（沿用同记录的 HBIN 判定）" : "SBIN";
-        return data.Records.GroupBy(r => (Lot: r.Lot.Trim(), r.WaferId)).Select(group =>
+        var byWafer = data.Devices.Where(d => d.X.HasValue && d.Y.HasValue)
+            .ToLookup(d => (Lot: d.Lot.Trim(), d.WaferId));
+        return data.Records.Select(r => (Lot: r.Lot.Trim(), r.WaferId)).Distinct().Select(key =>
         {
-            string wafer = group.Key.WaferId;
-            var dies = data.Devices.Where(d => d.WaferId == wafer && d.Lot.Trim() == group.Key.Lot && d.X.HasValue && d.Y.HasValue).Select(d =>
+            var dies = byWafer[key].Select(d =>
             {
                 string category = BinPalette.Key(soft ? d.SBin : d.HBin);
                 return new WaferDie
                 {
-                    WaferId = wafer, Lot = group.Key.Lot, X = d.X!.Value, Y = d.Y!.Value, Site = d.Site, SerialNumber = d.SerialNumber,
+                    WaferId = key.WaferId, Lot = key.Lot, X = d.X!.Value, Y = d.Y!.Value, Site = d.Site, SerialNumber = d.SerialNumber,
                     SBin = d.SBin, HBin = d.HBin, Result = d.Result,
                     Category = category, Color = colors[category]
                 };
             }).ToList();
-            return new WaferMapPage(wafer, dies, PassCount: dies.Count(d => (soft
+            return new WaferMapPage(key.WaferId, dies, PassCount: dies.Count(d => (soft
                     ? classifier.ClassifySBin(d.HBin, d.SBin, sbins) : classifier.Classify(d.HBin)) == OriginalDisposition.Pass),
-                YieldBasis: $"配置的 {basis} Pass / 图中有坐标芯片；不含无坐标记录", Lot: group.Key.Lot);
+                YieldBasis: $"配置的 {basis} Pass / 图中有坐标芯片；不含无坐标记录", Lot: key.Lot);
         }).ToList();
     }
 }

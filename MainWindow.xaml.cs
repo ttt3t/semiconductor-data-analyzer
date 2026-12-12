@@ -22,7 +22,7 @@ public partial class MainWindow : Window
     private readonly UiPreferencesService _uiPreferences;
     private UiPreferences _windowPreferences;
     private List<TestItemData> _allItems = new();
-    private List<TestItemSummary> _summaries = new();
+    private IReadOnlyList<TestItemSummary> _summaries = [];
     private ListCollectionView? _summaryView;
     private readonly IdleMemoryReclaimer _memoryReclaimer;
     private List<DeviceInfo> _devices = new();
@@ -143,7 +143,7 @@ public partial class MainWindow : Window
             if (_summaryView != null) _summaryView.Filter = null;
             _summaryView = null;
             _currentItem = null;
-            _summaries = new();
+            _summaries = [];
             _allItems = new();
             _devices = new();
             _data = new(); _scopeData = _scopeSource = null; _sampleRanges = _scopeRanges = Array.Empty<SampleRange>(); _sampleIncludedIds = null;
@@ -345,7 +345,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.6 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.7 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -548,10 +548,10 @@ public partial class MainWindow : Window
             var scope = await Task.Run(() => selection.Prepare(wafers));
             if (failOnly)
             {
-                var exported = await Task.Run(() => FailChipXlsxService.Save(file.FileName, scope.Data, config, scope.Wafers, mode, outlierSigma));
+                var exported = await Task.Run(() => FailChipXlsxService.Save(file.FileName, scope.Data, config, scope.Wafers, mode, outlierSigma, fullHistory: selection.Source));
                 return $"已导出 2 个工作表：{exported.FailChips} 颗 Fail 芯片、{exported.RetestGoodChips} 颗复测良品芯片，共 {exported.Records} 条记录。\n{file.FileName}";
             }
-            int count = await Task.Run(() => IntegratedCsvService.Save(file.FileName, scope.Data, scope.Wafers, mode, outlierSigma, config));
+            int count = await Task.Run(() => IntegratedCsvService.Save(file.FileName, scope.Data, scope.Wafers, mode, outlierSigma, config, history: selection.Source));
             return $"已导出 {scope.Wafers.Length} 个 wafer、{count} 条测试记录（含异常原文），可直接重新打开。\n{file.FileName}";
         });
         options.Close();
@@ -598,7 +598,7 @@ public partial class MainWindow : Window
                 var exportedTests = scope.Data.Items.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
                 reportFocus = focused.Where(exportedTests.Contains).ToArray();
             }
-            await XlsxReportService.SaveAsync(file.FileName, scope.Data, config, report with { Wafers = scope.Wafers, FocusedItemIds = reportFocus }, dataName);
+            await XlsxReportService.SaveAsync(file.FileName, scope.Data, config, report with { Wafers = scope.Wafers, FocusedItemIds = reportFocus, History = selection.Source }, dataName);
             return $"报告已导出：4 个工作表，{reportFocus.Length} 个关注测项。\n{file.FileName}";
         });
         options.Close();
@@ -648,7 +648,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private sealed record PreparedAnalysis(CsvParseResult Data, List<string> Sites, List<TestItemSummary> Summaries,
+    private sealed record PreparedAnalysis(CsvParseResult Data, List<string> Sites, IReadOnlyList<TestItemSummary> Summaries,
         CsvParseResult Source, CsvParseResult Scope, IReadOnlyList<SampleRange> Ranges, SampleMatchMode Match, IReadOnlyList<string> SBins,
         IReadOnlyList<SampleLocation> Locations, RunLookup? NewRunLookup, HashSet<string>? IncludedIds, int RunRow);
 
@@ -684,7 +684,7 @@ public partial class MainWindow : Window
             using (ImportProgress.Stage(.3, .65, "整理复测记录"))
                 analysis = DatasetService.SelectRetests(scope, mode, config);
             List<string> sites;
-            List<TestItemSummary> summaries;
+            IReadOnlyList<TestItemSummary> summaries;
             using (ImportProgress.Stage(.65, .95, "生成测试项统计"))
             {
                 sites = SummaryService.CollectSites(scope.Items, scope.Records);
@@ -863,14 +863,14 @@ public partial class MainWindow : Window
         if (_summaryView == null || !ReferenceEquals(_summaryView.SourceCollection, _summaries))
         {
             if (_summaryView != null) _summaryView.Filter = null;
-            _summaryView = new ListCollectionView(_summaries);
+            _summaryView = new ListCollectionView((System.Collections.IList)_summaries);
             DgTestItems.ItemsSource = _summaryView;
         }
 
         var view = _summaryView;
         if (view != null)
         {
-            view.Filter = o => o is TestItemSummary s && MatchesColumnFilters(s);
+            view.Filter = HasColumnFilters() ? o => o is TestItemSummary s && MatchesColumnFilters(s) : null;
         }
 
         TestItemSummary? match = null;

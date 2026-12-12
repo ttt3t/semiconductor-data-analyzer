@@ -189,14 +189,16 @@ public partial class MainWindow
             ApplySearchFilter(_currentItem?.DisplayName, _currentSite, _currentWafer);
     }
 
-    private static void SetRunValues(List<TestItemSummary> summaries, CsvParseResult data, RunLookup lookup,
+    private static void SetRunValues(IReadOnlyList<TestItemSummary> summaries, CsvParseResult data, RunLookup lookup,
         int row, HashSet<string>? includedIds, CancellationToken token = default)
     {
         var record = (uint)row < (uint)data.Records.Count ? data.Records[row] : null;
         string site = record == null ? "" : SiteKey(record.Site);
         bool included = record != null && (includedIds == null || includedIds.Contains(record.Id));
         // Read one position from each numeric column; never materialize raw strings or scan every die.
-        foreach (var summary in summaries)
+        var targets = summaries is SummaryService.GroupedSummaries groups
+            ? groups.RunRows(site, included ? record!.WaferId : null) : summaries;
+        foreach (var summary in targets)
         {
             token.ThrowIfCancellationRequested();
             double? value = null;

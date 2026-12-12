@@ -18,6 +18,12 @@ public sealed partial class CsvParseResult
     private List<CsvRecord>? _wafersSource;
     private int _wafersRecordCount = -1;
     private IReadOnlyList<string>? _wafersCache;
+    internal void CacheMergedWafers(IEnumerable<string> wafers)
+    {
+        _wafersSource = Records;
+        _wafersRecordCount = Records.Count;
+        _wafersCache = wafers.Distinct(StringComparer.Ordinal).ToArray();
+    }
     public IReadOnlyList<string> Wafers
     {
         get
