@@ -38,10 +38,13 @@ foreach ($mode in @('framework-dependent', 'self-contained')) {
         Copy-Item -LiteralPath (Join-Path $skill "references/$file") -Destination $package
     }
     foreach ($label in @('数据分析','数据管理')) {
-        $link = $wsh.CreateShortcut((Join-Path $package "$label.lnk"))
+        # WScript.Shell uses the local ANSI code page for .lnk file names on some Windows hosts.
+        $tempLink = Join-Path $package 'entry.lnk'
+        $link = $wsh.CreateShortcut($tempLink)
         $link.TargetPath = Join-Path $package $desktop
-        if ($label -eq '数据分析') { $link.Arguments = '--analyzer' }
+        $link.Arguments = if ($label -eq '数据分析') { '--analyzer' } else { '' }
         $link.Save()
+        Rename-Item -LiteralPath $tempLink -NewName "$label.lnk"
     }
 
     $archive = Join-Path $destination "$name.zip"
@@ -56,13 +59,13 @@ foreach ($mode in @('framework-dependent', 'self-contained')) {
     }
     foreach ($label in @('数据分析','数据管理')) {
         $file = Join-Path $unpacked "$label.lnk"
-        $expected = if ($label -eq '数据分析') { '--analyzer' } else { '' }
-        # Shell links created next to the EXE also contain a portable Unicode relative target.
+        # Verify the portable Unicode relative path and argument flag after extraction.
         $bytes = [IO.File]::ReadAllBytes($file)
-        $relative = ".\$desktop"
-        if ($wsh.CreateShortcut($file).Arguments -ne $expected -or
-            ![Text.Encoding]::Unicode.GetString($bytes).Contains($relative) -and
-            ![Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($relative)) {
+        $flags = [BitConverter]::ToUInt32($bytes, 20)
+        $text = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+        if (($flags -band 0x88) -ne 0x88 -or !$text.Contains(".\$desktop") -or
+            [bool]($flags -band 0x20) -ne ($label -eq '数据分析') -or
+            $text.Contains('--analyzer') -ne ($label -eq '数据分析')) {
             throw "Incorrect relative target or arguments in $file"
         }
     }
