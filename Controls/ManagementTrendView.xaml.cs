@@ -163,6 +163,12 @@ public partial class ManagementTrendView : UserControl
             FindScrollViewer(Table)?.ScrollToHorizontalOffset(offset);
         }));
     }
+    private void TrendArea_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Leave the plot its minimum height even when many series are selected.
+        TableRow.MaxHeight = Math.Min(Table.MaxHeight, Math.Max(0, e.NewSize.Height - ChartRow.MinHeight - 4));
+    }
+
     private void Chart_SizeChanged(object sender, SizeChangedEventArgs e) => CaptureLayout();
     private void Table_SizeChanged(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) ResizeColumns(); }
     private void Table_ScrollChanged(object sender, ScrollChangedEventArgs e)

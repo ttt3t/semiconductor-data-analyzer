@@ -1,0 +1,233 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+using SemiconductorCsvAnalyzer.Models;
+using SemiconductorCsvAnalyzer.Services;
+
+string home = Path.Combine(args[0], Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(home);
+typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, home);
+var memory = new SsdStorage();
+var ssd = new SsdStorage(true, 256, Path.Combine(home, "本地 SSD"));
+void Check(bool pass, string title)
+{
+    if (!pass) throw new Exception(title);
+    Console.WriteLine("PASS " + title);
+}
+Check(!SsdStorage.Current.Enabled, "existing mode is the default");
+File.WriteAllText(Path.Combine(home, "storage.json"), JsonSerializer.Serialize(ssd));
+using (var next = new AnalysisOperation())
+    Check(AnalysisOperation.Storage == ssd, "settings saved by a separate process are picked up on the next operation");
+memory.Save();
+var config = new AnalyzerConfig
+{
+    TestItemRow = 1, LowLimitRow = 2, HighLimitRow = 3, UnitRow = 0, TestNumberRow = 4, DataStartRow = 5,
+    TestItemStartColumn = 8, SerialNumberColumn = 1, XColumn = 2, YColumn = 3, SiteColumn = 4,
+    SBinColumn = 5, HBinColumn = 6, WaferColumn = 7, RemoveOutliers = true, PartialPassHBins = ["2"],
+    SBinCategories = new() { ["Pass"] = ["1"], ["Other"] = ["2","5"] }
+};
+var product = new ManagedProduct { Name = "SSD", ConfigText = ConfigLoader.Serialize(config), PreferGoodRetest = true };
+int n = 33001;
+for (int t = 0; t < 3; t++)
+{
+    string path = Path.Combine(home, $"step{t}.csv");
+    var stage = new ProductTestStage { Name = "T" + t, Temperature = 25 + 10 * t };
+    product.Flow.Add(stage);
+    product.Files.Add(new() { FilePath = path, StageId = stage.Id, Lot = "L", TestTime = new DateTime(2026, t + 1, 3) });
+    using var w = new StreamWriter(path);
+    w.WriteLine("SN,X,Y,Site,SBIN,HBIN,Wafer,UUID,V,A,B\nLSL,,,,,,,0,0,0,0\nUSL,,,,,,,60000,10,10,10\nTest Num,,,,,,,101,102,103,104");
+    for (int i = 0; i < n; i++)
+    {
+        if (t == 2 && i % 11 == 0) continue;
+        string bin = (i + t) % 17 == 0 ? "5" : i % 13 == 0 ? "2" : i % 43 == 0 ? "" : "1";
+        string x = i % 113 == 0 ? "" : (i % 211).ToString();
+        string uuid = i % 137 == 0 ? "NA" : $"{i:D7}";
+        string v = i % 3 == 0 ? "bad" : i % 7 == 0 ? "" : $"{i % 9}.00200";
+        w.WriteLine($"{i:D6},{x},{i/211},{i%4},{(i%257==0 ? "99" : bin)},{bin},W{i%2},{uuid},{v},{i%37},{i%7}");
+        if (i % 83 == 0) w.WriteLine($"{i:D6},{x},{i/211},1,1,1,W{i%2},{uuid},4,20,7");
+    }
+}
+string src = product.Files[0].FilePath;
+string Summary(CsvParseResult data, bool combine) => JsonSerializer.Serialize(
+    SummaryService.Build(data.Items, ["0","1","2","3"], data.Wafers, combine, combine, config)
+        .Select(x => new { x.TestNumber, x.Wafer, x.Site, x.Count, x.Fails, x.Mean, x.Sigma, x.Median, x.Cpk, x.RobustMean,
+            x.RobustSigma, x.Eorr, x.SiteSigma, x.Max, x.Min }));
+string Snapshot()
+{
+    var s = ProductYieldService.Calculate(product);
+    if (s.FailedFiles != 0) throw new Exception(string.Join(", ", s.Files.Select(f => f.Error)));
+    foreach (var row in s.Yields.Concat(s.MonthlyYields)) row.SourceFileIds = row.SourceFileIds.Order().ToHashSet();
+    string Ordered<T>(IEnumerable<T> rows) => string.Join("\n", rows.Select(r => JsonSerializer.Serialize(r)).Order());
+    return string.Join("|", Ordered(s.Yields), Ordered(s.MonthlyYields), Ordered(s.StageBins), Ordered(s.CombinedBins),
+        Ordered(s.FailBins), Ordered(s.Categories), Ordered(s.MonthlyCategories), Ordered(s.Radial), Ordered(s.Files));
+}
+string Groups(string kind)
+{
+    using var scan = ProductYieldService.ScanTemperatures(product, kind);
+    using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+    foreach (var g in scan.Groups)
+    {
+        hash.AppendData(System.Text.Encoding.UTF8.GetBytes(g.Pattern));
+        foreach (var c in g.Chips) hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(c));
+    }
+    return Convert.ToHexString(hash.GetHashAndReset());
+}
+void Detail(CsvParseResult data, string label)
+{
+    var cache = new DetailCache();
+    var times = new List<double>();
+    for (int i = 0; i < 44; i++)
+    {
+        var clock = Stopwatch.StartNew();
+        var result = cache.Calculate(new(data.Items[2 + i % 2], null, 0, 40, true, true, true, true, true), default);
+        if (i >= 4) times.Add(clock.Elapsed.TotalMilliseconds);
+        if (result.Scatter.SampleCount != data.Records.Count) throw new Exception("scatter");
+    }
+    times.Sort();
+    Console.WriteLine($"{label} detail calculation ms, P50 {times[19]:F2}, P95 {times[37]:F2}");
+}
+
+var original = DataFileService.Parse(src, config);
+var full = Summary(original, true);
+var bySite = Summary(original, false);
+Check(!Directory.Exists(ssd.Root) && !original.Items.Any(i => i.Values.OnSsd), "original mode skips SSD files");
+Detail(original, "memory");
+
+Check(SsdStorage.DiskLimit == 2147483648L, "persistent disk limit is 2 GiB");
+var limited = new SsdStorage(true, 256, Path.Combine(home, "eviction"));
+Directory.CreateDirectory(limited.Root);
+string Sample(string kind, char id, int size)
+{
+    string file = Path.Combine(limited.Root, $"{kind}-{new string(id, 64)}.sdacache");
+    File.WriteAllBytes(file, new byte[size]);
+    File.SetLastWriteTimeUtc(file, new DateTime(2026, 1, id - 'A' + 1, 0, 0, 0, DateTimeKind.Utc));
+    return file;
+}
+var oldest = Sample("source", 'A', 12);
+var newer = Sample("identity", 'B', 8);
+var legacy = Sample("summary", 'C', 3);
+var other = Path.Combine(limited.Root, "user.sdacache");
+File.WriteAllText(other, "keep");
+File.WriteAllText(newer + ".tmp", "pending");
+using (var temp = limited.Temporary("part"))
+{
+    limited.TrimDisk(20);
+    Check(!File.Exists(legacy) && File.Exists(oldest) && File.Exists(newer), "remove obsolete summaries and retain exact-limit snapshots");
+    var oversized = Sample("source", 'D', 21);
+    limited.TrimDisk(20);
+    Check(!File.Exists(oversized) && File.Exists(oldest) && File.Exists(newer), "one oversized snapshot does not evict usable files");
+    var newest = Sample("source", 'E', 1);
+    limited.TrimDisk(20);
+    Check(!File.Exists(oldest) && File.Exists(newer) && File.Exists(newest), "one byte over the limit evicts oldest across both cache types");
+    Check(File.Exists(temp.Name) && File.ReadAllText(other) == "keep" && File.Exists(newer + ".tmp"), "leave work files, pending writes and unrelated data alone");
+}
+
+ssd.Save();
+using (var operation = new AnalysisOperation())
+{
+    string staleSummary = Path.Combine(ssd.Root, "summary-" + new string('A', 64) + ".sdacache");
+    File.WriteAllText(staleSummary, "legacy");
+    var first = DataFileService.Parse(src, config);
+    Check(first.Items.All(i => i.Values.OnSsd) && Summary(first, true) == full && Summary(first, false) == bySite,
+        "cold columns, exact summary, valid/error masks and wafer/site scopes");
+    var warm = DataFileService.Parse(src, config);
+    Check(Summary(warm, true) == full && Summary(warm, false) == bySite &&
+        original.Items.Zip(warm.Items).All(pair =>
+            pair.First.Values.Select(v => (v.SerialNumber, v.Value, v.RawText)).SequenceEqual(
+            pair.Second.Values.Select(v => (v.SerialNumber, v.Value, v.RawText))) &&
+            pair.First.Errors.Select(r => r.SerialNumber).SequenceEqual(pair.Second.Errors.Select(r => r.SerialNumber))),
+        "reopen raw values, precise medians, sigmas and sparse positions");
+    Check(!Directory.EnumerateFiles(ssd.Root, "summary-*.sdacache").Any() &&
+        Directory.EnumerateFiles(ssd.Root, "source-*.sdacache").Any(), "imports purge old Test Item caches and never persist list statistics");
+    Detail(warm, "SSD");
+    foreach (var order in Enum.GetValues<ScatterOrder>())
+        foreach (int i in new[] { 1, 2, 3 })
+            Check(ScatterSeries.BuildSorted(original.Items[i].Values, 0, 10, order).Points.SequenceEqual(
+                ScatterSeries.BuildSorted(warm.Items[i].Values, 0, 10, order).Points), $"exact {order} scatter {i}");
+    foreach (var mode in new[] { RetestMode.First, RetestMode.Last, RetestMode.OnlyRetests })
+        Check(Summary(DatasetService.SelectRetests(original, mode), true) == Summary(DatasetService.SelectRetests(warm, mode), true),
+            $"{mode} view");
+    warm.Items[2].HighLimit = 99;
+    Check(Summary(warm, true) != full, "specification change bypasses previous metrics");
+    using var lease = new DatasetLease(warm.Records);
+    memory.Save();
+    Check(AnalysisOperation.Storage.Enabled, "current import keeps its initial storage mode");
+    operation.Dispose();
+    using var next = new AnalysisOperation();
+    Check(warm.Items[2].Values.OnSsd && warm.Items[2].Values[4].Value == original.Items[2].Values[4].Value &&
+        !DataFileService.Parse(src, config).Items[2].Values.OnSsd, "mode change applies to next operation");
+}
+ssd.Save();
+using (var importing = new AnalysisOperation())
+{
+    var merged = DatasetService.LoadSources([new(src), new(product.Files[1].FilePath, new(false, "", true, false))], config);
+    var last = merged.Records[^1];
+    var subset = DatasetService.CreateView(merged, [last]);
+    using var retained = new DatasetLease(subset.Records);
+    importing.Dispose();
+    SsdColumns.Trim();
+    Check(subset.Items[2].Values.Single().RawText == last.Measurements[merged.Items[2].Id] &&
+        subset.Items[2].Values.Single().Value == merged.Items[2].Values.Last().Value, "a view of only the second input keeps its merged columns alive");
+}
+foreach (var kind in new[] { "CP", "FT" })
+{
+    foreach (var stage in product.Flow) stage.Kind = kind;
+    product.UuidTestNumbers = kind == "FT" ? "101" : "";
+    memory.Save();
+    string expected = Snapshot(), groups = Groups(kind);
+    ssd.Save();
+    Check(Snapshot() == expected && Snapshot() == expected, kind + " partitions, missing identities, radial, monthly totals, bins and sources");
+    Check(Groups(kind) == groups, kind + " all chip locations and order");
+    using var selection = ProductYieldService.ScanTemperatures(product, kind);
+    var group = selection.Groups.First(g => g.Pattern.StartsWith('P'));
+    var chips = kind == "CP" ? group.ForWafer("W1") : group;
+    var wanted = chips.Chips.Select(c => c.Readings[0]!.Row).Order().ToArray();
+    using var operation = new AnalysisOperation();
+    var selected = selection.LoadStage([chips], 0).Data;
+    var again = selection.LoadStage([chips], 0).Data;
+    Check(wanted.Length > 0 && new[] { selected, again }.All(data => data.Records.Count == wanted.Length &&
+        data.Records.Select(r => r.ChipSerialNumber).SequenceEqual(wanted.Select(i => original.Records[i].ChipSerialNumber)) &&
+        data.Items[2].Values.Select(v => v.Value).SequenceEqual(wanted.Select(i => original.Items[2].Values[i].Value))),
+        kind + " cold and indexed temperature extraction");
+}
+using (var operation = new AnalysisOperation())
+{
+    config.WaferColumn = 0;
+    Check(DataFileService.Parse(src, config).Wafers.Count == 1, "layout invalidation");
+    config.WaferColumn = 7;
+    File.AppendAllText(src, "999999,1,2,1,1,1,W,0000000,0,1,2\n");
+    var changed = DataFileService.Parse(src, config);
+    Check(changed.Records.Count == original.Records.Count + 1, "changed source invalidates cache");
+    string path;
+    using (var input = SourceFileReader.Open(src))
+        path = ssd.SourcePath("source", input, config, StdfImportMode.Standard, null, null);
+    File.Delete(path);
+    Check(changed.Items[1].Values[0].RawText == "4" && changed.Items[1].Values[0].Value == 4, "open handles survive cache clearing");
+    File.WriteAllBytes(path, [1,2,3]);
+    Check(DataFileService.Parse(src, config).Records.Count == changed.Records.Count, "incomplete file rebuilt");
+    using var cancel = new CancellationTokenSource();
+    cancel.Cancel();
+    bool canceled = false;
+    try { DataFileService.Parse(src, config, cancellationToken: cancel.Token); }
+    catch (OperationCanceledException) { canceled = true; }
+    Check(canceled, "canceled reopen");
+    File.Delete(src);
+    bool missing = false;
+    try { DataFileService.Parse(src, config); }
+    catch (FileNotFoundException) { missing = true; }
+    Check(missing, "cache never substitutes for missing input");
+}
+SsdColumns.Trim();
+using (var file = ssd.Temporary("stress"))
+{
+    const int width = 2050, rows = 9100;
+    var store = new SsdColumns(file, rows, width, null);
+    for (int i = 0; i < rows; i++) { store.StartRow(i); store.Set(0, i, i); }
+    store.Finish();
+    var values = new double[rows];
+    for (int i = 0; i < width; i++) store.Copy(i, values);
+    store.Copy(0, values);
+    long bytes = (long)typeof(SsdColumns).GetField("_bytes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+    Check(bytes > 0 && bytes <= ssd.PageBudget && values.Select((v, i) => v == i).All(x => x), "numeric page limit and exact reload after eviction");
+}
+Console.WriteLine("All SSD checks passed");

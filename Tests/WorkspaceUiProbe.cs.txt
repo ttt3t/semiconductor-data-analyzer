@@ -1,0 +1,251 @@
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using SemiconductorCsvAnalyzer;
+using SemiconductorCsvAnalyzer.Controls;
+using SemiconductorCsvAnalyzer.Models;
+using SemiconductorCsvAnalyzer.Services;
+
+static class WorkspaceUiProbe
+{
+    static void Pump()
+    {
+        var frame = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
+    }
+
+    static void Until(Func<bool> done)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!done())
+        {
+            Pump();
+            Thread.Sleep(4);
+            if (watch.Elapsed.TotalSeconds > 30) throw new TimeoutException();
+        }
+        Pump();
+    }
+
+    static void Check(bool ok, string name)
+    {
+        if (!ok) throw new Exception(name);
+        Console.WriteLine("PASS " + name);
+    }
+
+    static void Click(Window window, string name)
+    {
+        var button = (Button)window.FindName(name);
+        Check(button.IsVisible && button.IsEnabled && button.ActualHeight >= 22, name + " is available");
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Pump();
+    }
+
+    static void Show(Window window)
+    {
+        window.WindowState = WindowState.Normal;
+        window.ShowInTaskbar = window.ShowActivated = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = -10000;
+        window.Show();
+        Pump();
+    }
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        string folder = Path.GetFullPath(args[0]);
+        Directory.CreateDirectory(folder);
+        // Leave App.OnStartup out of the probe so it never opens the user's product catalog.
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources = (ResourceDictionary)Application.LoadComponent(
+            new Uri("/SemiconductorCsvAnalyzer;component/Styles/WorkspaceTheme.xaml", UriKind.Relative));
+        TriStateGridSorting.Install();
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, Path.Combine(folder, "user"));
+        typeof(LayoutSettings).GetField("_path", flags)!.SetValue(LayoutSettings.Current, Path.Combine(folder, "layout.json"));
+        void Save(Window window, string name, int width, int height)
+        {
+            window.Width = width;
+            window.Height = height;
+            Pump();
+            window.UpdateLayout();
+            var root = (FrameworkElement)VisualTreeHelper.GetChild(window, 0);
+            var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var visual = new DrawingVisual();
+            using (var draw = visual.RenderOpen())
+            {
+                var bounds = new Rect(root.RenderSize);
+                draw.DrawRectangle(window.Background, null, bounds);
+                draw.DrawRectangle(new VisualBrush(root) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null, bounds);
+            }
+            bitmap.Render(visual);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Create(Path.Combine(folder, name + ".png"));
+            encoder.Save(stream);
+        }
+
+        var config = new AnalyzerConfig { TestItemRow = 1, TestNumberRow = 2, LowLimitRow = 3, HighLimitRow = 4,
+            UnitRow = 5, SBinRow = 0, HBinRow = 0, DataStartRow = 6, TestItemStartColumn = 8,
+            SerialNumberColumn = 1, XColumn = 2, YColumn = 3, SiteColumn = 4, SBinColumn = 5, HBinColumn = 6, WaferColumn = 7 };
+        var product = new ManagedProduct { Name = "MX7205-A", ConfigText = ConfigLoader.Serialize(config),
+            Flow = new() { new(), new() { Name = "高温", Temperature = 125 }, new() { Name = "低温", Temperature = -40 }, new() { Kind = "FT" } } };
+        var random = new Random(820);
+        string[] names = { "VREF", "VDD", "VOUT", "VFB", "VIN", "VBIAS", "VREG", "VLOGIC" };
+        var tests = Enumerable.Range(0, 56);
+        for (int stage = 0; stage < 3; stage++)
+        {
+            string path = Path.Combine(folder, $"LOT101_CP{stage}.csv");
+            using var output = File.CreateText(path);
+            output.WriteLine("SN,X,Y,Site,SBIN,HBIN,Wafer," + string.Join(",", tests.Select(i => $"{names[i%8]}_CH{i/8+1:00}")));
+            foreach (var row in new[] { tests.Select(i => (1101 + i).ToString()), tests.Select(i => "1.75"), tests.Select(i => "1.85"), tests.Select(i => "V") })
+                output.WriteLine(",,,,,,," + string.Join(",", row));
+            for (int i = 0; i < 1800; i++)
+            {
+                int wafer = i / 150 + 1, bin = random.Next(100) < 1 + wafer % 6 ? 2 : 1;
+                output.WriteLine($"{i+1},{i%15},{i%150/15},{i%4+1},{bin},{bin},W{wafer:00}," +
+                    string.Join(",", tests.Select(t => (1.8 + (random.NextDouble()+random.NextDouble()+random.NextDouble()-1.5)*.04).ToString("F4", System.Globalization.CultureInfo.InvariantCulture))));
+            }
+            product.Files.Add(new() { FilePath = path, StageId = product.Flow[stage].Id, Lot = "LOT101" });
+        }
+        var recent = new RecentFilesService(Path.Combine(folder,"recent.json"));
+        var ui = new UiPreferencesService(Path.Combine(folder,"ui.json"));
+        var main = new MainWindow(LayoutSettings.Current, recent, ui);
+        Check(main.Width <= Math.Max(main.MinWidth, SystemParameters.WorkArea.Width) &&
+            main.Height <= Math.Max(main.MinHeight, SystemParameters.WorkArea.Height), "first launch fits the work area");
+        Show(main);
+        Save(main, "analyzer-empty", 1100, 695);
+        Check(((FrameworkElement)main.FindName("EmptyOpenButton")).IsVisible, "empty table offers file selection");
+        var task = main.OpenManagedFileAsync(product.Files[0].FilePath, config, StdfImportMode.Standard, RetestMode.Last);
+        Until(() => task.IsCompleted);
+        task.GetAwaiter().GetResult();
+        Until(() => !(bool)typeof(MainWindow).GetField("_detailPending", flags)!.GetValue(main)!);
+        var table = (DataGrid)main.FindName("DgTestItems");
+        Check(table.Items.Count == 56, "test items loaded");
+        Save(main, "analyzer", 1440, 850);
+        Save(main, "analyzer-small", 900, 620);
+        var toolbar = (FrameworkElement)main.FindName("MainToolbar");
+        var toolbarBounds = new Rect(toolbar.RenderSize);
+        foreach (string name in new[] { "OpenDataButton", "ImportDataButton", "WaferTableButton", "SbinMapButton", "PfMapButton",
+            "HbinMapButton", "ExportDataButton", "ExportReportButton", "PredictionButton", "BtnSampleFilter", "ManagementButton", "SettingsButton" })
+        {
+            var button = (Button)main.FindName(name);
+            Check(button.IsVisible && toolbarBounds.Contains(button.TransformToAncestor(toolbar).TransformBounds(new Rect(button.RenderSize))),
+                name + " fits 900px toolbar");
+        }
+        Check(((FrameworkElement)main.FindName("Histogram")).ActualHeight > 115 && ((FrameworkElement)main.FindName("ScatterPlot")).ActualHeight > 115,
+            "both plots retain space at minimum size");
+        var first = (TestItemSummary)table.Items[0];
+        first.Data.Focus.IsFocused = true;
+        var nameColumn = table.Columns.Single(c => c.SortMemberPath == "DisplayName");
+        var header = ((StackPanel)nameColumn.Header).Children.OfType<Grid>().Single();
+        var input = header.Children.OfType<TextBox>().Single();
+        var enable = header.Children.OfType<CheckBox>().Single();
+        input.Text = "does-not-exist";
+        enable.IsChecked = true;
+        enable.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Until(() => table.Items.Count == 0);
+        Check(((FrameworkElement)main.FindName("EmptyTable")).IsVisible &&
+            !((FrameworkElement)main.FindName("EmptyOpenButton")).IsVisible, "no match is distinct from no data");
+        Click(main, "ClearColumnsButton");
+        Check(table.Items.Count == 56 && !((FrameworkElement)main.FindName("EmptyTable")).IsVisible &&
+            input.Text == "" && enable.IsChecked == false && first.Data.Focus.IsFocused, "reset column filters retains focus selections");
+
+        var store = new ProductCatalogStore(Path.Combine(folder, "dummy.json"));
+        product.Snapshot = ProductYieldService.Calculate(product);
+        store.Catalog.Products.Add(product);
+        store.Catalog.Products.Add(new() { Name = "MX7320-B", Flow = new() { new() { Kind = "FT" } } });
+        var management = new ProductManagementWindow(store);
+        Show(management);
+        Click(main, "ManagementButton");
+        Check(app.Windows.OfType<ProductManagementWindow>().Single() == management, "analyzer reuses the current management window");
+        main.Close();
+        Save(management, "management", 1440, 850);
+        Save(management, "management-small", 900, 660);
+        var trend = (ManagementTrendView)management.FindName("YieldTrend");
+        var trendTable = (DataGrid)trend.FindName("Table");
+        Check(trendTable.ActualHeight >= 74 && trendTable.TranslatePoint(new Point(0, trendTable.ActualHeight), trend).Y <= trend.ActualHeight + 1,
+            "trend values and horizontal scrollbar fit the small management window");
+        var trendPage = ManagementReportService.Pages(trend.SelectedData, layout: trend.ReportLayout).First();
+        var trendPng = ManagementReportService.TrendImage(trendPage, "MX7205-A · CP 良率", layout: trend.ReportLayout);
+        File.WriteAllBytes(Path.Combine(folder, "trend-export.png"), trendPng);
+        Check(trendPng.Length > 1000, "trend export renders with the small-window chart layout");
+        var scope = (TextBox)management.FindName("TxtFilter");
+        scope.Text = "LOT101";
+        Pump();
+        Click(management, "ClearScope");
+        Check(scope.Text.Length == 0, "clear batch scope");
+        var tabs = (TabControl)management.FindName("MainTabs");
+        foreach (TabItem tab in tabs.Items) { tab.IsSelected = true; Pump(); Check(tab.IsVisible, tab.Header.ToString()!); }
+        ((TabItem)management.FindName("YieldDetailsTab")).IsSelected = true;
+        Pump();
+        var details = (DataGrid)management.FindName("DgYields");
+        int totalRows = details.Items.Count;
+        var lot = details.Columns.Single(c => Equals(c.Header, "批次"));
+        ManagementGridFilter.GetState(lot)!.Text = "unmatched";
+        Until(() => details.Items.Count == 0);
+        Click(management, "ClearYieldColumns");
+        Check(totalRows > 0 && details.Items.Count == totalRows, "reset yield filters preserves scope");
+        ((TabItem)management.FindName("FilesTab")).IsSelected = true;
+        Save(management, "files", 1200, 740);
+        var files = (DataGrid)management.FindName("DgFiles");
+        var fileSearch = ManagementGridFilter.GetState(files.Columns[0])!;
+        fileSearch.Text = "no-match";
+        Until(() => files.Items.Count == 0);
+        Click(management, "ClearFileColumns");
+        Check(files.Items.Count == 3, "reset header filters recovers the complete file list");
+        var search = (TextBox)management.FindName("TxtProductSearch");
+        search.Text = "missing";
+        Save(management, "search", 1000, 720);
+        Check(((FrameworkElement)management.FindName("LibraryEmpty")).IsVisible &&
+            !((FrameworkElement)management.FindName("ProductWorkspace")).IsVisible, "missing product never shows stale metrics");
+        Click(management, "ResetSearch");
+        Check(search.Text == "" && ((FrameworkElement)management.FindName("ProductWorkspace")).IsVisible, "restore product workspace");
+        search.Text = "MX7320";
+        Pump();
+        Check(((RadioButton)management.FindName("FtMode")).IsChecked == true, "FT-only product selects the matching trend");
+        Click(management, "ClearProductSearch");
+        management.Close();
+
+        var editor = new ProductEditorWindow(product);
+        Show(editor);
+        Save(editor, "product", 920, 680);
+        Save(editor, "product-small", 760, 560);
+        Check(((DataGrid)editor.FindName("DgFlow")).ActualHeight >= 128, "flow editor shows at least three steps at minimum size");
+        editor.Close();
+        var import = new ManagedImportWindow(product, product.Files.Select(f => f.FilePath));
+        Show(import);
+        Until(() => import.MetadataLoading.IsCompleted);
+        Save(import, "register", 1100, 720);
+        Save(import, "register-small", 900, 620);
+        Check(((DataGrid)import.FindName("DgFiles")).ActualHeight >= 90 && ((Button)import.FindName("BtnSave")).IsEnabled,
+            "registration table and save action remain available at minimum size");
+        import.Close();
+        var settings = new SettingsWindow(config, _ => Task.CompletedTask, recentFiles: recent, uiPreferences: ui);
+        Show(settings);
+        Save(settings, "settings", 1000, 735);
+        var stripes = (CheckBox)settings.FindName("ChkAlternateRows");
+        stripes.IsChecked = !stripes.IsChecked;
+        Click(settings, "SaveSettingsButton");
+        Check(!settings.IsVisible && ui.Value.AlternateRows == stripes.IsChecked, "explicit save writes preferences and closes settings");
+        var export = new ExportDataWindow(new[] { "W01","W02","W03" });
+        Show(export);
+        Save(export, "export", 490, 605);
+        export.Close();
+        var report = new ExportDataWindow(new[] { "W01","W02" }, report: true);
+        Show(report);
+        Save(report, "report", 810, 600);
+        Check(((ScrollViewer)report.FindName("OptionsScroll")).ActualWidth == 430 && ((ListBox)report.FindName("WaferList")).ActualHeight > 200,
+            "report scrolls options alongside the wafer list");
+        report.Close();
+        app.Shutdown();
+    }
+}

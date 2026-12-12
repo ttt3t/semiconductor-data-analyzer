@@ -29,6 +29,7 @@ public partial class YieldSimulationWindow : Window
         _data = data;
         _config = ConfigLoader.Parse(ConfigLoader.Serialize(config));
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         RetestFirst.IsChecked = retest == RetestMode.First;
         RetestLast.IsChecked = retest != RetestMode.First;
         ClassificationInfo.Text = $"Pass HBIN：{string.Join(",", config.PassHBins)}    PartialPass HBIN：{string.Join(",", config.PartialPassHBins)}";

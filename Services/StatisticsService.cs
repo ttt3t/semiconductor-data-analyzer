@@ -9,7 +9,11 @@ public static class StatisticsService
     public static double? CalculateSiteYieldSigma(TestItemData item)
         => CalculateSiteYieldSigma(item.Values, item.LowLimit, item.HighLimit);
 
-    public static double? CalculateSiteYieldSigma(IReadOnlyList<TestValue> values, double? lowLimit, double? highLimit)
+    public static double? CalculateSiteYieldSigma(IReadOnlyList<TestValue> values, double? lowLimit, double? highLimit) =>
+        CalculateSiteYieldSigma(values, lowLimit, highLimit, default);
+
+    private static double? CalculateSiteYieldSigma(IReadOnlyList<TestValue> values, double? lowLimit, double? highLimit,
+        ReadOnlySpan<double> ordered)
     {
         int n = values.Count;
         if (n == 0) return null;
@@ -20,7 +24,7 @@ public static class StatisticsService
             {
                 string rawSite = col.GetRecordAt(i).Site;
                 string site = string.IsNullOrWhiteSpace(rawSite) ? "(空)" : rawSite;
-                double v = col.GetValueAt(i);
+                double v = ordered.IsEmpty ? col.GetValueAt(i) : ordered[i];
                 bool failed = (lowLimit.HasValue && v < lowLimit.Value) ||
                     (highLimit.HasValue && v > highLimit.Value);
                 ref var counts = ref CollectionsMarshal.GetValueRefOrAddDefault(sites, site, out _);
@@ -34,7 +38,7 @@ public static class StatisticsService
             {
                 string rawSite = idx.GetRecordAt(i).Site;
                 string site = string.IsNullOrWhiteSpace(rawSite) ? "(空)" : rawSite;
-                double v = idx.GetValueAt(i);
+                double v = ordered.IsEmpty ? idx.GetValueAt(i) : ordered[i];
                 bool failed = (lowLimit.HasValue && v < lowLimit.Value) ||
                     (highLimit.HasValue && v > highLimit.Value);
                 ref var counts = ref CollectionsMarshal.GetValueRefOrAddDefault(sites, site, out _);
@@ -136,14 +140,20 @@ public static class StatisticsService
         finally { ArrayPool<double>.Shared.Return(sorted); }
     }
 
-    internal static (StatisticsResult Stats, (double? Mean, double? Sigma) Robust, double? Median) CalculateSummaryMetrics(
-        IReadOnlyList<TestValue> values, double? lsl, double? usl, bool removeOutliers, double sigmaMultiplier)
+    internal readonly record struct Metrics(StatisticsResult Stats, double? RobustMean, double? RobustSigma, double? Median, double? SiteSigma)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public (double? Mean, double? Sigma) Robust => (RobustMean, RobustSigma);
+    }
+
+    internal static Metrics CalculateSummaryMetrics(IReadOnlyList<TestValue> values, double? lsl, double? usl,
+        bool removeOutliers, double sigmaMultiplier, bool combineSites = false)
     {
         if (!double.IsFinite(sigmaMultiplier) || sigmaMultiplier <= 0)
             throw new ArgumentOutOfRangeException(nameof(sigmaMultiplier));
         int n = values.Count;
         if (n == 0)
-            return (new StatisticsResult(), (null, null), null);
+            return new(new StatisticsResult(), null, null, null, null);
 
         double[] buffer = ArrayPool<double>.Shared.Rent(n);
         try
@@ -152,12 +162,13 @@ public static class StatisticsService
             CopyValues(values, span);
             var stats = Calculate(span, lsl, usl);
             var robust = CalculateRobust(span, stats, removeOutliers, sigmaMultiplier);
+            var siteSigma = combineSites ? CalculateSiteYieldSigma(values, lsl, usl, span) : null;
             Array.Sort(buffer, 0, n);
             int middle = n / 2;
             double median = n % 2 == 1
                 ? buffer[middle]
                 : buffer[middle - 1] * 0.5 + buffer[middle] * 0.5;
-            return (stats, robust, median);
+            return new(stats, robust.Mean, robust.Sigma, median, siteSigma);
         }
         finally { ArrayPool<double>.Shared.Return(buffer); }
     }

@@ -1,0 +1,37 @@
+<Window x:Class="SemiconductorCsvAnalyzer.StorageSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="数据缓存设置" Width="596" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize" FontFamily="Microsoft YaHei UI" FontSize="13" Background="#F8FAFC" Foreground="#1E293B">
+    <Window.Resources><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></Window.Resources>
+    <StackPanel Margin="22">
+        <TextBlock Text="数据读取方式" FontWeight="SemiBold" FontSize="18" Margin="0,0,0,14"/>
+        <RadioButton x:Name="Original" Content="原有模式（默认，适合机械硬盘）" FontWeight="SemiBold"/>
+        <TextBlock Text="测量数值留在内存，原文沿用临时文件。关闭数据后释放。" Foreground="#546579" Margin="19,5,0,14"/>
+        <RadioButton x:Name="Ssd" Content="SSD 缓存模式" FontWeight="SemiBold"/>
+        <TextBlock Text="测量值与芯片索引分块缓存。Test Item 主列表统计保留在内存中。" Foreground="#546579" Margin="19,5,0,12"/>
+        <Grid Margin="19,0,0,8" IsEnabled="{Binding IsChecked,ElementName=Ssd}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="105"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock VerticalAlignment="Center" Text="数据工作预算"/>
+            <ComboBox Grid.Column="1" x:Name="Budget" Padding="7,5" Width="178" HorizontalAlignment="Left">
+                <ComboBoxItem Content="256 MiB · 节省内存"/>
+                <ComboBoxItem Content="512 MiB · 均衡"/>
+                <ComboBoxItem Content="1024 MiB · 性能优先"/>
+            </ComboBox>
+            <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="缓存位置" Margin="0,10,0,0"/>
+            <TextBox x:Name="Folder" Grid.Column="1" Grid.Row="1" Padding="6" IsReadOnly="True" Margin="0,10,0,0" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+            <Button Grid.Column="2" Grid.Row="1" Content="选择目录…" Margin="8,10,0,0" Click="Browse_Click" Padding="10,5"/>
+        </Grid>
+        <TextBlock Text="已保存的缓存超过 2 GB 时自动清理最旧的文件。工作预算用于调节内存使用。缓存含测试原文，请选择本机专用目录。" TextWrapping="Wrap" Foreground="#546579" Margin="19,4,0,8"/>
+        <DockPanel Margin="19,4,0,16">
+            <Button DockPanel.Dock="Right" x:Name="ClearCache" Content="清理已保存的缓存" Click="Clear_Click" Padding="10,5"/>
+            <TextBlock x:Name="Usage" VerticalAlignment="Center" TextWrapping="Wrap"/>
+        </DockPanel>
+        <TextBlock Text="保存后，数据管理与分析器下次读取时生效。已打开的数据保持原模式。" Foreground="#1E5FB9" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Notice" Foreground="#B42318" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,8,0,0">
+            <Button Content="取消" IsCancel="True" Style="{StaticResource WorkspaceButton}" Padding="18,6"/>
+            <Button Content="保存" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Save_Click" Padding="18,6" Margin="10,0,0,0"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

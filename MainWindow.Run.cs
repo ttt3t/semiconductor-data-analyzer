@@ -13,11 +13,49 @@ public partial class MainWindow
     private RunLookup _runLookup = new(0, 0);
     private RunSelectionMode _runSelectionMode;
 
-    private sealed class RunLookup(int records, int items)
+    // Raw records already contain the keys. In SSD mode retain only two 32-bit links per row
+    // instead of duplicating serials and (lot, wafer, X, Y) keys in the Run dictionaries.
+    private sealed class RunIndex<TKey>(IReadOnlyList<CsvRecord>? records, Func<CsvRecord, TKey> keyOf, bool first, int capacity = 0)
+        where TKey : notnull
     {
-        public readonly Dictionary<string, int> BySerial = new(records, StringComparer.Ordinal);
+        private readonly Dictionary<TKey, int>? _lookup = records == null ? new(capacity) : null;
+        private readonly int[] _heads = records == null ? [] : new int[Math.Max(records.Count, 1)];
+        private readonly int[] _next = records == null ? [] : new int[records.Count];
+
+        internal void Add(TKey key, int row)
+        {
+            if (_lookup != null)
+            {
+                if (first) _lookup.TryAdd(key, row);
+                else _lookup[key] = row;
+                return;
+            }
+            int bucket = (int)((uint)key.GetHashCode() % _heads.Length);
+            _next[row] = _heads[bucket];
+            _heads[bucket] = row + 1;
+        }
+
+        internal bool TryGetValue(TKey key, out int row)
+        {
+            if (_lookup != null) return _lookup.TryGetValue(key, out row);
+            row = -1;
+            for (int i = _heads[(uint)key.GetHashCode() % _heads.Length] - 1; i >= 0; i = _next[i] - 1)
+            {
+                if (!EqualityComparer<TKey>.Default.Equals(keyOf(records![i]), key)) continue;
+                row = i;
+                if (!first) break;
+            }
+            return row >= 0;
+        }
+
+        internal int this[TKey key] => TryGetValue(key, out int row) ? row : throw new KeyNotFoundException();
+    }
+
+    private sealed class RunLookup(int records, int items, IReadOnlyList<CsvRecord>? source = null)
+    {
+        public readonly RunIndex<string> BySerial = new(source, r => r.SerialNumber.Trim(), true, records);
         public readonly Dictionary<string, TestItemData> Items = new(items, StringComparer.Ordinal);
-        public readonly Dictionary<(string Lot, string Wafer, int X, int Y), int> ByCoordinates = new();
+        public readonly RunIndex<(string Lot, string Wafer, int X, int Y)> ByCoordinates = new(source, RunCoordinateKey, false);
         public readonly Dictionary<(string Lot, string Wafer), List<int>> RowsByWafer = new();
         public readonly List<(string Lot, string Wafer)> Wafers = new();
         public readonly int[] Positions = new int[records];
@@ -27,14 +65,15 @@ public partial class MainWindow
 
         public static RunLookup Build(CsvParseResult data)
         {
-            var lookup = new RunLookup(data.Records.Count, data.Items.Count);
+            var lookup = new RunLookup(data.Records.Count, data.Items.Count,
+                data.Items.FirstOrDefault()?.Values.OnSsd == true ? data.Records : null);
             var rawSBins = new HashSet<string>(StringComparer.Ordinal);
             var locations = new HashSet<SampleLocation>();
             for (int row = 0; row < data.Records.Count; row++)
             {
                 if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
                 var record = data.Records[row];
-                lookup.BySerial.TryAdd(record.SerialNumber.Trim(), row);
+                lookup.BySerial.Add(record.SerialNumber.Trim(), row);
                 rawSBins.Add(record.SBin);
                 locations.Add(SampleLocation.FromRecord(record));
                 if (record.Measurements.RawStore is { } store) lookup.Stores.Add(store);
@@ -48,7 +87,7 @@ public partial class MainWindow
                 }
                 lookup.Positions[row] = rows.Count;
                 rows.Add(row);
-                lookup.ByCoordinates[(scope.Lot, scope.Wafer, x, y)] = row;
+                lookup.ByCoordinates.Add((scope.Lot, scope.Wafer, x, y), row);
             }
             foreach (var item in data.Items) lookup.Items[item.Id] = item;
             lookup.SBins = rawSBins.Select(BinStatisticsService.NormalizeBin).Where(bin => bin.Length > 0)
@@ -195,7 +234,7 @@ public partial class MainWindow
         var record = (uint)row < (uint)data.Records.Count ? data.Records[row] : null;
         string site = record == null ? "" : SiteKey(record.Site);
         bool included = record != null && (includedIds == null || includedIds.Contains(record.Id));
-        // Read one position from each numeric column; never materialize raw strings or scan every die.
+        // SSD mode reuses the single cached raw row instead of fetching one page per test.
         var targets = summaries is SummaryService.GroupedSummaries groups
             ? groups.RunRows(site, included ? record!.WaferId : null) : summaries;
         foreach (var summary in targets)
@@ -206,8 +245,16 @@ public partial class MainWindow
                 (summary.IsWaferCombined || summary.Wafer == record.WaferId) &&
                 lookup.Items.TryGetValue(summary.Data.Id, out var source))
             {
-                double number = source.Values.GetSourceRowValue(row);
-                if (double.IsFinite(number)) value = number * summary.Data.DisplayFactor;
+                if (source.Values.OnSsd)
+                {
+                    if (record.Measurements.TryGetText(source.Id, out var text) && DatasetService.TryValue(text, out double raw))
+                        value = raw * summary.Data.DisplayFactor;
+                }
+                else
+                {
+                    double number = source.Values.GetSourceRowValue(row);
+                    if (double.IsFinite(number)) value = number * summary.Data.DisplayFactor;
+                }
             }
             summary.RunValue = value;
         }

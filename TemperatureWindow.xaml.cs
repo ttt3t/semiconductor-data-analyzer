@@ -30,6 +30,7 @@ public partial class TemperatureWindow : Window
     internal TemperatureWindow(ManagedProduct product, string filter)
     {
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         _product = product;
         _initialFilter = filter;
         Heading.Text = product.Name + " · 跨温芯片导出";
@@ -39,6 +40,7 @@ public partial class TemperatureWindow : Window
         Kind.ItemsSource = product.Flow.GroupBy(s => s.Kind).Where(g => g.Count() >= 2).Select(g => g.Key).ToArray();
         Kind.SelectedIndex = 0;
         Loaded += async (_, _) => await ScanAsync();
+        Closed += (_, _) => { if (OpenRequest == null) _scan?.Dispose(); };
         Closing += (_, e) => { if (_operation != null) { e.Cancel = true; _operation.Cancel(); } };
     }
 
@@ -55,6 +57,7 @@ public partial class TemperatureWindow : Window
 
     private void ClearScan()
     {
+        _scan?.Dispose();
         _scan = null;
         _choices = [];
         Patterns.ItemsSource = PreviewGroup.ItemsSource = Step.ItemsSource = Chips.ItemsSource = null;
@@ -95,7 +98,7 @@ public partial class TemperatureWindow : Window
             Warning.Text = string.Join("　", scan.Warnings);
             Step.ItemsSource = scan.Steps;
             Step.SelectedIndex = 0;
-            string[] wafers = kind == "CP" ? scan.Groups.SelectMany(g => g.Chips).Select(c => c.Wafer).Distinct().Order().ToArray() : [];
+            string[] wafers = kind == "CP" ? scan.Groups.SelectMany(g => g.Wafers).Distinct().Order().ToArray() : [];
             Wafer.ItemsSource = wafers.Prepend("全部晶圆").ToArray();
             Wafer.SelectedIndex = kind == "CP" ? Array.IndexOf(wafers, _initialFilter) + 1 : 0;
             Wafer.IsEnabled = wafers.Length > 0;
@@ -112,7 +115,7 @@ public partial class TemperatureWindow : Window
         if (_scan == null) return;
         var groups = _scan.Groups;
         if (Wafer.SelectedIndex > 0)
-            groups = groups.Select(g => new TemperatureGroup(g.Pattern, g.Chips.Where(c => c.Wafer == (string)Wafer.SelectedItem).ToList()))
+            groups = groups.Select(g => g.ForWafer((string)Wafer.SelectedItem))
                 .Where(g => g.Count > 0).ToArray();
         _choices = groups.Select(g => new Choice(g)).ToArray();
         Patterns.ItemsSource = PreviewGroup.ItemsSource = _choices;

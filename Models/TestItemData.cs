@@ -30,5 +30,5 @@ public sealed class TestItemData
     internal string? NonNumericLowLimitText { get; set; }
     internal string? NonNumericHighLimitText { get; set; }
     public TestValueColumn Values { get; } = new();
-    public List<CsvRecord> Errors { get; } = new();
+    public TestErrorRows Errors { get; } = new();
 }

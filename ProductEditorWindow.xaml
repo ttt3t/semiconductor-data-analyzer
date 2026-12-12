@@ -1,8 +1,8 @@
 <Window x:Class="SemiconductorCsvAnalyzer.ProductEditorWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="产品与测试流程" Width="920" Height="730" MinWidth="760" MinHeight="560"
-        WindowStartupLocation="CenterOwner" Background="#F3F6FB" FontFamily="Microsoft YaHei UI">
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource WorkspaceBackground}" Foreground="{DynamicResource TextPrimary}" FontFamily="Microsoft YaHei UI">
     <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></Window.Resources>
-    <DockPanel Margin="20">
+    <DockPanel Margin="16">
         <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
             <TextBlock x:Name="TxtError" Foreground="#B42318" TextWrapping="Wrap" Margin="0,0,0,8"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -11,48 +11,49 @@
             </StackPanel>
         </StackPanel>
         <TabControl>
-            <TabItem Header="产品与 Testflow">
-                <DockPanel Margin="15">
+            <TabItem Header="产品与测试流程">
+                <DockPanel Margin="12">
                     <StackPanel DockPanel.Dock="Top">
-                        <TextBlock Text="产品名称" FontWeight="SemiBold"/><TextBox x:Name="TxtName" Padding="8,6" Margin="0,5,0,10"/>
-                        <TextBlock Text="说明"/><TextBox x:Name="TxtDescription" Padding="8,6" Margin="0,5,0,12"/>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,15,0">
+                                <TextBlock Text="产品名称" FontWeight="SemiBold"/>
+                                <TextBox x:Name="TxtName" AutomationProperties.Name="产品名称" Padding="7,5" Margin="0,5,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="产品说明" Style="{StaticResource FieldLabel}"/>
+                                <TextBox x:Name="TxtDescription" AutomationProperties.Name="产品说明" Padding="7,5" Margin="0,5,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                        <DockPanel Margin="0,0,0,12">
+                            <CheckBox x:Name="HasFt" Content="包含 FT 测试" Click="HasFt_Click" VerticalAlignment="Center" Margin="0,0,20,0"
+                                    ToolTip="取消勾选会在本次编辑中移除全部 FT 步骤"/>
+                            <TextBlock Text="FT UUID 测试编号" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="TxtUuid" AutomationProperties.Name="FT UUID 测试编号" Padding="7,5"/>
+                        </DockPanel>
                         <WrapPanel Margin="0,0,0,10">
-                            <CheckBox x:Name="HasFt" Content="包含 FT 测试" Click="HasFt_Click" VerticalAlignment="Center" Margin="0,0,20,0"/>
+                            <TextBlock Text="良率与复测" Style="{StaticResource FieldLabel}" Margin="0,0,14,0"/>
                             <CheckBox x:Name="IncludePartial" Content="良品包含 PartialPass" VerticalAlignment="Center" Margin="0,0,20,0"/>
                             <CheckBox x:Name="PreferGoodRetest" Content="良品优先" Click="PreferGoodRetest_Click" Margin="0,0,20,0" VerticalAlignment="Center"
-                                      ToolTip="同一芯片同一步骤优先最新 HBIN 良品记录；无良品取末次。未勾选默认采用末次复测；首测可另选作对照。"/>
+                                    ToolTip="同一芯片同一步骤优先最新 HBIN 良品记录；无良品取末次。未勾选默认采用末次复测；首测可另选作对照。"/>
                             <RadioButton x:Name="LastMode" Content="同温复测保留末次" GroupName="Retest" IsChecked="True" Margin="0,0,14,0" VerticalAlignment="Center"/>
                             <RadioButton x:Name="FirstMode" Content="保留首测" GroupName="Retest" VerticalAlignment="Center"/>
                         </WrapPanel>
-                        <TextBlock Text="FT UUID 测试编号" TextWrapping="Wrap"/>
-                        <TextBox x:Name="TxtUuid" Padding="8,6" Margin="0,5,0,12"/>
-                        <WrapPanel Margin="0,0,0,12">
-                            <TextBlock Text="合并测项依据" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <ComboBox x:Name="CmbTestItemMatch" Width="185" Padding="6,3" Margin="0,0,18,0"
-                                      ToolTip="用于同一步骤的文件合并打开。自动模式优先按唯一测试编号匹配，否则按名称匹配。">
-                                <ComboBoxItem Content="自动（保留现有规则）"/>
-                                <ComboBoxItem Content="测试编号（Test Num）"/>
-                                <ComboBoxItem Content="测试项名称（Test Item）"/>
-                            </ComboBox>
-                            <TextBlock Text="合并阈值" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <ComboBox x:Name="CmbMergeLimits" Width="160" Padding="6,3" ToolTip="合并打开时使用先登记或后登记文件的测项阈值；不改变管理良率的原始 HBIN 判定。">
-                                <ComboBoxItem Content="保留先登记文件阈值"/>
-                                <ComboBoxItem Content="使用后登记文件阈值"/>
-                            </ComboBox>
-                        </WrapPanel>
-                        <DockPanel Margin="0,0,0,8">
-                            <TextBlock Text="测试流程" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Border Height="1" Background="{StaticResource BorderSoft}" Margin="0,3,0,10"/>
+                        <DockPanel Margin="0,0,0,9">
+                            <TextBlock Text="测试流程" Style="{StaticResource SectionLabel}"/>
+                            <TextBlock Text="双击表格可编辑步骤名称和温度" Style="{StaticResource FieldLabel}" Margin="12,0,0,0"/>
                         </DockPanel>
                         <WrapPanel Margin="0,0,0,8">
                             <Button Content="＋ CP 步骤" Click="AddCp_Click" Style="{StaticResource WorkspaceButton}" Margin="0,0,8,0"/>
                             <Button Content="＋ FT 步骤" Click="AddFt_Click" Style="{StaticResource WorkspaceButton}" Margin="0,0,8,0"/>
                             <Button Content="上移" Click="MoveUp_Click" Style="{StaticResource WorkspaceButton}" Margin="0,0,8,0"/>
                             <Button Content="下移" Click="MoveDown_Click" Style="{StaticResource WorkspaceButton}" Margin="0,0,8,0"/>
-                            <Button Content="移除步骤" Click="Remove_Click" Style="{StaticResource QuietButton}"/>
+                            <Button Content="移除步骤" Click="Remove_Click" Style="{StaticResource DangerAction}" Margin="12,0,0,0"/>
                         </WrapPanel>
                     </StackPanel>
-                    
-                    <DataGrid x:Name="DgFlow" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False" HeadersVisibility="Column" RowHeight="34">
+
+                    <DataGrid x:Name="DgFlow" Style="{StaticResource WorkspaceGrid}" AutomationProperties.Name="测试流程与温度步骤" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False" HeadersVisibility="Column" RowHeight="34">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="类型" Binding="{Binding Kind}" Width="70" IsReadOnly="True"/>
                             <DataGridTextColumn Header="步骤名称" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
@@ -62,9 +63,27 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="默认解析配置">
-                <StackPanel Margin="15" HorizontalAlignment="Left">
-                    <Button x:Name="BtnEditIniLayout" Content="打开默认解析配置…" Click="EditIniLayout_Click"
+            <TabItem Header="解析与合并规则">
+                <StackPanel Margin="16">
+                    <TextBlock Text="同一步骤合并文件" Style="{StaticResource SectionLabel}" Margin="0,0,0,12"/>
+                    <WrapPanel Margin="0,0,0,12">
+                        <TextBlock Text="合并测项依据" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="CmbTestItemMatch" Width="185" Padding="6,3" Margin="0,0,18,0"
+                                ToolTip="用于同一步骤的文件合并打开。自动模式优先按唯一测试编号匹配，否则按名称匹配。">
+                            <ComboBoxItem Content="自动（保留现有规则）"/>
+                            <ComboBoxItem Content="测试编号（Test Num）"/>
+                            <ComboBoxItem Content="测试项名称（Test Item）"/>
+                        </ComboBox>
+                        <TextBlock Text="合并阈值" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="CmbMergeLimits" Width="160" Padding="6,3" ToolTip="合并打开时使用先登记或后登记文件的测项阈值；不改变管理良率的原始 HBIN 判定。">
+                            <ComboBoxItem Content="保留先登记文件阈值"/>
+                            <ComboBoxItem Content="使用后登记文件阈值"/>
+                        </ComboBox>
+                    </WrapPanel>
+                    <TextBlock Text="合并规则用于在分析器中打开多个文件，管理良率仍按原始 HBIN 判定。" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
+                    <Border Height="1" Background="{StaticResource BorderSoft}" Margin="0,18"/>
+                    <TextBlock Text="默认解析配置" Style="{StaticResource SectionLabel}" Margin="0,0,0,12"/>
+                    <Button x:Name="BtnEditIniLayout" HorizontalAlignment="Left" Content="打开默认解析配置…" Click="EditIniLayout_Click"
                             Style="{StaticResource WorkspaceButton}"/>
                 </StackPanel>
             </TabItem>

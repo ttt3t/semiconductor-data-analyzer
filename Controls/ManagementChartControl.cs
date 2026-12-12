@@ -75,6 +75,7 @@ public sealed class ManagementChartControl : FrameworkElement
         if (max <= min) min = Math.Max(0, max - 5);
         // Leave room above 100% for the cumulative and center/edge annotations.
         double annotationSpace = _data.Mode == ManagementChartMode.CenterEdge ? 24 : _data.Mode == ManagementChartMode.StackedPercentages ? 18 : pareto ? 12 : 0;
+        if (_data.Mode == ManagementChartMode.YieldBars && (ShowLegend || Title.Length > 0)) annotationSpace = 14;
         double descriptionSpace = pareto && _data.Descriptions?.Any(s => !string.IsNullOrWhiteSpace(s)) == true ? 64 : 0;
         double left = _headerWidth ?? Math.Min(55, w * .18), right = _headerWidth.HasValue ? _rightPadding : Math.Min(pareto ? 51 : 19, w * (pareto ? .17 : .06));
         double plotWidth = Math.Max(1, w - left - right);
@@ -89,7 +90,8 @@ public sealed class ManagementChartControl : FrameworkElement
             double y = Y(tick); dc.DrawLine(Grid, new Point(plot.Left, y), new Point(plot.Right, y));
             Label(dc, counts ? tick.ToString("N0") : tick.ToString("0.#"), plot.Left - Math.Min(25, plot.Left / 2), y - 7, 9, maxWidth: Math.Min(45, Math.Max(1, plot.Left - 6)), center: true);
         }
-        Label(dc, _data.AxisTitle, plot.Left, top - 2, 9);
+        double captionY = _data.Mode == ManagementChartMode.YieldBars && !ShowLegend && Title.Length == 0 ? 1 : top - 2;
+        Label(dc, _data.AxisTitle, plot.Left, captionY, 9);
         dc.DrawLine(Axis, plot.TopLeft, plot.BottomLeft); dc.DrawLine(Axis, plot.BottomLeft, plot.BottomRight);
         if (pareto)
         {
@@ -157,6 +159,7 @@ public sealed class ManagementChartControl : FrameworkElement
                 previous = point;
             }
         }
+        dc.Pop();
         if (_data.Mode == ManagementChartMode.YieldBars && _data.Series.Count == 1)
         {
             var series = _data.Series[0]; double mean = series.Mean ?? series.Values.Where(v => v.HasValue).Select(v => v!.Value).DefaultIfEmpty(0).Average();
@@ -164,10 +167,9 @@ public sealed class ManagementChartControl : FrameworkElement
             var targetPen = new Pen(Brushes.IndianRed, .8) { DashStyle = DashStyles.Dot };
             dc.DrawLine(meanPen, new Point(plot.Left, Y(mean)), new Point(plot.Right, Y(mean)));
             dc.DrawLine(targetPen, new Point(plot.Left, Y(_data.TargetYield)), new Point(plot.Right, Y(_data.TargetYield)));
-            double legendWidth = Math.Min(215, plot.Width);
-            Label(dc, $"{(series.Mean.HasValue ? "加权均值" : "算术均值")} {mean:F2}%   参考 {_data.TargetYield:F1}%", plot.Right - legendWidth, plot.Top + 2, 9, Brushes.SteelBlue, legendWidth);
+            double legendWidth = Math.Min(180, w - right - plot.Left - 70);
+            Label(dc, $"{(series.Mean.HasValue ? "加权均值" : "算术均值")} {mean:F2}%   参考 {_data.TargetYield:F1}%", w - right - legendWidth, captionY, 9, Brushes.SteelBlue, legendWidth, maxLines: 1);
         }
-        dc.Pop();
         for (int i = first; i <= last; i++)
         {
             double x = X(i); if (x < plot.Left || x > plot.Right || i % labelStride != 0) continue;

@@ -138,7 +138,7 @@ static class Probe
                 // measurement, then select its first/last/all-subsequent occurrences.
                 var expected = new Dictionary<string, HashSet<string>>();
                 foreach (var chip in records.GroupBy(r => ft
-                    ? (r.RetestUuid == "" ? "ROW:" + r.Id : r.Lot + ":" + r.RetestUuid) : "XY:" + r.X))
+                    ? (r.RetestUuid == "" ? "ROW:" + r.Id : r.Lot + ":" + r.RetestUuid) : r.Lot + ":XY:" + r.X))
                 {
                     var history = chip.ToArray();
                     if (history.Length == 1 && mode != RetestMode.OnlyRetests)
@@ -171,6 +171,15 @@ static class Probe
     {
         using var operation = new AnalysisOperation();
         var full = DataFileService.Parse(path, config, stdfMode: mode);
+        if (AnalysisOperation.Storage.Enabled)
+        {
+            var warm = DataFileService.Parse(path, config, stdfMode: mode);
+            Check(full.Items.Count == warm.Items.Count && full.Items.Zip(warm.Items).All(p =>
+                p.First.Values.Select(v => (v.Value, v.RawText)).SequenceEqual(p.Second.Values.Select(v => (v.Value, v.RawText))) &&
+                p.First.Errors.Count == p.Second.Errors.Count) && full.ImportWarning == warm.ImportWarning,
+                label + " reopened SSD values, errors and warnings");
+            full = warm;
+        }
         var projected = DataFileService.ReadForYield(path, config, default, mode);
         Check(projected.IsYieldProjection && projected.Items.All(i => i.Values.Count == 0 && OwnNumbers(i.Values) == 0) &&
             projected.Records.All(r => !r.Measurements.IsOnDisk), label + " allocates no full numeric columns or raw store");
@@ -227,14 +236,28 @@ static class Probe
             using (var gzip = new GZipStream(output, CompressionLevel.Fastest)) input.CopyTo(gzip);
             SameProjection(stdf + ".gz", sf, "compressed STDF " + big);
             var broken = P("truncated.stdf"); File.WriteAllBytes(broken, File.ReadAllBytes(stdf)[..^5]);
-            Reject<InvalidDataException>(() => DataFileService.ReadForYield(broken, cp, default), "truncated STDF rejected " + big);
+            var recovered = DataFileService.ReadForYield(broken, cp, default);
+            Check(recovered.ImportWarning.Length > 0 && recovered.Records.Count > 0,
+                "recover readable chips with an explicit warning for truncated STDF " + big);
+        }
+        if (AnalysisOperation.Storage.Enabled)
+        {
+            var multi = StdfFixture(false, cycles: 750);
+            var cp = Config();
+            var full = DataFileService.ReadForYield(multi, cp, default);
+            var emitted = new List<CsvRecord>();
+            var tail = DataFileService.ReadForYield(multi, cp, default, yieldRow: emitted.Add);
+            Check(emitted.Count >= 2048 && full.Records.Count == 4502 &&
+                emitted.Concat(tail.Records).Select(r => (r.ChipSerialNumber, r.X, r.Y, r.WaferId, r.Site, r.HBin, r.StdfTestTime))
+                    .SequenceEqual(full.Records.Select(r => (r.ChipSerialNumber, r.X, r.Y, r.WaferId, r.Site, r.HBin, r.StdfTestTime))),
+                "multi-site STDF streaming preserves original PIR order across batches");
         }
         using var cts = new CancellationTokenSource(); cts.Cancel();
         Reject<OperationCanceledException>(() => DataFileService.ReadForYield(path, config, cts.Token), "yield read honors cancellation");
     }
-    static string StdfFixture(bool big, uint? firstStart = null, uint? secondStart = null)
+    static string StdfFixture(bool big, uint? firstStart = null, uint? secondStart = null, int cycles = 0)
     {
-        var path = P(big ? "big.stdf" : "little.stdf");
+        var path = P(cycles > 0 ? "multisite.stdf" : big ? "big.stdf" : "little.stdf");
         using var output = File.Create(path); using var writer = new BinaryWriter(output);
         void U2(BinaryWriter w, ushort n) { Span<byte> b = stackalloc byte[2]; if (big) BinaryPrimitives.WriteUInt16BigEndian(b, n); else BinaryPrimitives.WriteUInt16LittleEndian(b, n); w.Write(b); }
         void U4(BinaryWriter w, uint n) { Span<byte> b = stackalloc byte[4]; if (big) BinaryPrimitives.WriteUInt32BigEndian(b, n); else BinaryPrimitives.WriteUInt32LittleEndian(b, n); w.Write(b); }
@@ -246,6 +269,19 @@ static class Probe
         for (int wafer = 0; wafer < 2; wafer++)
         {
             R(2, 10, w => { w.Write((byte)1); w.Write((byte)1); U4(w, wafer == 0 ? firstStart ?? 20U : secondStart ?? 30U); C(w, "W" + wafer); });
+            // Three sites start in order and finish in reverse, across the 2,048-record streaming boundary.
+            for (int cycle = 0; cycle < cycles; cycle++)
+            {
+                for (byte site = 1; site <= 3; site++)
+                    R(5, 10, w => { w.Write((byte)1); w.Write(site); });
+                for (byte site = 3; site > 0; site--)
+                    R(5, 20, w =>
+                    {
+                        w.Write((byte)1); w.Write(site); w.Write((byte)0); U2(w, 0);
+                        U2(w, 1); U2(w, 1); U2(w, (ushort)(cycle + 10)); U2(w, site); U4(w, 0);
+                        C(w, $"{wafer}-{cycle}-{site}");
+                    });
+            }
             R(5, 10, w => { w.Write((byte)1); w.Write((byte)1); });
             R(15, 10, w => { U4(w, 900); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((byte)0); U4(w, BitConverter.SingleToUInt32Bits(1.25f + wafer)); C(w, "UUID"); C(w, ""); });
             R(15, 15, w => { U4(w, 901); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((byte)0); U2(w, 0); U2(w, 2); U4(w, BitConverter.SingleToUInt32Bits(2)); U4(w, BitConverter.SingleToUInt32Bits(3)); });
@@ -586,6 +622,8 @@ static class Probe
         try
         {
             folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
+            typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
+            new SsdStorage(args.Contains("--ssd"), 256).Save();
             ScatterReferenceConfig(); Views(); SelectionMatrix(); Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); CompactFailExport();
             Console.WriteLine($"ALL {checks} CORE MEMORY CHECKS PASSED"); return 0;
         }

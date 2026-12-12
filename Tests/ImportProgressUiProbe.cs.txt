@@ -114,6 +114,32 @@ static class Probe
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             var failures = new List<Exception>(); app.DispatcherUnhandledException += (_, e) => { failures.Add(e.Exception); Console.Error.WriteLine(e.Exception); e.Handled = true; };
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, Path.Combine(folder, "user"));
+            bool ssd = args.Contains("--ssd");
+            if (ssd)
+            {
+                void Switch(bool enable, int budget, bool save)
+                {
+                    var settings = new StorageSettingsWindow();
+                    settings.Loaded += (_, _) => settings.Dispatcher.InvokeAsync(() =>
+                    {
+                        var mode = (RadioButton)settings.FindName(enable ? "Ssd" : "Original");
+                        mode.IsChecked = true;
+                        var selector = (ComboBox)settings.FindName("Budget");
+                        selector.SelectedIndex = budget;
+                        Check(selector.IsEnabled == enable, "budget control follows the selected mode");
+                        if (save) Call(settings, "Save_Click", settings, new RoutedEventArgs());
+                        if (settings.IsVisible) settings.Close();
+                    });
+                    Check(settings.ShowDialog() == save, "cache settings dialog save or cancel");
+                    var reopened = new StorageSettingsWindow();
+                    Check(((RadioButton)reopened.FindName("Ssd")).IsChecked == (save ? enable : !enable) &&
+                        (!save || ((ComboBox)reopened.FindName("Budget")).SelectedIndex == budget), "saved cache mode persists");
+                    reopened.Close();
+                }
+                Switch(false, 1, true);
+                Switch(true, 2, false);
+                Switch(true, 0, true);
+            }
             MainWindow Window(string suffix) => new(new LayoutSettings(Path.Combine(folder, "layout" + suffix + ".json")),
                 new RecentFilesService(Path.Combine(folder, "recent" + suffix + ".json")), new UiPreferencesService(Path.Combine(folder, "ui" + suffix + ".json")));
             var main = Window("main"); main.Show(); Pump();
@@ -129,6 +155,43 @@ static class Probe
             var grid = (DataGrid)main.FindName("DgTestItems");
             Check(grid.Items.Count == 120 && grid.Items.Cast<TestItemSummary>().All(s => s.Count == 30000 && s.IsWaferCombined && s.Site == TestItemSummary.CombinedSite), "first loaded dataset combines all Sites and Wafers in the real summary");
             Idle(main); Save(main, "combined-defaults.png");
+            Call(main, "ApplyRunSelectionMode", RunSelectionMode.SerialNumber);
+            ((TextBox)main.FindName("RunTextBox")).Text = "large-29384";
+            Check((bool)Call(main, "CommitRunText")! && (int)Field(main, "_runIndex")! == 29384, "Run serial finds exact row");
+            Call(main, "ApplyRunSelectionMode", RunSelectionMode.WaferCoordinates);
+            ((TextBox)main.FindName("RunWaferTextBox")).Text = "W1";
+            ((TextBox)main.FindName("RunXTextBox")).Text = "15001";
+            ((TextBox)main.FindName("RunYTextBox")).Text = "0";
+            Check((bool)Call(main, "CommitCoordinateRunText")! && (int)Field(main, "_runIndex")! == 15001 &&
+                grid.Items.Cast<TestItemSummary>().All(r => r.RunValue == 1.2345), "Run wafer coordinates and all 120 test values");
+            if (ssd)
+            {
+                var columns = typeof(MainWindow).Assembly.GetType("SemiconductorCsvAnalyzer.Services.SsdColumns")!;
+                const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+                columns.GetMethod("Trim", flags)!.Invoke(null, null);
+                foreach (int index in new[] { 119, 55, 0 })
+                {
+                    grid.ScrollIntoView(grid.Items[index]);
+                    grid.UpdateLayout();
+                    Pump();
+                    Check(grid.ItemContainerGenerator.ContainerFromIndex(index) is DataGridRow { Item: TestItemSummary { Count: 30000, RunValue: 1.2345 } },
+                        $"Test Item row {index} displays statistics and Run after scrolling");
+                }
+                Check((long)columns.GetField("_bytes", flags)!.GetValue(null)! == 0L,
+                    "scrolling Test Item after page eviction reads no numeric pages");
+            }
+            var times = new List<double>();
+            for (int i = 1; i <= 44; i++)
+            {
+                var clock = Stopwatch.StartNew();
+                grid.SelectedIndex = 1 + i % 9;
+                Idle(main); Pump();
+                if (!ReferenceEquals(((TestItemSummary)grid.SelectedItem).Data, Field(main, "_displayedItem")))
+                    throw new Exception("stale plot");
+                if (i > 4) times.Add(clock.Elapsed.TotalMilliseconds);
+            }
+            times.Sort();
+            Console.WriteLine($"SSD={ssd}, visible selection to displayed plot P50={times[19]:F1}, P95={times[37]:F1} ms");
 
             site.IsChecked = false; Call(main, "BtnCombineSite_Click", site, new RoutedEventArgs());
             var watch = Stopwatch.StartNew(); while ((bool)Field(main, "_isBusy")!) { Pump(); Thread.Sleep(3); if (watch.Elapsed.TotalSeconds > 60) throw new TimeoutException(); }

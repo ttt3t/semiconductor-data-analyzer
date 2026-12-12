@@ -43,6 +43,23 @@ public sealed class MeasurementCollection : IReadOnlyDictionary<string, string>
         long offset, int length, byte[]? presence, int count) => new()
         { _editable = null, _schema = schema, _store = store, _offset = offset, _length = length, _presence = presence, _count = count };
 
+    internal void WriteLocation(System.IO.BinaryWriter writer)
+    {
+        writer.Write(_offset);
+        writer.Write(_length);
+        writer.Write(_count);
+        writer.Write(_presence != null);
+        if (_presence != null) writer.Write(_presence);
+    }
+
+    internal static MeasurementCollection ReadLocation(System.IO.BinaryReader reader, MeasurementSchema schema, RawMeasurementStore store)
+    {
+        long offset = reader.ReadInt64();
+        int length = reader.ReadInt32(), count = reader.ReadInt32();
+        var mask = reader.ReadBoolean() ? reader.ReadBytes((schema.Keys.Length + 7) / 8) : null;
+        return OnDisk(schema, store, offset, length, mask, count);
+    }
+
     private bool Present(int i) => _presence == null || (_presence[i >> 3] & (1 << (i & 7))) != 0;
     internal bool PresentAt(int index)
     {

@@ -130,6 +130,7 @@ public static partial class ProductYieldService
         var result = new ManagementSnapshot { DefinitionSignature = Signature(product) };
         var devices = new Dictionary<DeviceKey, Dictionary<string, Observation>>();
         var sources = new SourceIndex();
+        using var batches = AnalysisOperation.Storage.Enabled ? new SsdBatches(product, locateRows: false) : null;
         for (int i = 0; i < product.Files.Count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -141,7 +142,7 @@ public static partial class ProductYieldService
                 if (file.UseSpecifiedYield) { ValidateSpecified(product, file); continue; }
                 var stage = product.Flow.SingleOrDefault(s => s.Id == file.StageId) ?? throw new InvalidDataException("文件的测试步骤已不存在。");
                 if (string.IsNullOrWhiteSpace(file.Lot)) throw new InvalidDataException("未指定批次。");
-                ReadFile(product, file, stage, state, devices, sources, token);
+                ReadFile(product, file, stage, state, devices, sources, token, batches);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or FormatException)
@@ -150,102 +151,113 @@ public static partial class ProductYieldService
         token.ThrowIfCancellationRequested();
         var config = ConfigLoader.Parse(product.ConfigText);
         var sbinClassifier = HBinClassifier.ForSBin(config);
-        AddAnalytics(product, config, sbinClassifier, result, devices, token);
-        var binCodes = new Dictionary<string, RankedBin>(StringComparer.Ordinal);
-        var categories = config.SBinCategories.SelectMany(c => c.Value.Select(bin => (Bin: BinStatisticsService.NormalizeBin(bin), Name: c.Key)))
-            .ToDictionary(c => c.Bin, c => c.Name);
-        foreach (var group in devices.GroupBy(d => (d.Key.Kind, d.Key.Lot, d.Key.Wafer)))
+        if (batches == null) Accumulate(devices);
+        else
         {
-            token.ThrowIfCancellationRequested();
-            var stages = product.Flow.Where(s => s.Kind == group.Key.Kind).ToArray();
-            var population = group.ToArray();
-            foreach (var stage in stages)
-            {
-                var selected = population.Where(d => d.Value.ContainsKey(stage.Id)).Select(d => d.Value[stage.Id]).ToArray();
-                void AddStage(Observation[] observations, string? period, List<ManagedYieldRow> yields, List<ManagedCategoryCount> counts)
-                {
-                    var row = Row(group.Key, stage.Id, stage.Label, false); row.Period = period ?? "";
-                    row.SourceFileIds.UnionWith(sources.Find(group.Key, stage.Id, period));
-                    row.Total = observations.Length;
-                    row.Pass = observations.Count(o => o.HBin.Length > 0 && o.Disposition == OriginalDisposition.Pass);
-                    row.PartialPass = observations.Count(o => o.HBin.Length > 0 && o.Disposition == OriginalDisposition.PartialPass);
-                    row.Good = row.Pass + (product.IncludePartialPass ? row.PartialPass : 0);
-                    row.Pending = observations.Count(o => o.HBin.Length == 0);
-                    row.Failed = row.Total - row.Good - row.Pending;
-                    row.MissingIdentity = observations.Count(o => !o.KnownIdentity);
-                    yields.Add(row);
-                    int valid = observations.Count(o => o.SBin.Length > 0);
-                    var byCategory = observations.Where(o => o.SBin.Length > 0).GroupBy(o => categories.GetValueOrDefault(BinStatisticsService.NormalizeBin(o.SBin), "未分类"))
-                        .ToDictionary(g => g.Key, g => g.Count());
-                    foreach (string name in config.SBinCategories.Keys.Concat(byCategory.Keys).Distinct(StringComparer.OrdinalIgnoreCase))
-                        counts.Add(new() { Kind = row.Kind, Lot = row.Lot, Wafer = row.Wafer, StageId = stage.Id, Period = period ?? "",
-                            Category = name, Count = byCategory.GetValueOrDefault(name), Total = valid });
-                }
-                AddStage(selected, null, result.Yields, result.Categories);
-                foreach (var month in selected.GroupBy(o => Month(o.TestTime)))
-                    AddStage(month.ToArray(), month.Key, result.MonthlyYields, result.MonthlyCategories);
-            }
-            var required = stages.Where(s => s.Required).Select(s => s.Id).ToArray();
-            Dictionary<(string Period, string BinType, CombinedBin Bin), int>? combinedBins =
-                required.Length > 1 ? new() : null;
-            var combined = Row(group.Key, "COMBINED:" + group.Key.Kind, group.Key.Kind + " 综合", true);
-            foreach (var stage in stages) combined.SourceFileIds.UnionWith(sources.Find(group.Key, stage.Id, null));
-            var monthly = new Dictionary<string, ManagedYieldRow>();
-            var periodSources = new Dictionary<string, HashSet<(string Stage, string Month)>>();
-            foreach (var device in population.Where(d => required.Any(d.Value.ContainsKey)))
+            foreach (var part in batches.Read(sources)) Accumulate(part);
+            CombinePartitions(result, batches);
+        }
+
+        void Accumulate(Dictionary<DeviceKey, Dictionary<string, Observation>> devices)
+        {
+            AddAnalytics(product, config, sbinClassifier, result, devices, token, batches?.Bounds);
+            var binCodes = new Dictionary<string, RankedBin>(StringComparer.Ordinal);
+            var categories = config.SBinCategories.SelectMany(c => c.Value.Select(bin => (Bin: BinStatisticsService.NormalizeBin(bin), Name: c.Key)))
+                .ToDictionary(c => c.Bin, c => c.Name);
+            foreach (var group in devices.GroupBy(d => (d.Key.Kind, d.Key.Lot, d.Key.Wafer)))
             {
                 token.ThrowIfCancellationRequested();
-                var observations = device.Value;
-                // Match all temperatures first, then assign the selected chip to its latest measured required step.
-                // Missing timestamps stay explicitly unassigned; registration time is never substituted.
-                var tested = required.Where(observations.ContainsKey).Select(s => observations[s]).ToArray();
-                string month = tested.All(o => o.TestTime.HasValue) ? Month(tested.Max(o => o.TestTime)) : "";
-                if (!monthly.TryGetValue(month, out var periodRow))
+                var stages = product.Flow.Where(s => s.Kind == group.Key.Kind).ToArray();
+                var population = group.ToArray();
+                foreach (var stage in stages)
                 {
-                    monthly[month] = periodRow = Row(group.Key, combined.StageId, combined.StageName, true);
-                    periodSources[month] = new();
+                    var selected = population.Where(d => d.Value.ContainsKey(stage.Id)).Select(d => d.Value[stage.Id]).ToArray();
+                    void AddStage(Observation[] observations, string? period, List<ManagedYieldRow> yields, List<ManagedCategoryCount> counts)
+                    {
+                        var row = Row(group.Key, stage.Id, stage.Label, false); row.Period = period ?? "";
+                        row.SourceFileIds.UnionWith(sources.Find(group.Key, stage.Id, period));
+                        row.Total = observations.Length;
+                        row.Pass = observations.Count(o => o.HBin.Length > 0 && o.Disposition == OriginalDisposition.Pass);
+                        row.PartialPass = observations.Count(o => o.HBin.Length > 0 && o.Disposition == OriginalDisposition.PartialPass);
+                        row.Good = row.Pass + (product.IncludePartialPass ? row.PartialPass : 0);
+                        row.Pending = observations.Count(o => o.HBin.Length == 0);
+                        row.Failed = row.Total - row.Good - row.Pending;
+                        row.MissingIdentity = observations.Count(o => !o.KnownIdentity);
+                        yields.Add(row);
+                        int valid = observations.Count(o => o.SBin.Length > 0);
+                        var byCategory = observations.Where(o => o.SBin.Length > 0).GroupBy(o => categories.GetValueOrDefault(BinStatisticsService.NormalizeBin(o.SBin), "未分类"))
+                            .ToDictionary(g => g.Key, g => g.Count());
+                        foreach (string name in config.SBinCategories.Keys.Concat(byCategory.Keys).Distinct(StringComparer.OrdinalIgnoreCase))
+                            counts.Add(new() { Kind = row.Kind, Lot = row.Lot, Wafer = row.Wafer, StageId = stage.Id, Period = period ?? "",
+                                Category = name, Count = byCategory.GetValueOrDefault(name), Total = valid });
+                    }
+                    AddStage(selected, null, result.Yields, result.Categories);
+                    foreach (var month in selected.GroupBy(o => Month(o.TestTime)))
+                        AddStage(month.ToArray(), month.Key, result.MonthlyYields, result.MonthlyCategories);
                 }
-                periodRow.Period = month;
-                // A combined month can depend on earlier-temperature files from
-                // other months; registration timestamps alone cannot recover this.
-                foreach (var observation in observations)
+                var required = stages.Where(s => s.Required).Select(s => s.Id).ToArray();
+                Dictionary<(string Period, string BinType, CombinedBin Bin), int>? combinedBins =
+                    required.Length > 1 ? new() : null;
+                var combined = Row(group.Key, "COMBINED:" + group.Key.Kind, group.Key.Kind + " 综合", true);
+                foreach (var stage in stages) combined.SourceFileIds.UnionWith(sources.Find(group.Key, stage.Id, null));
+                var monthly = new Dictionary<string, ManagedYieldRow>();
+                var periodSources = new Dictionary<string, HashSet<(string Stage, string Month)>>();
+                foreach (var device in population.Where(d => required.Any(d.Value.ContainsKey)))
                 {
-                    var dependency = (Stage: observation.Key, Month: Month(observation.Value.TestTime));
-                    if (periodSources[month].Add(dependency))
-                        periodRow.SourceFileIds.UnionWith(sources.Find(group.Key, dependency.Stage, dependency.Month));
+                    token.ThrowIfCancellationRequested();
+                    var observations = device.Value;
+                    // Match all temperatures first, then assign the selected chip to its latest measured required step.
+                    // Missing timestamps stay explicitly unassigned; registration time is never substituted.
+                    var tested = required.Where(observations.ContainsKey).Select(s => observations[s]).ToArray();
+                    string month = tested.All(o => o.TestTime.HasValue) ? Month(tested.Max(o => o.TestTime)) : "";
+                    if (!monthly.TryGetValue(month, out var periodRow))
+                    {
+                        monthly[month] = periodRow = Row(group.Key, combined.StageId, combined.StageName, true);
+                        periodSources[month] = new();
+                    }
+                    periodRow.Period = month;
+                    // A combined month can depend on earlier-temperature files from
+                    // other months; registration timestamps alone cannot recover this.
+                    foreach (var observation in observations)
+                    {
+                        var dependency = (Stage: observation.Key, Month: Month(observation.Value.TestTime));
+                        if (periodSources[month].Add(dependency))
+                            periodRow.SourceFileIds.UnionWith(sources.Find(group.Key, dependency.Stage, dependency.Month));
+                    }
+                    bool known = observations.Values.All(o => o.KnownIdentity);
+                    bool sufficientIdentity = known || required.Length == 1; // One required step needs no cross-temperature matching.
+                    bool missingStage = required.Any(s => !observations.ContainsKey(s));
+                    bool missing = required.Any(s => !observations.TryGetValue(s, out var o) || o.HBin.Length == 0);
+                    bool failed = required.Any(s => observations.TryGetValue(s, out var o) && o.HBin.Length > 0 && !HBinClassifier.IsGood(o.Disposition, product.IncludePartialPass));
+                    if (combinedBins != null)
+                    {
+                        bool complete = sufficientIdentity && !missingStage;
+                        var hbin = (month, "HBIN", CombineBin(tested, complete, false, failed, null, binCodes));
+                        combinedBins[hbin] = combinedBins.GetValueOrDefault(hbin) + 1;
+                        var sbin = (month, "SBIN", CombineBin(tested, complete, true, failed, sbinClassifier, binCodes));
+                        combinedBins[sbin] = combinedBins.GetValueOrDefault(sbin) + 1;
+                    }
+                    foreach (var target in new[] { combined, periodRow })
+                    {
+                        target.Total++;
+                        if (missingStage) target.MissingTemperature++;
+                        if (!known) target.MissingIdentity++;
+                        if (failed) target.Failed++;
+                        else if (!missing && sufficientIdentity) target.Good++;
+                        else target.Pending++;
+                        if (!missing && sufficientIdentity && required.All(s => observations[s].Disposition == OriginalDisposition.Pass)) target.Pass++;
+                        else if (!missing && sufficientIdentity && required.All(s => HBinClassifier.IsGood(observations[s].Disposition, true))) target.PartialPass++;
+                    }
                 }
-                bool known = observations.Values.All(o => o.KnownIdentity);
-                bool sufficientIdentity = known || required.Length == 1; // One required step needs no cross-temperature matching.
-                bool missingStage = required.Any(s => !observations.ContainsKey(s));
-                bool missing = required.Any(s => !observations.TryGetValue(s, out var o) || o.HBin.Length == 0);
-                bool failed = required.Any(s => observations.TryGetValue(s, out var o) && o.HBin.Length > 0 && !HBinClassifier.IsGood(o.Disposition, product.IncludePartialPass));
+                result.Yields.Add(combined);
+                result.MonthlyYields.AddRange(monthly.Values);
                 if (combinedBins != null)
-                {
-                    bool complete = sufficientIdentity && !missingStage;
-                    var hbin = (month, "HBIN", CombineBin(tested, complete, false, failed, null, binCodes));
-                    combinedBins[hbin] = combinedBins.GetValueOrDefault(hbin) + 1;
-                    var sbin = (month, "SBIN", CombineBin(tested, complete, true, failed, sbinClassifier, binCodes));
-                    combinedBins[sbin] = combinedBins.GetValueOrDefault(sbin) + 1;
-                }
-                foreach (var target in new[] { combined, periodRow })
-                {
-                    target.Total++;
-                    if (missingStage) target.MissingTemperature++;
-                    if (!known) target.MissingIdentity++;
-                    if (failed) target.Failed++;
-                    else if (!missing && sufficientIdentity) target.Good++;
-                    else target.Pending++;
-                    if (!missing && sufficientIdentity && required.All(s => observations[s].Disposition == OriginalDisposition.Pass)) target.Pass++;
-                    else if (!missing && sufficientIdentity && required.All(s => HBinClassifier.IsGood(observations[s].Disposition, true))) target.PartialPass++;
-                }
+                    foreach (var (key, count) in combinedBins)
+                        result.CombinedBins.Add(new(group.Key.Kind, group.Key.Lot, group.Key.Wafer, key.Period, key.BinType,
+                            key.Bin.Code, key.Bin.FailureCode, key.Bin.Disposition, count));
             }
-            result.Yields.Add(combined);
-            result.MonthlyYields.AddRange(monthly.Values);
-            if (combinedBins != null)
-                foreach (var (key, count) in combinedBins)
-                    result.CombinedBins.Add(new(group.Key.Kind, group.Key.Lot, group.Key.Wafer, key.Period, key.BinType,
-                        key.Bin.Code, key.Bin.FailureCode, key.Bin.Disposition, count));
         }
+
         ApplySpecified(product, result);
         var overridden = result.Yields.Where(r => r.IsCombined && !r.HasDispositionCounts)
             .Select(r => (r.Kind, r.Lot, r.Wafer)).ToHashSet();
@@ -349,8 +361,22 @@ public static partial class ProductYieldService
 
     private static string Month(DateTime? time) => time?.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture) ?? "";
 
+    internal static bool Blank(CsvRecord record) => !record.X.HasValue && !record.Y.HasValue &&
+            string.IsNullOrWhiteSpace(record.ChipSerialNumber) && string.IsNullOrWhiteSpace(record.Site) &&
+            string.IsNullOrWhiteSpace(record.HBin) && string.IsNullOrWhiteSpace(record.SBin) && !record.HasNonblankMeasurements;
+
+    private static void RecordObservation(ManagedProduct product, Dictionary<DeviceKey, Dictionary<string, Observation>> devices,
+        DeviceKey key, string stageId, Observation observation)
+    {
+        if (!devices.TryGetValue(key, out var stages)) devices[key] = stages = new(StringComparer.Ordinal);
+        if (!stages.TryGetValue(stageId, out var previous) || RetestPreference.Replace(
+            HBinClassifier.IsGood(previous.Disposition, product.IncludePartialPass),
+            HBinClassifier.IsGood(observation.Disposition, product.IncludePartialPass),
+            product.PreferGoodRetest, product.RetestMode)) stages[stageId] = observation;
+    }
+
     private static void ReadFile(ManagedProduct product, ManagedDataFile file, ProductTestStage stage, ManagedFileResult state,
-        Dictionary<DeviceKey, Dictionary<string, Observation>> devices, SourceIndex sources, CancellationToken token, bool locateRows = false)
+        Dictionary<DeviceKey, Dictionary<string, Observation>> devices, SourceIndex sources, CancellationToken token, SsdBatches? batches, bool locateRows = false)
     {
         using var operation = new AnalysisOperation(token);
         var info = new FileInfo(file.FilePath);
@@ -358,12 +384,14 @@ public static partial class ProductYieldService
         long length = info.Length; DateTime modified = info.LastWriteTimeUtc;
         state.Length = length; state.LastWriteUtc = modified;
         var config = FileConfig(product, file);
+        if (batches != null)
+        {
+            batches.Files.Add(SsdIdentity.Prepare(file, stage, config, state));
+            return;
+        }
         var data = DataFileService.ReadForYield(file.FilePath, config, token, file.StdfMode, file.ArchiveEntry, file.Worksheet);
         state.Warning = data.ImportWarning;
         token.ThrowIfCancellationRequested();
-        bool Blank(CsvRecord record) => !record.X.HasValue && !record.Y.HasValue &&
-            string.IsNullOrWhiteSpace(record.ChipSerialNumber) && string.IsNullOrWhiteSpace(record.Site) &&
-            string.IsNullOrWhiteSpace(record.HBin) && string.IsNullOrWhiteSpace(record.SBin) && !record.HasNonblankMeasurements;
         if (file.WaferOverride.Length > 0 && stage.Kind == "CP" &&
             data.Records.Where(r => !Blank(r)).Select(r => r.WaferId).Distinct().Skip(1).Any())
             throw new InvalidDataException("含多个晶圆的文件不能整体指定为一个晶圆，请清空晶圆覆盖值并配置 Wafer 列。");
@@ -375,8 +403,7 @@ public static partial class ProductYieldService
             if ((r & 1023) == 0) token.ThrowIfCancellationRequested();
             var record = data.Records[r];
             if (Blank(record)) continue;
-            string? chipKey = stage.Kind == "FT" ? RetestIdentityService.FtKey(record) :
-                record.X.HasValue && record.Y.HasValue ? $"XY:{record.X},{record.Y}" : null;
+            string? chipKey = SsdIdentity.Key(record, stage.Kind == "FT");
             bool known = chipKey != null;
             string identity = chipKey ?? $"UNKNOWN:{file.Id}:{r}";
             string wafer = stage.Kind == "FT" ? "" : file.WaferOverride.Length > 0 ? file.WaferOverride : record.WaferId;
@@ -395,13 +422,7 @@ public static partial class ProductYieldService
         token.ThrowIfCancellationRequested();
         if (!locateRows) sources.Add(file, stage, readings);
         foreach (var reading in readings)
-        {
-            if (!devices.TryGetValue(reading.Key, out var stages)) devices[reading.Key] = stages = new(StringComparer.Ordinal);
-            if (!stages.TryGetValue(stage.Id, out var previous) || RetestPreference.Replace(
-                HBinClassifier.IsGood(previous.Disposition, product.IncludePartialPass),
-                HBinClassifier.IsGood(reading.Observation.Disposition, product.IncludePartialPass),
-                product.PreferGoodRetest, product.RetestMode)) stages[stage.Id] = reading.Observation;
-        }
+            RecordObservation(product, devices, reading.Key, stage.Id, reading.Observation);
         state.Length = length; state.LastWriteUtc = modified; state.Records = readings.Count;
         state.MissingIdentity = readings.Count(r => !r.Observation.KnownIdentity);
     }

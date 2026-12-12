@@ -1,6 +1,6 @@
 # Semiconductor Data Analyzer
 
-**CSV Analyzer V2.1.8 · GYF**
+**CSV Analyzer V2.1.9 · GYF**
 
 A Windows desktop application for semiconductor CSV / STDF test-data analysis, built with .NET 8 and WPF.
 
@@ -28,6 +28,13 @@ A Windows desktop application for semiconductor CSV / STDF test-data analysis, b
 - 良率明细“打开所在位置”按目录去重，每次最多请求 5 个窗口，超出部分在状态栏提示；文件存在性检查在后台进行，可取消。
 
 只启动独立分析器可使用 `SemiconductorCsvAnalyzer.exe --analyzer`。详细口径见 [使用手册](Docs/UserGuide.md)。
+
+## V2.1.9 更新
+
+- 数据管理按产品、流程、登记和良率分析分组，分析器集中提供导入、筛选和清除筛选入口。小窗口也可访问登记、流程编辑和报表选项。
+- 数据管理左下角和分析器「设置 → 数据缓存设置」可切换读取方式。默认沿用适合机械硬盘的原有模式。SSD 模式分块保存测量数据，良率和跨温筛选单独建立芯片索引。同一用户的 CLI 沿用该设置。
+- 已保存的缓存超过 **2 GB** 时优先清理最早写入的文件。Test Item 主列表的统计和当前 Run 显示值只留在内存中，滚动列表无需加载测量值页。
+- 详见[使用手册](Docs/UserGuide.md#数据缓存设置)和[SSD 缓存实测记录](Docs/SSD缓存验证.md)。
 
 ## V2.1.8 更新
 
@@ -253,7 +260,7 @@ Fail 芯片 XLSX 拆为“Fail 芯片”和“复测良品芯片”两个工作�
 
 ## 下载运行
 
-从 V2.1.8 Release 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。每包同时包含桌面 EXE、CLI EXE 和 `csv-analyzer` Skill 文件夹。自带运行时版的桌面和 CLI 解压即可使用。依赖框架版的桌面需 .NET 8 Desktop Runtime x64，其中也包含 CLI 所需的 .NET 8 Runtime。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [V2.1.8 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.8) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 [V2.1.9 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.9) 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。每包同时包含桌面 EXE、CLI EXE 和 `csv-analyzer` Skill 文件夹。自带运行时版的桌面和 CLI 解压即可使用。依赖框架版的桌面需 .NET 8 Desktop Runtime x64，其中也包含 CLI 所需的 .NET 8 Runtime。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 ## 开发与运行
 
@@ -304,7 +311,7 @@ SBIN 分类示例：
 
 ## 实现与支持范围
 
-数值使用按记录行号对齐的列式数组，身份信息由记录表共享；原始测量文本使用本机临时缓存。主表保留虚拟化，分析与绘图准备使用后台计算。
+默认模式使用按记录行号对齐的列式数组，原始测量文本使用本机临时缓存。SSD 模式分块存储数值和原文，身份信息由记录表共享。主表保留虚拟化，分析与绘图准备使用后台计算。
 
 STDF 支持范围以手册为准；不支持的版本或部分记录会明确报错。不同测试程序的字段约定可能不同。良率预测不是确定判定，软件会标明参考不足、外推和覆盖情况。
 

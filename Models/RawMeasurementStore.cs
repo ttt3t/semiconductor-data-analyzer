@@ -28,12 +28,35 @@ internal sealed class RawMeasurementStore : IDisposable
     private bool _disposed;
     private readonly bool _operationOwned;
 
+    private readonly List<WeakReference<SsdColumns>> _columns = new();
+    internal void Attach(SsdColumns columns)
+    {
+        lock (_gate) _columns.Add(new(columns));
+    }
+
+    internal RawMeasurementStore(FileStream file)
+    {
+        _file = file;
+        _sealed = true;
+        _operationOwned = AnalysisOperation.Track(this);
+    }
+
+    internal void CopyTo(Stream target)
+    {
+        lock (_gate)
+        {
+            _file.Position = 0;
+            SsdStorage.Copy(_file, target);
+        }
+    }
+
     public RawMeasurementStore()
     {
         // A private snapshot remains valid if the source CSV is moved or overwritten.
         // DeleteOnClose also cleans up on process exit, including abnormal exits.
+        var storage = AnalysisOperation.Storage;
         string path = Path.Combine(Path.GetTempPath(), "CsvAnalyzer-" + Guid.NewGuid().ToString("N") + ".rawcache");
-        _file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read,
+        _file = storage.Enabled ? storage.Temporary("raw") : new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read,
             65536, FileOptions.DeleteOnClose | FileOptions.RandomAccess);
         _operationOwned = AnalysisOperation.Track(this);
     }
@@ -184,7 +207,15 @@ internal sealed class RawMeasurementStore : IDisposable
     internal void DisposeIfUnleased()
     { lock (_gate) { if (_leases == 0) Dispose(); } }
     public void Dispose()
-    { lock (_gate) { if (_disposed) return; _disposed = true; _cached = null; _file.Dispose(); } }
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true; _cached = null; _file.Dispose();
+            foreach (var reference in _columns)
+                if (reference.TryGetTarget(out var columns)) columns.Release();
+        }
+    }
 
     internal sealed class RawRow
     {

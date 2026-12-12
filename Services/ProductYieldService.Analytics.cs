@@ -6,7 +6,8 @@ namespace SemiconductorCsvAnalyzer.Services;
 public static partial class ProductYieldService
 {
     private static void AddAnalytics(ManagedProduct product, AnalyzerConfig config, HBinClassifier? sbinClassifier, ManagementSnapshot snapshot,
-        Dictionary<DeviceKey, Dictionary<string, Observation>> devices, CancellationToken token)
+        Dictionary<DeviceKey, Dictionary<string, Observation>> devices, CancellationToken token,
+        Dictionary<(string Lot, string Wafer), WaferBounds>? bounds = null)
     {
         bool Fail(Observation o) => o.HBin.Length > 0 && !HBinClassifier.IsGood(o.Disposition, product.IncludePartialPass);
         static (double X, double Y)? XY(DeviceKey key)
@@ -20,10 +21,12 @@ public static partial class ProductYieldService
         {
             token.ThrowIfCancellationRequested();
             var population = scope.ToArray();
-            var coordinates = scope.Key.Kind == "CP" ? population.Select(d => XY(d.Key)).Where(p => p.HasValue).Select(p => p!.Value).ToArray() : Array.Empty<(double X, double Y)>();
+            var coordinates = bounds == null && scope.Key.Kind == "CP" ? population.Select(d => XY(d.Key)).Where(p => p.HasValue).Select(p => p!.Value).ToArray() : Array.Empty<(double X, double Y)>();
             double cx = coordinates.Length == 0 ? 0 : (coordinates.Min(p => p.X) + coordinates.Max(p => p.X)) / 2;
             double cy = coordinates.Length == 0 ? 0 : (coordinates.Min(p => p.Y) + coordinates.Max(p => p.Y)) / 2;
             double radius = coordinates.Select(p => Math.Sqrt((p.X - cx) * (p.X - cx) + (p.Y - cy) * (p.Y - cy))).DefaultIfEmpty(0).Max();
+            if (scope.Key.Kind == "CP" && bounds != null && bounds.TryGetValue((scope.Key.Lot, scope.Key.Wafer), out var whole))
+                (cx, cy, radius) = (whole.X, whole.Y, whole.Radius);
             foreach (var stage in product.Flow.Where(s => s.Kind == scope.Key.Kind))
             {
                 token.ThrowIfCancellationRequested();

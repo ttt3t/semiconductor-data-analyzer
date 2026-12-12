@@ -72,6 +72,11 @@ public sealed class ScatterSeries
         Order = Order, Groups = Groups, _identityValues = _identityValues
     };
 
+    // Full SSD columns of one view have exactly the same row identities, even after filtering.
+    // Retain one order per live view. Sparse columns sort their own valid rows.
+    private sealed record SortedRows(ScatterOrder Order, string[]? Wafers, int[] Indices, ScatterGroup[] Groups);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<CsvRecord>, SortedRows> Orders = new();
+
     private readonly record struct SortKey(int SourceIndex, int Wafer, double SiteNumber, string Site,
         double SerialNumber, string Serial);
 
@@ -79,6 +84,15 @@ public sealed class ScatterSeries
         ScatterOrder order, CancellationToken token = default, IReadOnlyList<string>? waferOrder = null, bool trackChips = false)
     {
         token.ThrowIfCancellationRequested();
+        var rows = (values as TestValueColumn)?.DenseRows;
+        if (rows != null && Orders.TryGetValue(rows, out var saved) && saved.Order == order &&
+            (order != ScatterOrder.Wafer || (saved.Wafers ?? []).SequenceEqual(waferOrder ?? [])))
+        {
+            var prepared = BuildCore(values, lsl, usl, token, saved.Indices, trackChips);
+            return new ScatterSeries { Points = prepared.Points, SampleCount = prepared.SampleCount,
+                Minimum = prepared.Minimum, Maximum = prepared.Maximum, Order = order,
+                Groups = saved.Groups, _identityValues = prepared._identityValues };
+        }
         var keys = new SortKey[values.Count];
         var wafers = new Dictionary<string, int>(StringComparer.Ordinal);
         if (waferOrder != null)
@@ -86,7 +100,12 @@ public sealed class ScatterSeries
         for (int i = 0; i < values.Count; i++)
         {
             if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-            var value = values[i];
+            var value = values switch
+            {
+                TestValueColumn column => column.GetRecordAt(i),
+                IndexedTestValues selected => selected.GetRecordAt(i),
+                _ => values[i].Record
+            };
             if (!wafers.TryGetValue(value.WaferId, out int wafer))
                 wafers[value.WaferId] = wafer = wafers.Count;
             string site = string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site;
@@ -118,7 +137,11 @@ public sealed class ScatterSeries
         var indices = new int[keys.Length];
         for (int i = 0; i < keys.Length; i++) indices[i] = keys[i].SourceIndex;
         var series = BuildCore(values, lsl, usl, token, indices, trackChips);
-        if (order == ScatterOrder.SerialNumber) return series;
+        if (order == ScatterOrder.SerialNumber)
+        {
+            if (rows != null) Orders.AddOrUpdate(rows, new(order, null, indices, []));
+            return series;
+        }
         if (series.Points.Length == 0) return new ScatterSeries { Order = order };
 
         // Only one small descriptor per contiguous group; measurement points retain their compact layout.
@@ -134,8 +157,10 @@ public sealed class ScatterSeries
             start = i;
         }
         token.ThrowIfCancellationRequested();
+        var boundaries = groups.ToArray();
+        if (rows != null) Orders.AddOrUpdate(rows, new(order, waferOrder?.ToArray(), indices, boundaries));
         return new ScatterSeries { Points = series.Points, SampleCount = series.SampleCount,
-            Minimum = series.Minimum, Maximum = series.Maximum, Order = order, Groups = groups.ToArray(),
+            Minimum = series.Minimum, Maximum = series.Maximum, Order = order, Groups = boundaries,
             _identityValues = series._identityValues };
     }
 
@@ -154,7 +179,12 @@ public sealed class ScatterSeries
         {
             if ((i & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
             int sourceIndex = indices == null ? i : indices[i];
-            double value = values[sourceIndex].Value;
+            double value = values switch
+            {
+                TestValueColumn column => column.GetValueAt(sourceIndex),
+                IndexedTestValues selected => selected.GetValueAt(sourceIndex),
+                _ => values[sourceIndex].Value
+            };
             if (!double.IsFinite(value)) continue;
             points[count++] = new(i + 1, value, (lsl.HasValue && value < lsl) || (usl.HasValue && value > usl))
                 { SourceIndex = sourceIndex };

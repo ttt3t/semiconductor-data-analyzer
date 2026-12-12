@@ -15,6 +15,7 @@ public partial class ProductEditorWindow : Window
     public ProductEditorWindow(ManagedProduct? product = null)
     {
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         Product = product == null ? new() : ProductCatalogStore.Clone(product);
         if (product == null)
         {

@@ -143,7 +143,19 @@ public static partial class DatasetService
         }
         catch { rawStore?.Dispose(); throw; }
 
-        foreach (var item in items) { item.Values.Initialize(records, item.Id, item.IsStdfMeasurement); item.Errors.Clear(); }
+        var storage = AnalysisOperation.Storage;
+        var disk = storage.Enabled && records.Count > 0 && items.Count > 0
+            ? new SsdColumns(storage.Temporary("columns"), records.Count, items.Count, records[0].Measurements.RawStore) : null;
+        var stores = disk == null ? null : new HashSet<RawMeasurementStore>();
+        if (stores != null && records[0].Measurements.RawStore is { } firstStore) stores.Add(firstStore);
+        var shared = disk == null ? null : new SsdTextPool();
+        for (int index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            if (disk != null) item.Values.InitializeSsd(records, item.Id, disk, index);
+            else item.Values.Initialize(records, item.Id, item.IsStdfMeasurement);
+            item.Errors.Reset(disk != null ? records : null);
+        }
         var devices = new Dictionary<(string Wafer, int? X, int? Y, string Record), DeviceInfo>(records.Count);
         TestItemData[]? defaultItemsArray = null;
         MeasurementSchema? lastSchema = null;
@@ -157,9 +169,21 @@ public static partial class DatasetService
             {
                 AnalysisOperation.CheckCancellation();
                 if ((row & 255) == 0) ImportProgress.Report((double)row / records.Count);
+                disk?.StartRow(row);
                 var record = records[row];
                 bool rawBlank = true;
                 var measurements = record.Measurements;
+                if (disk != null)
+                {
+                    if (measurements.RawStore is { } store && stores!.Add(store)) disk.Attach(store);
+                    record.WaferId = shared!.Get(record.WaferId);
+                    record.Site = shared.Get(record.Site);
+                    record.HBin = shared.Get(record.HBin);
+                    record.SBin = shared.Get(record.SBin);
+                    record.Lot = shared.Get(record.Lot);
+                    record.Product = shared.Get(record.Product);
+                    record.Program = shared.Get(record.Program);
+                }
                 if (measurements.Count > 0)
                 {
                     var recordSchema = measurements.Schema!;
@@ -215,7 +239,7 @@ public static partial class DatasetService
                             if (TryValue(raw, out double value))
                                 item.Values.SetRow(row, value);
                             else if (!raw.SequenceEqual(StdfParser.NotApplicableValue))
-                                item.Errors.Add(record);
+                                item.Errors.AddRow(row, record);
                         }
                     }
                 }
@@ -240,7 +264,8 @@ public static partial class DatasetService
             if (rowBuffer != null) ArrayPool<byte>.Shared.Return(rowBuffer);
         }
 
-        foreach (var item in items) item.Values.Complete();
+        disk?.Finish();
+        foreach (var item in items) { item.Values.Complete(); item.Errors.Complete(); }
         return new CsvParseResult { Items = items, Records = records, Devices = devices.Values.ToList() };
     }
 
@@ -273,6 +298,7 @@ public static partial class DatasetService
         var result = existing;
         var identityWarnings = new List<string>();
         if (existing?.MissingUuidCount > 0) identityWarnings.Add(existing.RetestIdentityNotice);
+        using var cacheBatch = new SsdStorage.CacheBatch(AnalysisOperation.Storage);
         using var tarBatch = new TarImportBatch(sources);
         for (int i = 0; i < sources.Count; i++)
         {
@@ -283,8 +309,9 @@ public static partial class DatasetService
                 using var fileProgress = ImportProgress.Stage(readEnd * consumed / total,
                     i + 1 == sources.Count ? readEnd : readEnd * (consumed + weights[i]) / total, $"文件 {i + 1}/{sources.Count}");
                 CsvParseResult incoming;
-                using (ImportProgress.Stage(0, .96, "")) incoming = ParseSource(source, config, tarBatch);
-                if (selectedRows != null)
+                using (ImportProgress.Stage(0, .96, "")) incoming = ParseSource(source, config, tarBatch,
+                    selectedRows?[source.RegistrationId!]);
+                if (selectedRows != null && !incoming.ProjectedRows)
                 {
                     // Use the original file positions before merge assigns new record IDs and display serials.
                     var positions = selectedRows[source.RegistrationId!];
@@ -585,7 +612,7 @@ public static partial class DatasetService
         return merged;
     }
 
-    private static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch)
+    private static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch, int[]? positions)
     {
         var layout = source.ConfigText.Length > 0 ? ConfigLoader.Parse(source.ConfigText) : config;
         if (source.ConfigText.Length > 0)
@@ -597,7 +624,7 @@ public static partial class DatasetService
                 RetestIdentityService.IncludeProductTokens(layout, config);
             else { layout.MissingTokens = config.MissingTokens; layout.NotApplicableTokens = config.NotApplicableTokens; }
         }
-        var data = DataFileService.ParseSource(source, layout, tarBatch);
+        var data = DataFileService.ParseSource(source, layout, tarBatch, positions);
         if (source.RegistrationId != null && config.TestMode == TestAnalysisMode.FT)
             data.RetestIdentitySignature = RetestIdentityService.Signature(config);
         if (source.WaferOverride is { Length: > 0 } && data.Devices.Select(d => d.WaferId).Distinct().Skip(1).Any())

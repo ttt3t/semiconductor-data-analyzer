@@ -228,6 +228,48 @@ public partial class MainWindow : Window
         WindowMessages.Current.Add(MessageKind.Errors, "配置加载失败", configError);
     }
 
+    private void Workspace_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isBusy || e.IsRepeat) return;
+        Button? action = (Keyboard.Modifiers, e.Key) switch
+        {
+            (ModifierKeys.Control, Key.O) => OpenDataButton,
+            (ModifierKeys.Control | ModifierKeys.Shift, Key.O) => ImportDataButton,
+            (ModifierKeys.Control, Key.OemComma) => SettingsButton,
+            _ => null
+        };
+        if (action?.IsEnabled == true)
+        {
+            e.Handled = true;
+            action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
+        {
+            var column = DgTestItems.Columns.First(c => c.SortMemberPath == "DisplayName");
+            var search = FilterBox(column)!;
+            if (search.IsEnabled && _windowPreferences.ShowColumnFilters && column.Visibility == Visibility.Visible)
+            {
+                DgTestItems.ScrollIntoView(null, column);
+                search.BringIntoView();
+                search.Focus();
+                search.SelectAll();
+            }
+            else TxtStatus.Text = "请先显示 Test Item 列和表头筛选框，并清除此列的右键筛选。";
+            e.Handled = true;
+        }
+    }
+
+    private void Management_Click(object sender, RoutedEventArgs e)
+    {
+        var management = Application.Current.Windows.OfType<ProductManagementWindow>().FirstOrDefault();
+        if (management == null) new ProductManagementWindow().Show();
+        else
+        {
+            if (management.WindowState == WindowState.Minimized) management.WindowState = WindowState.Normal;
+            management.Activate();
+        }
+    }
+
     private void BtnAbout_Click(object sender, RoutedEventArgs e)
         => IndependentWindow.Show(new AboutWindow());
 
@@ -345,7 +387,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.8 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.9 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -355,7 +397,7 @@ public partial class MainWindow : Window
         if (_config.PreferGoodRetest) { _retestMode = RetestMode.Last; LstRetestMode.SelectedIndex = (int)RetestMode.Last; }
         LstRetestMode.IsEnabled = !_config.PreferGoodRetest;
         LstRetestMode.ToolTip = _config.PreferGoodRetest ? "良品优先已启用；在设置中取消后可选择首测或全部记录作对照。" : "默认按最新复测；可选择其他口径作对照。";
-        TxtBottomInfo.Text = $"TestItemRows={string.Join(",", CsvText.NameRows(_config))}  DataStartRow={_config.DataStartRow}  StartCol={_config.TestItemStartColumn}";
+        TxtBottomInfo.Text = $"测项名称行 {string.Join(",", CsvText.NameRows(_config))}   ·   数据起始行 {_config.DataStartRow}   ·   测项起始列 {_config.TestItemStartColumn}";
         CmbBinMode.SelectedIndex = _config.BinMode.ToUpperInvariant() switch
         {
             "SPEC" or "SPECZONE" => 1,
@@ -873,6 +915,18 @@ public partial class MainWindow : Window
             view.Filter = HasColumnFilters() ? o => o is TestItemSummary s && MatchesColumnFilters(s) : null;
         }
 
+        int filterCount = _columnValueFilters.Count + _columnFilters.Values.Count(c => c.IsSearchActive);
+        ClearColumnsButton.Visibility = filterCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearColumnsButton.Content = $"清除列筛选 ({filterCount})";
+        int visible = DgTestItems.Items.Count;
+        TxtVisibleRows.Text = filterCount == 0 ? $"{visible:N0} 行" : $"{visible:N0} / {_summaries.Count:N0} 行";
+        EmptyTable.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool loaded = _data.Records.Count > 0 || _data.Items.Count > 0;
+        EmptyOpenButton.Visibility = loaded ? Visibility.Collapsed : Visibility.Visible;
+        EmptyTableTitle.Text = !loaded ? "打开测试数据" : filterCount > 0 ? "没有符合列筛选的测试项" : "当前范围没有测试项";
+        EmptyTableHint.Text = !loaded ? "支持 CSV、STDF、Excel 和压缩包，可多选文件" : filterCount > 0
+            ? "修改表头条件，或点击上方的“清除列筛选”" : "请检查复测口径、样品筛选和解析设置";
+
         TestItemSummary? match = null;
         int matchScore = -1;
         if (!string.IsNullOrEmpty(keepName) && view != null)
@@ -1091,6 +1145,9 @@ public partial class MainWindow : Window
         _detailVersion++;
         _detailCancellation?.Cancel();
         _detailTimer.Stop();
+        // Queue a cached selection at background priority as soon as pending input drains.
+        // Scroll activity and version cancellation still suppress superseded chart work.
+        _detailTimer.Interval = _currentItem?.Values.OnSsd == true ? TimeSpan.Zero : TimeSpan.FromMilliseconds(35);
         if (!_closing && !_isBusy && _detailPending && !DgTestItems.IsScrollActive) _detailTimer.Start();
     }
 
@@ -1156,6 +1213,7 @@ public partial class MainWindow : Window
             // One worker at a time prevents obsolete requests competing with the newest selection.
             await _detailGate.WaitAsync(cancellation.Token);
             entered = true;
+            using var lease = request.Item.Values.OnSsd ? new DatasetLease(_runLookup.Stores) : null;
             var cache = _detailCache;
             var (result, overlays) = await Task.Run(() =>
             {
@@ -1194,6 +1252,18 @@ public partial class MainWindow : Window
             _detailPending = false;
             if (request.HistogramRangeScale != _histogramRangeScale ||
                 request.HistogramCenterOffset != _histogramCenterOffset) ScheduleDetail();
+            else if (request.Item.Values.OnSsd && DgTestItems.SelectedIndex >= 0)
+            {
+                int selected = DgTestItems.SelectedIndex;
+                var neighbours = new[] { selected + 1, selected - 1 }
+                    .Where(i => i >= 0 && i < DgTestItems.Items.Count)
+                    .Select(i => (DgTestItems.Items[i] as TestItemSummary)?.Data.Values)
+                    .OfType<TestValueColumn>().Where(v => v != request.Item.Values).Distinct().ToArray();
+                await Task.Run(() =>
+                {
+                    foreach (var column in neighbours) column.Prefetch(cancellation.Token);
+                }, cancellation.Token);
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1440,8 +1510,9 @@ public partial class MainWindow : Window
         ShowBinMap("HBIN", false);
     }
 
-    private void BtnPfMap_Click(object sender, RoutedEventArgs e)
+    private async void BtnPfMap_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy) return;
         if (_currentItem == null)
         {
             MessageBox.Show("请先选择一个测试项", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -1450,7 +1521,22 @@ public partial class MainWindow : Window
 
         string? site = _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite;
         var mapItem = ActiveData.Items.FirstOrDefault(i => i.Id == _currentItem.Id) ?? _currentItem;
-        var pages = MapDataService.PfPages(ActiveData, mapItem, site, _config);
+        List<WaferMapPage> pages = [];
+        if (mapItem.Values.OnSsd)
+        {
+            try
+            {
+                await RunBusyAsync(async () =>
+                {
+                    var snapshot = ActiveData;
+                    pages = await Task.Run(() => MapDataService.PfPages(snapshot, mapItem, site, _config));
+                    AnalysisOperation.CheckCancellation();
+                });
+            }
+            catch (OperationCanceledException) { return; }
+            catch (IOException ex) { MessageBox.Show(ex.Message, "P/F Map 读取失败"); return; }
+        }
+        else pages = MapDataService.PfPages(ActiveData, mapItem, site, _config);
         if (pages.All(p => p.Dies.Count == 0))
         {
             MessageBox.Show("当前测试项没有有效的 X/Y 坐标", "提示", MessageBoxButton.OK, MessageBoxImage.Information);

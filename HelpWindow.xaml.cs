@@ -10,6 +10,7 @@ public partial class HelpWindow : Window
     public HelpWindow()
     {
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         try
         {
             var parsed = MarkdownDocumentService.Render(MarkdownDocumentService.LoadUserGuide());

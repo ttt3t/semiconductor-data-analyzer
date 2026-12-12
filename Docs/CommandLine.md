@@ -1,13 +1,17 @@
 # Git Bash 命令行
 
-从 V2.1.8 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.8 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.8) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 V2.1.9 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.9 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.9) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.8 CLI，可通过 `--help` 查看命令。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.9 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 "$CLI" --help
 ```
+
+## 本机读取模式
+
+CLI 启动时会读取当前用户在桌面端保存的模式、目录和工作预算。未设置时沿用原有模式。可以在数据管理左下角或分析器“设置 → 数据缓存设置”中选择 SSD 缓存。现有命令与参数保持不变，每个 CLI 进程独立管理数值块。导入或计算后，已保存的缓存合计超过 2 GB 时按写入时间从旧到新清理。Test Item 主列表的统计结果仅在内存中保存。即使命中缓存也需要能读取原始文件。缓存包含真实测试数据，按本机权限管理，勿将其作为登记源或随产品配置分发。
 
 ## 找到产品和测试步骤
 

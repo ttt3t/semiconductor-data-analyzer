@@ -275,7 +275,7 @@ public static class IntegratedCsvService
     public static CsvParseResult Load(string path)
         => LoadCore(path, null);
 
-    internal static CsvParseResult LoadCore(string path, AnalyzerConfig? yieldConfig)
+    internal static CsvParseResult LoadCore(string path, AnalyzerConfig? yieldConfig, Action<CsvRecord>? yieldRow = null)
     {
         using var file = SourceFileReader.Open(path);
         var stamp = new SourceFileStamp(file);
@@ -330,7 +330,7 @@ public static class IntegratedCsvService
         var records = new List<CsvRecord>();
         var schema = new MeasurementSchema(items.Select(i => i.Id));
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        var projection = yieldConfig != null ? new YieldReadProjection(items, yieldConfig) : null;
+        var projection = yieldConfig != null ? new YieldReadProjection(items, yieldConfig, yieldRow) : null;
         var rawStore = projection != null ? null : new RawMeasurementStore();
         var measurements = new string?[items.Count];
         try
@@ -339,7 +339,7 @@ public static class IntegratedCsvService
             while (ReadFields() is { } row)
             {
                 AnalysisOperation.CheckCancellation();
-                if ((records.Count & 255) == 0) ImportProgress.Report((double)file.Position / Math.Max(1, file.Length));
+                if ((ids.Count & 255) == 0) ImportProgress.Report((double)file.Position / Math.Max(1, file.Length));
                 if (row.Length != header.Length || string.IsNullOrWhiteSpace(row[0]) || string.IsNullOrEmpty(row[1]) || !ids.Add(row[1]) ||
                     row[9].Length != items.Count || row[9].Any(c => c != '0' && c != '1') ||
                     sourceSerial && (row[14] is not ("0" or "1") || row[14] == "0" && row[13].Length > 0) ||
@@ -363,7 +363,7 @@ public static class IntegratedCsvService
                 }
                 if (projection != null) projection.Capture(record, measurements);
                 else record.Measurements = rawStore!.Append(schema, measurements);
-                records.Add(record);
+                if (yieldRow == null) records.Add(record);
             }
             stamp.Validate(file);
             rawStore?.Seal();

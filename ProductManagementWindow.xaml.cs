@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using SemiconductorCsvAnalyzer.Models;
@@ -69,6 +70,7 @@ public partial class ProductManagementWindow : Window
         string? id = select ?? _product?.Id;
         _refreshing = true;
         var rows = _store.Catalog.Products.Where(p => p.Name.Contains(TxtProductSearch.Text, StringComparison.OrdinalIgnoreCase)).ToList();
+        LibraryCount.Text = $"产品库  {rows.Count} / {_store.Catalog.Products.Count}";
         ProductList.ItemsSource = rows;
         ProductList.SelectedItem = rows.FirstOrDefault(p => p.Id == id) ?? rows.FirstOrDefault();
         _refreshing = false;
@@ -87,7 +89,17 @@ public partial class ProductManagementWindow : Window
             _sourceCheck?.Cancel();
             if (product != null) _ = RefreshSourceStatusAsync(product);
         }
-        TxtProductName.Text = product?.Name ?? "欢迎使用产品数据管理";
+        LibraryEmpty.Visibility = product == null ? Visibility.Visible : Visibility.Collapsed;
+        ProductWorkspace.Visibility = product == null ? Visibility.Collapsed : Visibility.Visible;
+        if (product == null)
+        {
+            bool searching = TxtProductSearch.Text.Length > 0;
+            LibraryEmptyTitle.Text = searching ? "没有匹配的产品" : "创建第一个产品";
+            LibraryEmptyHint.Text = searching ? "请修改搜索词或显示所有产品" : "设置测试流程并登记数据后，即可查看良率和分类趋势。";
+            EmptyCreate.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+            ResetSearch.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
+        }
+        TxtProductName.Text = product?.Name ?? "产品数据管理";
         TxtProductInfo.Text = product?.FlowDescription ?? "";
         ProductActions.IsEnabled = product != null && !_busy;
         DgFlow.ItemsSource = product?.Flow;
@@ -124,6 +136,10 @@ public partial class ProductManagementWindow : Window
         }
         Metric("CP", TxtCpYield, TxtCpCount); Metric("FT", TxtFtYield, TxtFtCount);
         bool cp = product == null || product.Flow.Any(s => s.Kind == "CP"), ft = product == null || product.Flow.Any(s => s.Kind == "FT");
+        CpMode.IsEnabled = cp;
+        FtMode.IsEnabled = ft;
+        if (!cp && ft) FtMode.IsChecked = true;
+        if (cp && !ft) CpMode.IsChecked = true;
         CpMetricCard.Visibility = cp ? Visibility.Visible : Visibility.Collapsed; FtMetricCard.Visibility = ft ? Visibility.Visible : Visibility.Collapsed;
         MetricGrid.Columns = 2 + (cp ? 1 : 0) + (ft ? 1 : 0);
         TxtLots.Text = $"{rows.Select(r => r.Lot).Distinct().Count()} / {rows.Where(r => r.Kind == "CP").Select(r => (r.Lot, r.Wafer)).Distinct().Count()}";
@@ -283,6 +299,24 @@ public partial class ProductManagementWindow : Window
         YieldPeriodColumn.Visibility = CategoryPeriodColumn.Visibility = TxtPeriodNote.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
         _yieldFilters?.Clear(); _categoryFilters?.Clear(); RefreshDetails();
     }
+    private void Workspace_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F || Keyboard.Modifiers != ModifierKeys.Control) return;
+        TxtProductSearch.Focus();
+        TxtProductSearch.SelectAll();
+        e.Handled = true;
+    }
+
+    private void ClearInput_Click(object sender, RoutedEventArgs e)
+    {
+        var input = (TextBox)((Button)sender).Tag;
+        input.Clear();
+        input.Focus();
+    }
+
+    private void ClearYieldColumns_Click(object sender, RoutedEventArgs e) => _yieldFilters.Clear();
+    private void ClearFileColumns_Click(object sender, RoutedEventArgs e) => _fileFilters.Clear();
+
     private void ProductSearch_Changed(object sender, TextChangedEventArgs e) { if (_store != null) RefreshProducts(); }
     private void Product_Changed(object sender, SelectionChangedEventArgs e) { if (!_refreshing) SelectProduct(ProductList.SelectedItem as ManagedProduct); }
     private void Filter_Changed(object sender, TextChangedEventArgs e) { if (_filterTimer != null && !_closed) { _filterTimer.Stop(); _filterTimer.Start(); } }
@@ -525,6 +559,8 @@ public partial class ProductManagementWindow : Window
         return await CalculateAsync(product.Id);
     }
 
+    private void Storage_Click(object sender, RoutedEventArgs e) => new StorageSettingsWindow { Owner = this }.ShowDialog();
+
     private async void Temperature_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _product == null) return;
@@ -532,6 +568,7 @@ public partial class ProductManagementWindow : Window
         { TxtStatus.Text = "跨温导出需要同一产品至少有两个 CP 或两个 FT 测试步骤。"; return; }
         var dialog = new TemperatureWindow(_product, TxtFilter.Text.Trim()) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.OpenRequest is not { } request) return;
+        using var scan = request.Scan;
         var analyzer = new MainWindow();
         analyzer.Show();
         try
@@ -568,7 +605,7 @@ public partial class ProductManagementWindow : Window
     {
         if (_product == null || _busy) return;
         RefreshTab(YieldTrendTab);
-        if (YieldTrend.SelectedData.Labels.Length == 0) return;
+        if (YieldTrend.SelectedData.Labels.Length == 0) { TxtStatus.Text = "当前范围没有可导出的良率趋势，请检查筛选条件和测试类型。"; return; }
         if (YieldTrend.SelectedData.Series.Count == 0) { TxtStatus.Text = "请至少勾选一个测试步骤后再导出趋势图。"; return; }
         var file = new SaveFileDialog { Filter = "PNG 图片|*.png", FileName = SafeName(_product.Name) + "-良率趋势.png" };
         if (file.ShowDialog() != true) return;

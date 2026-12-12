@@ -57,6 +57,7 @@ public partial class SettingsWindow : Window
         _exportText = exportText;
         _savedPreferences = (preferences ?? _uiPreferences.Value).Clone();
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         if (productDefaults)
         {
             Title = "产品默认解析配置";
@@ -316,6 +317,15 @@ public partial class SettingsWindow : Window
         }));
     }
 
+    private async void SaveSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (HasChanges() && !await SaveChangesAsync()) return;
+        _allowClose = true;
+        Close();
+    }
+
+    private void Storage_Click(object sender, RoutedEventArgs e) => new StorageSettingsWindow { Owner = this }.ShowDialog();
+
     private MessageBoxResult ConfirmSave()
     {
         MessageBoxResult answer = MessageBoxResult.Cancel;
@@ -386,7 +396,7 @@ public partial class SettingsWindow : Window
     private void SetApplying(bool busy)
     {
         _applying = busy;
-        SettingsTabs.IsEnabled = ConfigActions.IsEnabled = !busy;
+        SaveSettingsButton.IsEnabled = SettingsTabs.IsEnabled = ConfigActions.IsEnabled = !busy;
         if (busy) TxtStatus.Text = "处理中…";
     }
 }

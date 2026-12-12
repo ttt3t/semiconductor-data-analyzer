@@ -1,16 +1,17 @@
 <Window x:Class="SemiconductorCsvAnalyzer.BinStatisticsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BIN Table" Width="1200" Height="760" MinWidth="900" MinHeight="600" WindowStartupLocation="CenterOwner">
+        Title="BIN Table" Width="1200" Height="760" MinWidth="900" MinHeight="600" FontFamily="Microsoft YaHei UI" FontSize="12" Foreground="{DynamicResource TextPrimary}" Background="{DynamicResource WorkspaceBackground}" WindowStartupLocation="CenterOwner">
+    <Window.Resources><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></Window.Resources>
     <DockPanel Margin="12">
         <StackPanel DockPanel.Dock="Top">
             <DockPanel Margin="0,0,0,10">
-                <Button Content="复制全部（4 个表）" Click="BtnCopyAll_Click" DockPanel.Dock="Right" Padding="10,4"/>
+                <Button Content="复制全部（4 个表）" Click="BtnCopyAll_Click" Style="{StaticResource CompactAction}" DockPanel.Dock="Right" Padding="10,4"/>
                 <TextBlock x:Name="TxtCopyStatus" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="DimGray" Margin="10,0"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="复测模式：" VerticalAlignment="Center"/>
-                    <RadioButton x:Name="FirstMode" Content="只保留首测" Checked="Mode_Changed" Margin="8,0,24,0"/>
-                    <RadioButton x:Name="LastMode" Content="复测覆盖首测" IsChecked="True" Checked="Mode_Changed"/>
+                    <TextBlock Text="复测口径" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <RadioButton Style="{StaticResource ModeOption}" x:Name="FirstMode" Content="只保留首测" Checked="Mode_Changed" Margin="0,0,4,0"/>
+                    <RadioButton Style="{StaticResource ModeOption}" x:Name="LastMode" Content="复测覆盖首测" IsChecked="True" Checked="Mode_Changed"/>
                 </StackPanel>
             </DockPanel>
             <TextBlock x:Name="TxtInfo" Margin="0,0,0,12" TextWrapping="Wrap"/>
@@ -18,7 +19,7 @@
         
         <Grid>
             <Grid.Resources>
-                <Style TargetType="DataGrid">
+                <Style TargetType="DataGrid" BasedOn="{StaticResource WorkspaceGrid}">
                     <Setter Property="AutoGenerateColumns" Value="False"/>
                     <Setter Property="IsReadOnly" Value="True"/>
                     <Setter Property="CanUserAddRows" Value="False"/>

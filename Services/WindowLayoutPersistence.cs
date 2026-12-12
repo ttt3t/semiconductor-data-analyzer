@@ -33,22 +33,24 @@ public sealed class WindowLayoutPersistence
         { Interval = TimeSpan.FromMilliseconds(600) };
         _timer.Tick += (_, _) => { _timer.Stop(); Save(); };
 
-        if (_saved != null)
-        {
-            var area = SystemParameters.WorkArea;
-            if (Positive(_saved.Width))
-                window.Width = Math.Clamp(_saved.Width, Math.Max(200, window.MinWidth),
-                    Math.Max(Math.Max(200, window.MinWidth), area.Width));
-            if (Positive(_saved.Height))
-                window.Height = Math.Clamp(_saved.Height, Math.Max(150, window.MinHeight),
-                    Math.Max(Math.Max(150, window.MinHeight), area.Height));
-            if (_saved.Maximized) window.WindowState = WindowState.Maximized;
-        }
+        FitToWorkArea(window, _saved);
+        if (_saved?.Maximized == true) window.WindowState = WindowState.Maximized;
         _maximized = window.WindowState == WindowState.Maximized;
         window.Loaded += OnLoaded;
         window.SizeChanged += OnSizeChanged;
         window.StateChanged += OnStateChanged;
         window.Closed += OnClosed;
+    }
+
+    // Fit both first launch and a restored layout without limiting later resizing on a larger monitor.
+    internal static void FitToWorkArea(Window window, WindowLayout? saved = null)
+    {
+        var area = SystemParameters.WorkArea;
+        double width = saved != null && Positive(saved.Width) ? saved.Width : window.Width;
+        double height = saved != null && Positive(saved.Height) ? saved.Height : window.Height;
+        double minWidth = Math.Max(200, window.MinWidth), minHeight = Math.Max(150, window.MinHeight);
+        if (Positive(width)) window.Width = Math.Clamp(width, minWidth, Math.Max(minWidth, area.Width));
+        if (Positive(height)) window.Height = Math.Clamp(height, minHeight, Math.Max(minHeight, area.Height));
     }
 
     public void TrackTable(string key, DataGrid grid)

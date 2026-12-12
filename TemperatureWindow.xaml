@@ -4,34 +4,37 @@
         Title="跨温芯片导出" Width="935" Height="714" MinWidth="740" MinHeight="555"
         WindowStartupLocation="CenterOwner" Background="#F5F7FB" FontFamily="Microsoft YaHei UI" FontSize="12">
     <Window.Resources>
-        <Style TargetType="Button">
-            <Setter Property="Padding" Value="13,6"/><Setter Property="Margin" Value="5,0,0,0"/>
-            <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#CBD5E1"/>
-        </Style>
-        <Style TargetType="ComboBox"><Setter Property="Height" Value="29"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
-        <Style TargetType="DataGrid">
-            <Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="HeadersVisibility" Value="Column"/>
-            <Setter Property="IsReadOnly" Value="True"/><Setter Property="CanUserAddRows" Value="False"/>
-            <Setter Property="RowHeight" Value="30"/><Setter Property="ColumnHeaderHeight" Value="34"/>
-            <Setter Property="BorderBrush" Value="#D9E2EE"/><Setter Property="Background" Value="White"/>
-            <Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HorizontalGridLinesBrush" Value="#E5EAF0"/>
-            <Setter Property="AlternatingRowBackground" Value="#F7FAFE"/><Setter Property="EnableColumnVirtualization" Value="True"/>
-            <Setter Property="CanUserReorderColumns" Value="False"/><Setter Property="SelectionMode" Value="Single"/>
-        </Style>
-        <DataTemplate x:Key="PickGroup">
-            <CheckBox IsChecked="{Binding Picked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Click="Pick_Click"
-                      HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="导出此组合"/>
-        </DataTemplate>
-        <Style x:Key="Verdict" TargetType="TextBlock">
-            <Setter Property="TextAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Background" Value="#E2E8F0"/><Setter Property="Foreground" Value="#475569"/>
-            <Setter Property="Padding" Value="0,4"/>
-            <Style.Triggers>
-                <Trigger Property="Text" Value="Pass"><Setter Property="Foreground" Value="#116B4B"/><Setter Property="Background" Value="#DCFCE7"/></Trigger>
-                <Trigger Property="Text" Value="Fail"><Setter Property="Foreground" Value="#B42318"/><Setter Property="Background" Value="#FEE4E2"/></Trigger>
-                <Trigger Property="Text" Value="无 HBIN"><Setter Property="Foreground" Value="#92400E"/><Setter Property="Background" Value="#FEF3C7"/></Trigger>
-            </Style.Triggers>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></ResourceDictionary.MergedDictionaries>
+            <Style TargetType="Button" BasedOn="{StaticResource CompactAction}">
+                <Setter Property="Padding" Value="13,6"/><Setter Property="Margin" Value="5,0,0,0"/>
+                <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#CBD5E1"/>
+            </Style>
+            <Style TargetType="ComboBox"><Setter Property="Height" Value="29"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+            <Style TargetType="DataGrid" BasedOn="{StaticResource WorkspaceGrid}">
+                <Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="HeadersVisibility" Value="Column"/>
+                <Setter Property="IsReadOnly" Value="True"/><Setter Property="CanUserAddRows" Value="False"/>
+                <Setter Property="RowHeight" Value="30"/><Setter Property="ColumnHeaderHeight" Value="34"/>
+                <Setter Property="BorderBrush" Value="#D9E2EE"/><Setter Property="Background" Value="White"/>
+                <Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HorizontalGridLinesBrush" Value="#E5EAF0"/>
+                <Setter Property="AlternatingRowBackground" Value="#F7FAFE"/><Setter Property="EnableColumnVirtualization" Value="True"/>
+                <Setter Property="CanUserReorderColumns" Value="False"/><Setter Property="SelectionMode" Value="Single"/>
+            </Style>
+            <DataTemplate x:Key="PickGroup">
+                <CheckBox IsChecked="{Binding Picked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Click="Pick_Click"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="导出此组合"/>
+            </DataTemplate>
+            <Style x:Key="Verdict" TargetType="TextBlock">
+                <Setter Property="TextAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Background" Value="#E2E8F0"/><Setter Property="Foreground" Value="#475569"/>
+                <Setter Property="Padding" Value="0,4"/>
+                <Style.Triggers>
+                    <Trigger Property="Text" Value="Pass"><Setter Property="Foreground" Value="#116B4B"/><Setter Property="Background" Value="#DCFCE7"/></Trigger>
+                    <Trigger Property="Text" Value="Fail"><Setter Property="Foreground" Value="#B42318"/><Setter Property="Background" Value="#FEE4E2"/></Trigger>
+                    <Trigger Property="Text" Value="无 HBIN"><Setter Property="Foreground" Value="#92400E"/><Setter Property="Background" Value="#FEF3C7"/></Trigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
     </Window.Resources>
     <DockPanel Margin="16">
         <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
@@ -50,7 +53,7 @@
                 <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" Foreground="#152B46" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
             <WrapPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,8">
-                <ComboBox x:Name="Kind" Width="72" SelectionChanged="Kind_Changed"/>
+                <ComboBox x:Name="Kind" AutomationProperties.Name="测试类型" Width="72" SelectionChanged="Kind_Changed"/>
                 <TextBlock Text="批次" VerticalAlignment="Center" Margin="14,0,6,0"/>
                 <ComboBox x:Name="Lot" Width="190" SelectionChanged="Scope_Changed"/>
                 <TextBlock Text="晶圆" VerticalAlignment="Center" Margin="14,0,6,0"/>
@@ -60,23 +63,23 @@
             </WrapPanel>
             <TextBlock Grid.Row="2" x:Name="Warning" TextWrapping="Wrap" MaxHeight="38" Foreground="#9A5207"
                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="0,0,0,4"/>
-            <DataGrid Grid.Row="3" x:Name="Patterns" FrozenColumnCount="2" SelectionChanged="Patterns_Changed"/>
+            <DataGrid Grid.Row="3" x:Name="Patterns" AutomationProperties.Name="可勾选的跨温组合" FrozenColumnCount="2" SelectionChanged="Patterns_Changed"/>
             <DockPanel Grid.Row="4" Margin="0,10,0,8">
                 <TextBlock DockPanel.Dock="Right" Text="各温度显示 HBIN / SBIN" VerticalAlignment="Center" Foreground="#64748B"/>
                 <TextBlock Text="清单预览" DockPanel.Dock="Left" Margin="0,0,10,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <ComboBox x:Name="PreviewGroup" Width="182" HorizontalAlignment="Left" DisplayMemberPath="Label" SelectionChanged="Preview_Changed"/>
             </DockPanel>
-            <DataGrid Grid.Row="5" x:Name="Chips" FrozenColumnCount="2"/>
+            <DataGrid Grid.Row="5" x:Name="Chips" AutomationProperties.Name="芯片预览" FrozenColumnCount="2"/>
             <DockPanel Grid.Row="6" Margin="0,14,0,0">
-                <Button x:Name="ExportButton" DockPanel.Dock="Right" Content="导出…" Click="Export_Click" Background="#1D5FBA" Foreground="White" MinWidth="88"/>
+                <Button x:Name="ExportButton" DockPanel.Dock="Right" Content="导出…" Click="Export_Click" Style="{StaticResource PrimaryButton}" MinWidth="88"/>
                 <Button x:Name="OpenButton" DockPanel.Dock="Right" Content="在分析器中打开" Click="Open_Click" Margin="10,0,5,0"/>
-                <ComboBox x:Name="Mode" DockPanel.Dock="Left" Width="145" SelectionChanged="Output_Changed">
+                <ComboBox x:Name="Mode" AutomationProperties.Name="导出内容" DockPanel.Dock="Left" Width="145" SelectionChanged="Output_Changed">
                     <ComboBoxItem Content="芯片清单"/>
                     <ComboBoxItem Content="完整测试数据"/>
                     <ComboBoxItem Content="指定温度数据"/>
                 </ComboBox>
                 <TextBlock x:Name="StepLabel" DockPanel.Dock="Left" Text="分析器温度" VerticalAlignment="Center" Margin="14,0,6,0"/>
-                <ComboBox x:Name="Step" DisplayMemberPath="Label" SelectionChanged="Output_Changed"/>
+                <ComboBox x:Name="Step" AutomationProperties.Name="输出温度步骤" DisplayMemberPath="Label" SelectionChanged="Output_Changed"/>
             </DockPanel>
         </Grid>
     </DockPanel>

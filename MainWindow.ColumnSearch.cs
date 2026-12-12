@@ -37,6 +37,21 @@ public partial class MainWindow
         UpdateValueFilterHeaders();
     }
 
+    private void ClearColumns_Click(object sender, RoutedEventArgs e)
+    {
+        CloseValueFilter();
+        _filterTimer.Stop();
+        _columnValueFilters.Clear();
+        foreach (var column in DgTestItems.Columns)
+        {
+            if (FilterBox(column) is not { Tag: string key } box) continue;
+            ColumnSearch(key).Enable(false);
+            box.Clear();
+        }
+        UpdateValueFilterHeaders();
+        ApplySearchFilter(_currentItem?.DisplayName, _currentSite, _currentWafer);
+    }
+
     private void ColumnFilter_Changed(object sender, TextChangedEventArgs e)
     {
         if (sender is not TextBox { Tag: string key } box) return;

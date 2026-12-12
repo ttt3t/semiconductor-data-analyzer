@@ -18,7 +18,7 @@ public static class StdfParser
         => ParseCore(path, config, progress, cancellationToken, mode, false);
 
     internal static CsvParseResult ParseCore(string path, AnalyzerConfig config, Action<string>? progress,
-        CancellationToken cancellationToken, StdfImportMode mode, bool yieldOnly)
+        CancellationToken cancellationToken, StdfImportMode mode, bool yieldOnly, Action<CsvRecord>? yieldRow = null)
     {
         if (!cancellationToken.CanBeCanceled) cancellationToken = AnalysisOperation.Token;
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
@@ -36,7 +36,7 @@ public static class StdfParser
         cancellationToken.ThrowIfCancellationRequested();
         progress?.Invoke("正在读取 STDF 芯片与测量值…");
         stamp.Validate(file);
-        var projection = yieldOnly ? new YieldReadProjection(catalog.Items, config) : null;
+        var projection = yieldOnly ? new YieldReadProjection(catalog.Items, config, yieldRow) : null;
         var store = yieldOnly ? null : new RawMeasurementStore();
         try
         {
@@ -45,9 +45,9 @@ public static class StdfParser
                 pass.Read(file);
             stamp.Validate(file);
             store?.Seal();
-            if (pass.Records.Count == 0 && catalog.Items.Count == 0)
+            if (pass.Records.Count + pass.Emitted == 0 && catalog.Items.Count == 0)
                 throw new InvalidDataException("STDF 没有可恢复的芯片记录或测项定义。\n" + string.Join("\n", catalog.Warnings.Messages));
-            if (pass.Records.Count == 0) catalog.Warnings.Add("definitions-only", "只恢复了测项定义，没有可读芯片记录，暂无可统计的芯片数据。");
+            if (pass.Records.Count + pass.Emitted == 0) catalog.Warnings.Add("definitions-only", "只恢复了测项定义，没有可读芯片记录，暂无可统计的芯片数据。");
             var orderedRecords = new List<CsvRecord>(pass.Records.Count);
             bool inOrder = true;
             for (int i = 1; i < pass.Records.Count; i++)
@@ -340,6 +340,7 @@ public static class StdfParser
         private bool _mir, _mrr;
         private bool Discovering => _store == null && _projection == null;
         public readonly List<(long Order, CsvRecord Record)> Records = new();
+        public int Emitted { get; private set; }
 
         public Pass(Catalog catalog, AnalyzerConfig config, string fileName, RawMeasurementStore? store, CancellationToken token,
             YieldReadProjection? projection = null)
@@ -370,7 +371,7 @@ public static class StdfParser
         public void Read(FileStream file)
         {
             using var reader = new StdfReader(file, Discovering ? _catalog.Warnings : null);
-            int progressRecords = 0;
+            int progressRecords = 0, nextBatch = 2048;
             while (reader.Next())
             {
                 _token.ThrowIfCancellationRequested();
@@ -409,6 +410,18 @@ public static class StdfParser
                     string message = $"记录 {reader.Type}/{reader.Subtype}（截至字节 {reader.Offset}）异常，已略过不可读部分：{ex.Message}";
                     if (Discovering) _catalog.Warnings.Add(key, message);
                     else _catalog.Warnings.AddOnce(key, message);
+                }
+                if (_projection?.Streaming == true && Records.Count >= nextBatch)
+                {
+                    // Emit only the completed PIR prefix. Other sites may still finish earlier chips.
+                    long pending = _parts.Count == 0 ? _order : _parts.Values.Min(p => p.Order);
+                    Records.Sort((a, b) => a.Order.CompareTo(b.Order));
+                    int completed = 0;
+                    while (completed < Records.Count && Records[completed].Order < pending)
+                        _projection.Emit(Records[completed++].Record);
+                    Emitted += completed;
+                    Records.RemoveRange(0, completed);
+                    nextBatch = Records.Count + 2048;
                 }
             }
             foreach (var entry in _parts.ToArray())

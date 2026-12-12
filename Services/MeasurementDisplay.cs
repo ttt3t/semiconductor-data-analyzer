@@ -19,6 +19,7 @@ public static class MeasurementDisplay
             string unit = item.Unit.Trim();
             // Already prefixed units and other quantities retain their original representation.
             if (unit is not ("A" or "V" or "s" or "S" or "Hz")) continue;
+            using var scan = new SsdColumns.Scan(item.Values.OnSsd);
             double mean = 0;
             for (int i = 0; i < item.Values.Count; i++)
             {

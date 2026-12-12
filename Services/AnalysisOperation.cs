@@ -11,9 +11,16 @@ public sealed class AnalysisOperation : IDisposable
     private readonly ConcurrentBag<RawMeasurementStore> _stores = new();
     private bool _disposed;
     public static CancellationToken Token => Current.Value?._token ?? CancellationToken.None;
+    internal static SsdStorage Storage => Current.Value?._storage ?? SsdStorage.Current;
+    private readonly SsdStorage _storage;
     private readonly CancellationToken _token;
     public AnalysisOperation(CancellationToken token = default)
-    { _token = token; _previous = Current.Value; Current.Value = this; }
+    {
+        _token = token;
+        _previous = Current.Value;
+        _storage = _previous?._storage ?? SsdStorage.Refresh();
+        Current.Value = this;
+    }
     public static void CheckCancellation() => Token.ThrowIfCancellationRequested();
     internal static bool Track(RawMeasurementStore store)
     {

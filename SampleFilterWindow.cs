@@ -139,13 +139,21 @@ public sealed class SampleFilterWindow : Window
 
         Title = "数据筛选"; Width = 1130; Height = 590; MinWidth = 650; MinHeight = 400;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = System.Windows.Media.Brushes.White;
+        FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI");
+        SetResourceReference(BackgroundProperty, "WorkspaceBackground");
+        SetResourceReference(ForegroundProperty, "TextPrimary");
         var root = new DockPanel { Margin = new Thickness(18) }; Content = root;
         var footer = new StackPanel(); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer); footer.Children.Add(_error);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; footer.Children.Add(actions);
         Button Button(string text, Action action) { var b = new Button { Content = text, Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(5, 6, 0, 0) }; b.Click += (_, _) => action(); return b; }
-        actions.Children.Add(Button("取消数据筛选", CancelFilter));
-        actions.Children.Add(Button("应用", Apply)); actions.Children.Add(Button("关闭", Close));
+        var clear = Button("取消数据筛选", CancelFilter);
+        clear.SetResourceReference(StyleProperty, "ToolAction");
+        clear.Margin = new Thickness(0, 6, 20, 0);
+        actions.Children.Add(clear);
+        actions.Children.Add(Button("关闭", Close));
+        var applyButton = Button("应用", Apply);
+        applyButton.SetResourceReference(StyleProperty, "PrimaryButton");
+        actions.Children.Add(applyButton);
 
         var description = new TextBlock { Text = "测项范围、批次／晶圆、SBIN 取交集，同时满足所有已设置的页面才保留。空白页不限制结果，三页都空时保留全部。",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };

@@ -56,7 +56,7 @@ public partial class ExportDataWindow : Window
             DataFormatSettings.Visibility = Visibility.Collapsed;
             Title = "导出 XLSX 报告";
             Width = 870; MinWidth = 810;
-            Height = 740; MinHeight = 700;
+            Height = 740; MinHeight = 600;
             DockPanel.SetDock(OptionsScroll, Dock.Right);
             OptionsScroll.Width = 430; OptionsScroll.Margin = new Thickness(14, 0, 0, 0);
             ReportSettings.Visibility = Visibility.Visible;
@@ -67,6 +67,7 @@ public partial class ExportDataWindow : Window
             ReportCombineWafers.IsChecked = combineWafers;
             ReportFocusInfo.Text = $"已关注 {focusedCount} 个测项";
         }
+        WindowLayoutPersistence.FitToWorkArea(this);
         _wafers = wafers.Select(w => new WaferChoice(w)).ToList();
         WaferList.ItemsSource = new ListCollectionView(_wafers);
         Closed += (_, _) => { WaferList.ItemsSource = null; _wafers.Clear(); HistogramModeChanged = null; ScatterModeChanged = null; };

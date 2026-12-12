@@ -12,6 +12,7 @@ public partial class IniLayoutWindow : Window
     {
         _sync = sync;
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         ScopeText.Text = scope;
         Editor.Configure(text, sample, null, "config.ini");
         Editor.PreviewStateChanged += () => SyncButton.IsEnabled = !Editor.IsPreviewing && !_saving;

@@ -101,7 +101,7 @@ static class Probe
             }
             finally { mouse_event(0x0010, 0, 0, 0, 0); }
             Pump();
-            Check(PointPixel(plot, 1, 1) == 0x800e400e && PointPixel(plot, 3, 3) == 0x806e1e1e, "normal grouped points are green and unmarked failures red at 50% opacity");
+            Check(PointPixel(plot, 1, 1) == 0x800a320a && PointPixel(plot, 3, 3) == 0x806e1e1e, "normal grouped points are green and unmarked failures red at 50% opacity");
             var a = At(plot, .8, .8); var b = At(plot, 3.2, 3.2);
             long renders = (long)Field(plot, "_renderCount")!;
             var raster = Field(plot, "_pixelBuffer");

@@ -12,12 +12,18 @@ internal sealed class YieldReadProjection
     private readonly List<TestItemData> _items;
     private readonly int[] _columns;
 
-    internal YieldReadProjection(List<TestItemData> items, AnalyzerConfig config)
+    private readonly Action<CsvRecord>? _emit;
+    private readonly RetestIdentityService.Reader? _reader;
+    private readonly AnalyzerConfig _config;
+
+    internal YieldReadProjection(List<TestItemData> items, AnalyzerConfig config, Action<CsvRecord>? emit = null)
     {
+        _emit = emit;
+        _config = config;
         _items = items;
         if (config.TestMode != TestAnalysisMode.FT || config.UuidTestNumbers.Count == 0) { _columns = Array.Empty<int>(); return; }
         // Apply exactly the analyzer's ambiguous/missing UUID definition rules.
-        _ = new RetestIdentityService.Reader(items, config);
+        _reader = new RetestIdentityService.Reader(items, config);
         var numbers = RetestIdentityService.ParseTestNumbers(string.Join(",", config.UuidTestNumbers))
             .ToHashSet(StringComparer.Ordinal);
         _columns = Enumerable.Range(0, items.Count).Where(i =>
@@ -31,6 +37,16 @@ internal sealed class YieldReadProjection
             if (!string.IsNullOrWhiteSpace(values[i])) { record.HasNonblankMeasurements = true; break; }
         foreach (int column in _columns)
             if (values[column] is { } value) record.Measurements.Add(_items[column].Id, value);
+        if (_emit != null) Emit(record);
+    }
+
+    internal bool Streaming => _emit != null;
+
+    internal void Emit(CsvRecord record)
+    {
+        // Management uses original SN. Run's display-only renumbering would require retaining every row.
+        RetestIdentityService.SetMode(record, _config, _reader);
+        _emit!(record);
     }
 
     internal void CaptureStdf(CsvRecord record, byte[] states, double[] numbers, Dictionary<int, string>? invalid)

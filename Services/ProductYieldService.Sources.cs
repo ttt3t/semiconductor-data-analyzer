@@ -14,10 +14,13 @@ public static partial class ProductYieldService
         {
             foreach (var scope in readings.Select(r => new SourceScope(stage.Kind, r.Key.Lot, r.Key.Wafer,
                 stage.Id, Month(r.Observation.TestTime))).Distinct())
-            {
-                AddScope(scope, file.Id);
-                AddScope(scope with { Month = null }, file.Id);
-            }
+                Add(scope, file.Id);
+        }
+
+        public void Add(SourceScope scope, string fileId)
+        {
+            AddScope(scope, fileId);
+            AddScope(scope with { Month = null }, fileId);
         }
 
         private void AddScope(SourceScope scope, string id)

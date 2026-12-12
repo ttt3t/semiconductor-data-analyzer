@@ -40,7 +40,7 @@ public static class DetailCalculator
         for (int i = 0; i < values.Count; i++)
         {
             if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-            var value = values[i];
+            var value = values.GetRecordAt(i);
             if ((request.Site == null || (string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site) == request.Site) &&
                 (request.Wafer == null || value.WaferId == request.Wafer)) filtered.Add(i);
         }

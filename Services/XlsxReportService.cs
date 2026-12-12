@@ -233,7 +233,7 @@ public static class XlsxReportService
         item.Values.Complete();
         foreach (var error in source.Errors)
             if (rowsById.TryGetValue(error.Id, out int row) && records[row].Measurements.ContainsKey(item.Id))
-                item.Errors.Add(records[row]);
+                item.Errors.AddRow(row, records[row]);
         return item;
     }
 

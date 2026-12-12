@@ -32,6 +32,7 @@ public partial class StdfLotInformationWindow : Window
     public StdfLotInformationWindow(IEnumerable<CsvImportSource> paths)
     {
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         Closed += (_, _) =>
         {
             _closed = true; _sourceVersion++; _readVersion++;

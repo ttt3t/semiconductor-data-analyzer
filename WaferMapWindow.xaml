@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:SemiconductorCsvAnalyzer.Controls"
         Title="Wafer Map" Width="1120" Height="720" MinWidth="900" MinHeight="540"
-        WindowStartupLocation="CenterOwner">
+        FontFamily="Microsoft YaHei UI" FontSize="12" Foreground="{DynamicResource TextPrimary}" Background="{DynamicResource WorkspaceBackground}" WindowStartupLocation="CenterOwner">
+    <Window.Resources><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="WaferSidebarColumn" Width="140"/>
@@ -12,13 +13,13 @@
         </Grid.ColumnDefinitions>
 
         <DockPanel x:Name="WaferSidebar" Grid.Column="0" Margin="8,8,0,8">
-            <TextBlock Text="Wafer" DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,8"/>
+            <TextBlock Text="晶圆" DockPanel.Dock="Top" Style="{StaticResource SectionLabel}" Margin="0,0,0,8"/>
             <!-- Keep wafer selection in this window; a ComboBox creates a native popup. -->
-            <ListBox x:Name="WaferList" SelectionChanged="Wafer_Changed"
+            <ListBox x:Name="WaferList" BorderThickness="0" Background="Transparent" AutomationProperties.Name="晶圆列表" SelectionChanged="Wafer_Changed"
                      SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                 <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
+                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentOption}">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                         <Setter Property="Padding" Value="6,8"/>
                     </Style>
@@ -31,7 +32,7 @@
             </ListBox>
         </DockPanel>
 
-        <Border Grid.Column="1" BorderBrush="#CCC" BorderThickness="1" Margin="8">
+        <Border Grid.Column="1" BorderBrush="{StaticResource BorderSoft}" BorderThickness="1" CornerRadius="6" Background="White" Margin="8">
             <Grid ClipToBounds="True">
               <Grid x:Name="SingleMapView">
                 <controls:WaferMapControl x:Name="Map"
@@ -84,10 +85,10 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Column="2" Margin="0,8,8,8">
+        <Grid Grid.Column="2" Margin="0,10,10,10">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel Grid.Row="0">
-                <TextBlock x:Name="TxtTitle" FontWeight="Bold" FontSize="14" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                <TextBlock x:Name="TxtTitle" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" MaxHeight="44" FontWeight="Bold" FontSize="14" Margin="0,0,0,8" TextWrapping="Wrap"/>
                 <CheckBox x:Name="ChkStacked" Content="堆叠视图" Checked="StackMode_Changed" Unchecked="StackMode_Changed" Margin="0,0,0,6"/>
                 <StackPanel x:Name="StackColumnsPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="18,0,0,6">
                     <TextBlock Text="每行" VerticalAlignment="Center"/>
@@ -99,7 +100,7 @@
                 <TextBlock x:Name="StackHint" Text="单击晶圆查看图例，双击进入单片" Foreground="#64748B" FontSize="10" Visibility="Collapsed" Margin="0,0,0,6"/>
             </StackPanel>
 
-            <TextBlock x:Name="TxtMapInfo" Grid.Row="1" Foreground="DimGray"
+            <TextBlock x:Name="TxtMapInfo" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" MaxHeight="56" Grid.Row="1" Foreground="DimGray"
                        TextWrapping="Wrap" Margin="0,0,0,12"/>
 
             <CheckBox x:Name="ChkBinNumbers" Grid.Row="2" Content="显示 BIN 数字"
@@ -109,10 +110,10 @@
                       IsChecked="False" Margin="0,0,0,12" Checked="DisplayOptions_Changed" Unchecked="DisplayOptions_Changed"/>
 
             <StackPanel x:Name="ModePanel" Grid.Row="4" Visibility="Collapsed" Margin="0,0,0,12">
-                <TextBlock Text="绘图模式" Margin="0,0,0,6"/>
+                <TextBlock Text="绘图模式" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
                 <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="PfMode" Content="P/F" IsChecked="True" GroupName="MapMode" Checked="MapMode_Changed"/>
-                    <RadioButton x:Name="HeatMode" Content="热力图" GroupName="MapMode" Checked="MapMode_Changed" Margin="20,0,0,0"/>
+                    <RadioButton x:Name="PfMode" Content="P/F" IsChecked="True" Style="{StaticResource ModeOption}" GroupName="MapMode" Checked="MapMode_Changed"/>
+                    <RadioButton x:Name="HeatMode" Content="热力图" Style="{StaticResource ModeOption}" GroupName="MapMode" Checked="MapMode_Changed" Margin="0,0,0,0"/>
                 </StackPanel>
             </StackPanel>
 
@@ -177,12 +178,14 @@
             </ScrollViewer>
 
             <StackPanel Grid.Row="6">
-                <Button x:Name="BtnCopyMapTable" Content="复制 Map 表格" IsEnabled="False"
-                        Click="BtnCopyMapTable_Click" Margin="0,0,0,8" Padding="8,4"
-                        AutomationProperties.Name="复制 Map 表格"
-                        ToolTip="复制当前晶圆的坐标表格，可粘贴到 Excel；SBIN/HBIN 填编号，P/F 填 P 或 F，无效测量填 E，空坐标留空"/>
-                <Button x:Name="BtnCopyLegend" Content="复制图例"
-                        Click="BtnCopyLegend_Click" Margin="0,0,0,8" Padding="8,4"/>
+                <UniformGrid Columns="2">
+                    <Button x:Name="BtnCopyMapTable" Style="{StaticResource CompactAction}" Content="复制 Map 表格" IsEnabled="False"
+                            Click="BtnCopyMapTable_Click" Margin="0,0,0,8" Padding="8,4"
+                            AutomationProperties.Name="复制 Map 表格"
+                            ToolTip="复制当前晶圆的坐标表格，可粘贴到 Excel；SBIN/HBIN 填编号，P/F 填 P 或 F，无效测量填 E，空坐标留空"/>
+                    <Button x:Name="BtnCopyLegend" Style="{StaticResource CompactAction}" Content="复制图例"
+                            Click="BtnCopyLegend_Click" Margin="0,0,0,8" Padding="8,4"/>
+                </UniformGrid>
                 <TextBlock x:Name="TxtCopyStatus" Foreground="DimGray" TextWrapping="Wrap"/>
             </StackPanel>
 

@@ -7,6 +7,7 @@ namespace SemiconductorCsvAnalyzer.Services;
 
 public sealed partial class CsvParseResult
 {
+    internal bool ProjectedRows { get; set; }
     internal bool IsYieldProjection { get; set; }
     public string SourceDescription { get; set; } = "";
     public string ImportWarning { get; set; } = "";
@@ -48,13 +49,13 @@ public static class CsvParser
         => ParseCore(csvPath, config, progress, cancellationToken, false);
 
     internal static CsvParseResult ParseCore(string csvPath, AnalyzerConfig config, Action<string>? progress,
-        CancellationToken cancellationToken, bool yieldOnly)
+        CancellationToken cancellationToken, bool yieldOnly, Action<CsvRecord>? yieldRow = null)
     {
         if (!cancellationToken.CanBeCanceled) cancellationToken = AnalysisOperation.Token;
         cancellationToken.ThrowIfCancellationRequested();
         if (IntegratedCsvService.IsIntegrated(csvPath))
         {
-            return IntegratedCsvService.LoadCore(csvPath, yieldOnly ? config : null);
+            return IntegratedCsvService.LoadCore(csvPath, yieldOnly ? config : null, yieldRow);
         }
         Encoding encoding;
         try { encoding = CsvText.EncodingFor(config.EncodingName); }
@@ -169,11 +170,12 @@ public static class CsvParser
         if (items.Count == 0)
             throw new InvalidDataException("未解析到任何有效测试项");
 
-        var records = new List<CsvRecord>(Math.Max(0, rowCount - config.DataStartRow + 1));
+        var records = new List<CsvRecord>(yieldRow == null ? Math.Max(0, rowCount - config.DataStartRow + 1) : 0);
+        int processed = 0;
         var schema = new MeasurementSchema(items.Select(i => i.Id));
         string waferId = Path.GetFileNameWithoutExtension(csvPath);
         string unannotatedWaferId = $"{waferId} (未标注 wafer)";
-        var projection = yieldOnly ? new YieldReadProjection(items, config) : null;
+        var projection = yieldOnly ? new YieldReadProjection(items, config, yieldRow) : null;
         var rawStore = yieldOnly ? null : new RawMeasurementStore();
         try
         {
@@ -199,7 +201,7 @@ public static class CsvParser
             while (Next(out string line))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if ((records.Count & 255) == 0) ImportProgress.Report((double)input.Position / Math.Max(1, input.Length));
+                if ((processed++ & 255) == 0) ImportProgress.Report((double)input.Position / Math.Max(1, input.Length));
                 ParseLineInto(line, config.Delimiter, config.HasQuotedFields, rowCells, quoteBuffer);
                 if (config.SkipRepeatedHeaders)
                 {
@@ -271,7 +273,7 @@ public static class CsvParser
                 };
                 if (projection != null) projection.Capture(record, rawMeasurements);
                 else record.Measurements = rawStore!.Append(schema, rawMeasurements);
-                records.Add(record);
+                if (yieldRow == null) records.Add(record);
             }
 
             stamp.Validate(input);

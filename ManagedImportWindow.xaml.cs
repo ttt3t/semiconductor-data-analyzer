@@ -23,6 +23,7 @@ public partial class ManagedImportWindow : Window
         IReadOnlyList<CsvImportSource>? selectedSources = null)
     {
         InitializeComponent();
+        WindowLayoutPersistence.FitToWorkArea(this);
         _product = product;
         _editingExisting = existing != null;
         FilenameRule = ProductCatalogStore.Clone(product.FilenameRule);

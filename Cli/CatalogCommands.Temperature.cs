@@ -39,7 +39,7 @@ internal static partial class CatalogCommands
                 throw new CommandUsageException("不能覆盖产品目录。");
             overwrite = options.Flag("overwrite");
         }
-        var selection = ProductYieldService.ScanTemperatures(product, kind, lot, wafer);
+        using var selection = ProductYieldService.ScanTemperatures(product, kind, lot, wafer);
         var context = new { product = product.Name, kind, lot, wafer, steps = selection.Steps.Select(s => new { s.Id, s.Name, s.Temperature }),
             product.RetestMode, product.PreferGoodRetest, product.IncludePartialPass, selection.MissingIdentity, selection.Warnings };
         if (!export)

@@ -1,12 +1,13 @@
 <Window x:Class="SemiconductorCsvAnalyzer.ValuesWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Value 表" Width="940" Height="560"
-        WindowStartupLocation="CenterOwner">
+        Title="Value 表" Width="940" Height="560" MinWidth="520" MinHeight="300"
+        FontFamily="Microsoft YaHei UI" FontSize="12" Foreground="{DynamicResource TextPrimary}" Background="{DynamicResource WorkspaceBackground}" WindowStartupLocation="CenterOwner">
+    <Window.Resources><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></Window.Resources>
     <DockPanel Margin="8">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <Button Content="复制全部"
-                    Click="BtnCopy_Click"
+                    Click="BtnCopy_Click" Style="{StaticResource CompactAction}"
                     DockPanel.Dock="Right"
                     Padding="10,3"
                     ToolTip="复制当前表格全部数据（含表头）到剪贴板"/>

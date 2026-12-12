@@ -24,6 +24,7 @@ public static class MapDataService
                     record.Measurements.ContainsKey(item.Id)) latest[(record.X.Value, record.Y.Value)] = record;
             var dies = latest.Values.Select(r =>
             {
+                AnalysisOperation.CheckCancellation();
                 string raw = r.Measurements[item.Id];
                 bool valid = DatasetService.TryValue(raw, out double value);
                 string category = !valid ? "Eorr" :

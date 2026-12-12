@@ -21,7 +21,7 @@
       ../Services/MeasurementDisplay.cs;../Services/ProductCatalogStore.cs;../Services/ProductIni.cs;../Services/ProductYieldService*.cs;
       ../Services/RetestIdentityService.cs;../Services/RetestPreference.cs;../Services/SampleFilterService*.cs;
       ../Services/SerialNumberService.cs;../Services/SourceFileReader.cs;
-      ../Services/SpreadsheetImportService.cs;../Services/StatisticsService.cs;../Services/Stdf*.cs;../Services/SummaryService.cs;
+      ../Services/SpreadsheetImportService.cs;../Services/StatisticsService.cs;../Services/Ssd*.cs;../Services/Stdf*.cs;../Services/SummaryService.cs;
       ../Services/Temperature*.cs;../Services/TarImportService.cs;../Services/TestNumberLabel*.cs;../Services/UiPreferencesService.cs;../Services/UnitConversion.cs;
       ../Services/YieldReadProjection.cs" Link="Services/%(Filename)%(Extension)" />
   </ItemGroup>

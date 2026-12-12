@@ -17,6 +17,12 @@ public static class SummaryService
         int itemCount = items.Count;
         if (itemCount == 0) return new List<TestItemSummary>();
         bool reportProgress = ImportProgress.IsActive;
+        bool onDisk = items[0].Values.OnSsd;
+        var options = new ParallelOptions
+        {
+            CancellationToken = AnalysisOperation.Token,
+            MaxDegreeOfParallelism = onDisk ? AnalysisOperation.Storage.Workers(items.Max(item => item.Values.Count)) : -1
+        };
         int completedItems = 0;
 
         if (combineSites && combineWafers)
@@ -30,7 +36,8 @@ public static class SummaryService
                 };
             }
             var combinedResults = new TestItemSummary[itemCount];
-            Parallel.For(0, itemCount, new ParallelOptions { CancellationToken = AnalysisOperation.Token }, i =>
+            // Test Item rows belong to the loaded view. Scrolling and sorting only use these in-memory values.
+            Parallel.For(0, itemCount, options, i =>
             {
                 var item = items[i];
                 combinedResults[i] = Create(item, TestItemSummary.CombinedSite, null, item.Values, item.Errors.Count, config);
@@ -46,13 +53,13 @@ public static class SummaryService
 
         var expandedResults = new TestItemSummary?[checked(itemCount * groupsPerItem)];
 
-        void BuildItem(int itemIndex)
+        var dense = onDisk ? items.FirstOrDefault(i => i.Values.DenseRows != null)?.Values : null;
+        var sharedRows = dense?.DenseRows;
+        var sharedGroups = dense == null ? null : IndexGroups(dense);
+
+        Dictionary<(string? Wafer, string Site), List<int>> IndexGroups(TestValueColumn values)
         {
-            AnalysisOperation.CheckCancellation();
-            var item = items[itemIndex];
-            var values = item.Values;
             var groups = new Dictionary<(string? Wafer, string Site), List<int>>();
-            var errors = new Dictionary<(string? Wafer, string Site), int>();
             for (int i = 0; i < values.Count; i++)
             {
                 if ((i & 1023) == 0) AnalysisOperation.CheckCancellation();
@@ -62,6 +69,16 @@ public static class SummaryService
                 if (!groups.TryGetValue(key, out var indices)) groups[key] = indices = new();
                 indices.Add(i);
             }
+            return groups;
+        }
+
+        void BuildItem(int itemIndex)
+        {
+            AnalysisOperation.CheckCancellation();
+            var item = items[itemIndex];
+            var values = item.Values;
+            var groups = sharedGroups != null && values.DenseRows == sharedRows ? sharedGroups : IndexGroups(values);
+            var errors = new Dictionary<(string? Wafer, string Site), int>();
             foreach (var error in item.Errors)
             {
                 var key = (combineWafers ? null : error.WaferId,
@@ -84,7 +101,7 @@ public static class SummaryService
         }
 
         if (itemCount == 1) BuildItem(0);
-        else Parallel.For(0, itemCount, new ParallelOptions { CancellationToken = AnalysisOperation.Token }, BuildItem);
+        else Parallel.For(0, itemCount, options, BuildItem);
 
         return new GroupedSummaries(expandedResults, items, waferGroups, siteGroups, config);
     }
@@ -184,8 +201,10 @@ public static class SummaryService
     private static TestItemSummary Create(TestItemData item, string site, string? wafer, IReadOnlyList<TestValue> values, int errors,
         AnalyzerConfig config)
     {
-        var (stats, robust, median) = StatisticsService.CalculateSummaryMetrics(
-            values, item.LowLimit, item.HighLimit, config.RemoveOutliers, config.OutlierSigma);
+        using var scan = new SsdColumns.Scan(item.Values.OnSsd);
+        var metrics = StatisticsService.CalculateSummaryMetrics(values, item.LowLimit, item.HighLimit,
+            config.RemoveOutliers, config.OutlierSigma, site == TestItemSummary.CombinedSite);
+        var stats = metrics.Stats;
         long.TryParse(item.BaseTestNumber, out long testNumber);
         double factor = item.DisplayFactor;
         var lsl = LimitDisplay.Present(item, false, config);
@@ -200,10 +219,9 @@ public static class SummaryService
             Fails = stats.Count - stats.InSpec,
             Max = stats.Count > 0 ? stats.Max * factor : null, Min = stats.Count > 0 ? stats.Min * factor : null,
             Eorr = errors,
-            SiteSigma = site == TestItemSummary.CombinedSite
-                ? StatisticsService.CalculateSiteYieldSigma(values, item.LowLimit, item.HighLimit) : null,
-            Mean = stats.Mean * factor, Median = median * factor, Sigma = stats.StdDev * factor,
-            RobustMean = robust.Mean * factor, RobustSigma = robust.Sigma * factor, Cpk = stats.Cpk, Cp = stats.Cp, InSpecPercent = stats.InSpecPercent
+            SiteSigma = metrics.SiteSigma,
+            Mean = stats.Mean * factor, Median = metrics.Median * factor, Sigma = stats.StdDev * factor,
+            RobustMean = metrics.RobustMean * factor, RobustSigma = metrics.RobustSigma * factor, Cpk = stats.Cpk, Cp = stats.Cp, InSpecPercent = stats.InSpecPercent
         };
     }
 }

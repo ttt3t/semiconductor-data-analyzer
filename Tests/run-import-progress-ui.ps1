@@ -14,3 +14,5 @@ $taskProject = @"
 [IO.File]::WriteAllText((Join-Path $taskProjectRoot 'Probe.csproj'), $taskProject)
 & dotnet run --project (Join-Path $taskProjectRoot 'Probe.csproj') -c Release -- (Join-Path $taskProjectRoot 'results')
 if ($LASTEXITCODE -ne 0) { throw 'Import progress UI regression checks failed.' }
+& dotnet run --project (Join-Path $taskProjectRoot 'Probe.csproj') -c Release --no-build -- (Join-Path $taskProjectRoot 'results-ssd') --ssd
+if ($LASTEXITCODE -ne 0) { throw 'SSD import UI regression checks failed.' }
