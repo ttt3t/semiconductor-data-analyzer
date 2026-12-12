@@ -46,7 +46,7 @@ public static class FailChipXlsxService
         int columns = IdentityHeaders.Length + data.Items.Count;
         if (columns > 16384) throw new InvalidDataException("测试项数量超过 Excel 列数上限，请减少测试项。");
         var bounds = outlierSigma.HasValue ? IntegratedCsvService.CalculateOutlierBounds(data.Items, selected, outlierSigma.Value) : null;
-        using var rows = new RowReader(data.Items);
+        using var rows = new ChipSheet.RowReader(data.Items);
         var stats = new (int Count, double Mean, double M2)[data.Items.Count];
         var vector = new double[data.Items.Count];
         void ReadChip(Chip chip)
@@ -104,34 +104,12 @@ public static class FailChipXlsxService
             using (var document = SpreadsheetDocument.Create(temp, SpreadsheetDocumentType.Workbook))
             {
                 var workbook = document.AddWorkbookPart(); workbook.Workbook = new Workbook();
-                var styles = workbook.AddNewPart<WorkbookStylesPart>(); styles.Stylesheet = Styles(limitFormats); styles.Stylesheet.Save();
+                var styles = workbook.AddNewPart<WorkbookStylesPart>(); styles.Stylesheet = ChipSheet.Styles(limitFormats); styles.Stylesheet.Save();
                 var sheets = workbook.Workbook.AppendChild(new Sheets());
                 void WriteSheet(string name, IReadOnlyList<Chip> sheetChips, bool includeReference = false)
                 {
-                    var sheet = workbook.AddNewPart<WorksheetPart>();
-                    using var writer = OpenXmlWriter.Create(sheet);
-                    writer.WriteStartElement(new Worksheet());
-                    writer.WriteElement(new SheetViews(new SheetView(new Pane { HorizontalSplit = 1, VerticalSplit = 1,
-                        TopLeftCell = "B2", ActivePane = PaneValues.BottomRight, State = PaneStateValues.Frozen }) { WorkbookViewId = 0 }));
-                    writer.WriteElement(new SheetFormatProperties { DefaultRowHeight = 20 });
-                    writer.WriteElement(new Columns(new Column { Min = 1, Max = 12, Width = 16, CustomWidth = true },
-                        new Column { Min = 13, Max = (uint)Math.Max(13, columns), Width = 20, CustomWidth = true }));
-                    writer.WriteStartElement(new SheetData());
-                    uint row = 0;
-                    void WriteRow(IEnumerable<(string Text, double? Number, uint Style)> cells)
-                    {
-                        AnalysisOperation.CheckCancellation(); row++;
-                        writer.WriteStartElement(new Row { RowIndex = row, Height = row == 1 ? 44 : 23, CustomHeight = true });
-                        int column = 0;
-                        foreach (var cell in cells)
-                        {
-                            var value = new Cell { CellReference = ColumnName(++column) + row, StyleIndex = cell.Style };
-                            if (cell.Number.HasValue) { value.DataType = CellValues.Number; value.CellValue = new CellValue(cell.Number.Value.ToString("R", CultureInfo.InvariantCulture)); }
-                            else { value.DataType = CellValues.InlineString; value.InlineString = new InlineString(new Text(Clean(cell.Text)) { Space = SpaceProcessingModeValues.Preserve }); }
-                            writer.WriteElement(value);
-                        }
-                        writer.WriteEndElement();
-                    }
+                    using var stream = new ChipSheet(workbook, sheets, name, columns);
+                    var WriteRow = stream.WriteRow;
                     (string, double?, uint) T(string text, uint style = 0) => (text, null, style);
                     WriteRow(IdentityHeaders.Concat(data.Items.Select(i => i.DisplayName)).Select(s => T(s, 5)));
                     void Metadata(string label, Func<TestItemData, int, (string, double?, uint)> value) => WriteRow(
@@ -179,9 +157,6 @@ public static class FailChipXlsxService
                             WriteRow(Cells());
                         }
                     }
-                    writer.WriteEndElement();
-                    writer.WriteEndElement();
-                    sheets.Append(new Sheet { Name = name, SheetId = (uint)sheets.ChildElements.Count + 1, Id = workbook.GetIdOfPart(sheet) });
                 }
                 WriteSheet("Fail 芯片", output, includeReference: true);
                 WriteSheet("复测良品芯片", retestGoods);
@@ -194,10 +169,56 @@ public static class FailChipXlsxService
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+}
+
+// Both fail comparisons and cross-temperature exports use the same forward-only workbook layout.
+internal sealed class ChipSheet : IDisposable
+{
+    private readonly OpenXmlWriter writer;
+    private uint row;
+
+    internal ChipSheet(WorkbookPart workbook, Sheets sheets, string name, int columns)
+    {
+        var sheet = workbook.AddNewPart<WorksheetPart>();
+        writer = OpenXmlWriter.Create(sheet);
+        writer.WriteStartElement(new Worksheet());
+        writer.WriteElement(new SheetViews(new SheetView(new Pane { HorizontalSplit = 1, VerticalSplit = 1,
+            TopLeftCell = "B2", ActivePane = PaneValues.BottomRight, State = PaneStateValues.Frozen }) { WorkbookViewId = 0 }));
+        writer.WriteElement(new SheetFormatProperties { DefaultRowHeight = 20 });
+        writer.WriteElement(new Columns(new Column { Min = 1, Max = 12, Width = 16, CustomWidth = true },
+            new Column { Min = 13, Max = (uint)Math.Max(13, columns), Width = 20, CustomWidth = true }));
+        writer.WriteStartElement(new SheetData());
+        sheets.Append(new Sheet { Name = name, SheetId = (uint)sheets.ChildElements.Count + 1, Id = workbook.GetIdOfPart(sheet) });
+    }
+
+    internal void WriteRow(IEnumerable<(string Text, double? Number, uint Style)> cells)
+    {
+        AnalysisOperation.CheckCancellation();
+        if (++row > 1048576) throw new InvalidDataException("工作表超过 Excel 行数上限，请缩小批次或晶圆范围。");
+        writer.WriteStartElement(new Row { RowIndex = row, Height = row == 1 ? 44 : 23, CustomHeight = true });
+        int column = 0;
+        foreach (var cell in cells)
+        {
+            if (column >= 16384) throw new InvalidDataException("工作表超过 Excel 列数上限，请改用指定温度 CSV。");
+            var value = new Cell { CellReference = ColumnName(++column) + row, StyleIndex = cell.Style };
+            if (cell.Number.HasValue) { value.DataType = CellValues.Number; value.CellValue = new CellValue(cell.Number.Value.ToString("R", CultureInfo.InvariantCulture)); }
+            else { value.DataType = CellValues.InlineString; value.InlineString = new InlineString(new Text(Clean(cell.Text)) { Space = SpaceProcessingModeValues.Preserve }); }
+            writer.WriteElement(value);
+        }
+        writer.WriteEndElement();
+    }
+
+    public void Dispose()
+    {
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+        writer.Dispose();
+    }
+
     private static string ColumnName(int column)
     { string result = ""; while (column > 0) { column--; result = (char)('A' + column % 26) + result; column /= 26; } return result; }
     private static string Clean(string value) => new(value.Take(32767).Where(c => c >= ' ' || c is '\n' or '\r' or '\t').ToArray());
-    private static Stylesheet Styles(IReadOnlyList<string> limitFormats)
+    internal static Stylesheet Styles(IReadOnlyList<string> limitFormats)
     {
         var fonts = new Fonts(new Font(new FontSize { Val = 11 }, new FontName { Val = "Calibri" }),
             new Font(new Bold(), new Color { Rgb = "FFFFFFFF" }, new FontName { Val = "Calibri" }));
@@ -221,7 +242,7 @@ public static class FailChipXlsxService
             new CellStyles(new CellStyle { Name = "Normal", FormatId = 0, BuiltinId = 0 }));
     }
 
-    private sealed class RowReader : IDisposable
+    internal sealed class RowReader : IDisposable
     {
         private readonly IReadOnlyList<TestItemData> _items;
         private readonly Dictionary<MeasurementSchema, int[]> _schemas = new();

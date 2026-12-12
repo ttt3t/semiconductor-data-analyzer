@@ -525,6 +525,24 @@ public partial class ProductManagementWindow : Window
         return await CalculateAsync(product.Id);
     }
 
+    private async void Temperature_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _product == null) return;
+        if (!_product.Flow.GroupBy(s => s.Kind).Any(g => g.Count() >= 2))
+        { TxtStatus.Text = "跨温导出需要同一产品至少有两个 CP 或两个 FT 测试步骤。"; return; }
+        var dialog = new TemperatureWindow(_product, TxtFilter.Text.Trim()) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.OpenRequest is not { } request) return;
+        var analyzer = new MainWindow();
+        analyzer.Show();
+        try
+        {
+            await analyzer.OpenTemperatureAsync(request.Scan, request.Groups, request.Step, request.Name);
+            TxtStatus.Text = "已在分析器打开 " + request.Name;
+        }
+        catch (OperationCanceledException) { analyzer.Close(); TxtStatus.Text = "已取消打开。"; }
+        catch (Exception ex) { analyzer.Close(); TxtStatus.Text = "跨温数据打开失败：" + ex.Message; }
+    }
+
     private async void ExportReport_Click(object sender, RoutedEventArgs e)
     {
         if (_product == null || _busy) return;

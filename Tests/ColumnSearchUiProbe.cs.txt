@@ -229,6 +229,64 @@ static class Probe
         Click(Open(), "Clear_Click"); RefreshView();
         Check(grid.Items.Count == 100, "clearing the management checklist restores all 100 values");
     }
+    static void CheckTemperatureExport(string folder)
+    {
+        var config = new AnalyzerConfig { TestItemRow = 1, LowLimitRow = 2, HighLimitRow = 3, TestNumberRow = 4,
+            UnitRow = 0, SBinRow = 0, HBinRow = 0, DataStartRow = 5, TestItemStartColumn = 8, SerialNumberColumn = 1,
+            XColumn = 2, YColumn = 3, SiteColumn = 4, SBinColumn = 5, HBinColumn = 6, WaferColumn = 7 };
+        var product = new ManagedProduct { Name = "Cross", ConfigText = ConfigLoader.Serialize(config) };
+        foreach (var (step, temperature, bins) in new[] { ("Room", 25, "111"), ("Hot", 125, "511"), ("Cold", -40, "551") })
+        {
+            var stage = new ProductTestStage { Name = step, Temperature = temperature };
+            product.Flow.Add(stage);
+            string path = Path.Combine(folder, step + ".csv");
+            File.WriteAllText(path, $"SN,X,Y,Site,SBIN,HBIN,Wafer,{step}\nLSL,,,,,,,0\nUSL,,,,,,,10\nTest Num,,,,,,,101\n" +
+                string.Concat(bins.Select((bin, i) => $"{i+1},{i+1},1,1,{bin},{bin},W01,{i+1}\n")));
+            product.Files.Add(new ManagedDataFile { FilePath = path, StageId = stage.Id, Lot = "L1" });
+        }
+        var dialog = (Window)Activator.CreateInstance(typeof(TemperatureWindow), BindingFlags.NonPublic | BindingFlags.Instance,
+            null, new object[] { product, "L1" }, null)!;
+        var grid = (DataGrid)dialog.FindName("Patterns");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Exception? error = null;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) =>
+        {
+            if (Field(dialog, "_operation") != null && watch.Elapsed.TotalSeconds < 40) return;
+            timer.Stop();
+            try
+            {
+                dialog.UpdateLayout();
+                Check(grid.Items.Count == 3 && grid.Columns.Count == 6, "three temperature combinations with dynamic columns: " + ((TextBlock)dialog.FindName("Status")).Text);
+                foreach (var box in Children<CheckBox>(grid).Where(box => box.DataContext?.GetType().GetProperty("Pattern")?.GetValue(box.DataContext) is "PFF" or "PPF").ToArray())
+                {
+                    box.IsChecked = true;
+                    box.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
+                ((ComboBox)dialog.FindName("Mode")).SelectedIndex = 2;
+                var preview = (DataGrid)dialog.FindName("Chips");
+                Check(((TextBlock)dialog.FindName("Total")).Text.Contains("2 / 3") && preview.Items.Count == 1 &&
+                    ((Button)dialog.FindName("ExportButton")).IsEnabled, "multi-select, chip preview and single temperature export enabled");
+                var open = (Button)dialog.FindName("OpenButton");
+                Check(open.IsEnabled, "open exact chip set at selected temperature");
+                open.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            }
+            catch (Exception ex) { error = ex; dialog.Close(); }
+        };
+        timer.Start();
+        bool? opened = dialog.ShowDialog();
+        if (error != null) throw error;
+        Check(opened == true, "cross-temperature dialog returns its selection");
+        var request = (System.Runtime.CompilerServices.ITuple)dialog.GetType().GetProperty("OpenRequest", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dialog)!;
+        var analyzer = new MainWindow();
+        analyzer.Show();
+        Wait((Task)Call(analyzer, "OpenTemperatureAsync", request[0], request[1], request[2], request[3])!);
+        var data = (CsvParseResult)Field(analyzer, "_data")!;
+        Check(data.Records.Select(r => r.X).SequenceEqual(new int?[] { 1, 2 }) && data.Items.Single().Name == "Room" &&
+            data.Items.Single().Values.Count == 2, "only requested room-temperature records reach analyzer and numeric columns");
+        analyzer.Close();
+    }
+
     [STAThread] static int Main(string[] args)
     {
         try
@@ -299,7 +357,10 @@ static class Probe
             Check(grid.Items.Count == 5 && failures.Count == 0, "disabling an invalid query restores rows without dispatcher errors");
             CheckFilteredExports(main, grid, config, folder);
             Check(failures.Count == 0, "filtered report and data export raise no dispatcher exceptions");
-            main.Close(); app.Shutdown(); Console.WriteLine($"ALL {checks} COLUMN SEARCH UI CHECKS PASSED"); return 0;
+            main.Close();
+            CheckTemperatureExport(folder);
+            Check(failures.Count == 0, "cross-temperature UI and analyzer raise no dispatcher errors");
+            app.Shutdown(); Console.WriteLine($"ALL {checks} COLUMN SEARCH UI CHECKS PASSED"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }

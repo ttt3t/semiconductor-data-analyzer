@@ -2,6 +2,30 @@
 
 这些功能需要 `--help` 已列出相应命令的 CLI。示例里的 `CLI` 指向实际运行的 EXE，`product`、`step` 和 `registration` 使用 `products`、`files` 返回的 ID。测试或自动化用 `--catalog` 指定独立目录，修改后可用 `files` 和 `yield` 核对；桌面窗口用「刷新产品目录」读取变更。
 
+## 跨温芯片导出
+
+产品需配置至少两个 CP 或两个 FT 测试步骤。按 `--kind CP` 或 `--kind FT` 分开扫描。批次 `--lot` 和 CP 晶圆 `--wafer` 都可省略，提供时按完整名称匹配。各次调用使用相同的产品、目录和范围。
+
+```bash
+scope=(--product '产品 A' --kind CP --lot LOT-A --wafer W01)
+"$CLI" temperature-groups "${scope[@]}"
+```
+
+先核对 `result.context.steps` 的顺序、`missingIdentity` 和 `warnings`。步骤包含此类型所有已配置步骤，含非必测步骤。`result.groups` 逐组给出 `pattern`、`states` 和芯片数 `count`。P 为良品，F 为不良，M 为该温度没有可匹配的逐颗记录，U 为已测但没有 HBIN。仅当步骤顺序是常温、高温、低温时，PFF 表示常温通过且高低温均失效，PPF 表示仅低温失效。两个组合取并集，多次传入同一组合只计一次。
+
+```bash
+pick=("${scope[@]}" --pattern PFF --pattern PPF)
+"$CLI" export-temperature "${pick[@]}" --mode chips --output 'D:/输出/芯片清单.xlsx'
+"$CLI" export-temperature "${pick[@]}" --mode all --output 'D:/输出/三温数据.xlsx'
+"$CLI" export-temperature "${pick[@]}" --mode step --step '常温' --output 'D:/输出/常温.xlsx'
+"$CLI" export-temperature "${pick[@]}" --mode step --step '常温' --output 'D:/输出/常温.csv'
+```
+
+- `chips` 按组合分表，列出身份及各步骤的 SN、Site、HBIN、SBIN 和判定。`all` 另按组合和实测步骤分表，保留测试编号、单位、限值和所有测试项。
+- `step` 先跨温匹配，再提取目标步骤实际参与管理判定的整条记录。步骤可用名称或 ID。XLSX 按组合分表，整合 CSV 合并所选组，适合在分析器中重读。FT 重读时沿用相同的产品 INI。
+- CP 按批次、晶圆、XY 匹配。FT 按批次和 UUID 匹配，未配置 UUID 才按批次和原始 SN 匹配。沿用产品的 HBIN、PartialPass、首末测和良品优先设置。缺少身份的记录排除并计数，指定良率不产生虚构芯片。读文件失败会终止操作。
+- 返回 `chips` 为实际导出颗数，`records` 为清单行数或测量记录数，`skippedUnmeasured` 为目标温度缺测而跳过的颗数。`sheets` 为工作表名。指定组合不存在或所选温度全部未测时不写文件。已有目标需 `--overwrite`，不允许覆盖登记源文件。
+
 ## 筛选和导出
 
 `--filter` 接受 UTF-8 JSON 文件。以下例子保留 LOT-A 的 W01、LOT-B 的全部晶圆，再限制 SBIN 和测项范围。`match` 为 `intersection`（默认）或 `union`，只控制多个测项范围之间的关系。SBIN、批次／晶圆和测项范围这三组条件取交集。省略或留空的组不限范围。`wafer` 使用分析结果中的晶圆 ID，跨批次合并时按返回值核对其前缀。

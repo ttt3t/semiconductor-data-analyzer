@@ -258,8 +258,8 @@ public static partial class DatasetService
         return ReadSources(existing, sources, config);
     }
 
-    private static CsvParseResult ReadSources(CsvParseResult? existing, IReadOnlyList<CsvImportSource> sources,
-        AnalyzerConfig config)
+    internal static CsvParseResult ReadSources(CsvParseResult? existing, IReadOnlyList<CsvImportSource> sources,
+        AnalyzerConfig config, IReadOnlyDictionary<string, int[]>? selectedRows = null)
     {
         bool merge = existing != null || sources.Count > 1;
         // Weight batch reading by input bytes, rather than letting a tiny file count as much as a large one.
@@ -284,6 +284,16 @@ public static partial class DatasetService
                     i + 1 == sources.Count ? readEnd : readEnd * (consumed + weights[i]) / total, $"文件 {i + 1}/{sources.Count}");
                 CsvParseResult incoming;
                 using (ImportProgress.Stage(0, .96, "")) incoming = ParseSource(source, config, tarBatch);
+                if (selectedRows != null)
+                {
+                    // Use the original file positions before merge assigns new record IDs and display serials.
+                    var positions = selectedRows[source.RegistrationId!];
+                    if (positions[^1] >= incoming.Records.Count)
+                        throw new InvalidDataException("跨温记录位置已变化，请重新扫描。");
+                    var records = positions.Select(index => incoming.Records[index]).ToList();
+                    incoming = Build(incoming.Items.Select(CloneItem).ToList(), records);
+                    incoming.RetestIdentitySignature = RetestIdentityService.Signature(config);
+                }
                 if (incoming.MissingUuidCount > 0)
                     identityWarnings.Add($"{ImportContainerService.DisplayName(source)}：{incoming.RetestIdentityNotice}");
                 using (ImportProgress.Stage(.96, 1, "合并文件定义"))

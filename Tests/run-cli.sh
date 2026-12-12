@@ -291,6 +291,76 @@ if sys.platform == "win32":
     assert run("yield", *product)["current"]
 print("PASS cross-site and FT export, UUID sentinels and warnings, stable Cpk, and retry after read failure")
 
+# The same CP chip can change Site and SN between temperatures. A missing test is not a Fail.
+temp_catalog = folder / "温度目录.json"
+temps = ["常温", "高温", "低温"]
+def temperature_product(kind, uuid="", prefer=False):
+    settings = dict(Name=kind, UuidTestNumbers=uuid, RetestMode=2, PreferGoodRetest=prefer)
+    flow = [dict(Id=kind+str(i), Kind=kind, Name=n, Temperature=t) for i,(n,t) in enumerate(zip(temps,[25,125,-40]))]
+    path = folder / (kind + "-flow.ini")
+    path.write_text(base_ini + "\n[ManagedProduct]\nSettings=" + json.dumps(settings) + "\n[TestFlow]\n" +
+                    "".join(f"Step{i+1}={json.dumps(s)}\n" for i,s in enumerate(flow)), encoding="utf-8")
+    run("create-product", "--catalog", temp_catalog, "--ini", path)
+    return ["--catalog",temp_catalog,"--product",kind]
+
+cp = temperature_product("CP")
+conditions = [*cp,"--kind","CP","--lot","L1","--wafer","W01"]
+mapping = [
+    [(1,5,15),(2,1,7),(3,1,8),(4,1,9),(5,1,10)],
+    [(2,1,4),(1,5,13),(3,5,14),(4,1,2),(5,1,5)],
+    [(1,5,12),(2,5,11),(4,"",6),(5,1,4)],
+    [(1,1,3)]
+]
+for i,readings in enumerate(mapping):
+    source = folder / f"cp-{i}.csv"
+    source.write_text(columns.replace("Voltage",["Room","Hot","Cold"][i%3]) +
+                      "".join(f"0{i}{x},{x},1,{i+1},{b},{b},W01,{v}\n" for x,b,v in readings),encoding="utf-8")
+    run("register",*cp,"--file",source,"--lot","L1","--step",temps[i%3])
+counts = run("temperature-groups",*conditions)
+assert [s["name"] for s in counts["context"]["steps"]] == temps
+assert {g["pattern"]:g["count"] for g in counts["groups"]} == dict(PFF=1,PPF=1,PFM=1,PPU=1,PPP=1),counts
+chosen = ["export-temperature",*conditions,"--pattern","PFF","--pattern","PPF"]
+def cells(zip_file, sheet):
+    doc = ElementTree.fromstring(zip_file.read(f"xl/worksheets/sheet{sheet}.xml"))
+    return [["".join(c.itertext()) for c in row] for row in doc.findall(".//{*}row")]
+for mode,expected in [("chips",2),("all",8),("step",2)]:
+    book = folder / ("跨温 " + mode + ".xlsx")
+    summary = run(*chosen,"--mode",mode,*(["--step","常温"] if mode=="step" else []),"--output",book)
+    assert len(summary["sheets"])==expected and summary["chips"]==2,summary
+    with ZipFile(book) as z:
+        if mode != "step":
+            assert [cells(z,n)[1][0] for n in [1,2]]==["PFF","PPF"]
+            assert cells(z,1)[1][6:11]==["Pass","1","1","031","4"]
+        else:
+            assert [cells(z,n)[-1][-1] for n in [1,2]]==["3","7"]
+            assert cells(z,1)[0][-1]=="Room"
+        if mode=="all":
+            assert [cells(z,n)[0][-1] for n in [3,5,7]]==["Room","Hot","Cold"]
+            assert [cells(z,n)[-1][-1] for n in [3,5,7]]==["3","13","12"]
+target_csv=folder / "常温-筛选.csv"
+target=[*chosen,"--mode","step","--step","CP0","--output",target_csv]
+assert run(*target)["records"]==2
+assert run("analyze","--file",target_csv,"--ini",layout)["summaries"][0]["mean"]==5
+fails(1,*target)
+fails(1,*chosen,"--mode","step","--step","常温","--output",source,"--overwrite")
+fails(2,*chosen,"--mode","step","--output",target_csv)
+fails(1,*chosen,"--pattern","FFF","--mode","chips","--output",folder/"absent.xlsx")
+assert run(*chosen,"--pattern","PFM","--mode","step","--step","低温","--output",folder/"cold.csv")["skippedUnmeasured"]==1
+ft_args=temperature_product("FT","101",True)
+for i in range(3):
+    ft_path=folder/f"ft-{i}.csv"
+    ft_path.write_text(columns.replace("Voltage","ID") +
+        f"0{i},1,1,1,1,1,W{i},0001\n" + f"9{i},2,1,1,5,5,W{i},0001\n" +
+        f"8{i},3,1,1,5,5,W{i},\n",encoding="utf-8")
+    run("register",*ft_args,"--file",ft_path,"--lot","FT1","--step",temps[i])
+ft_groups=run("temperature-groups",*ft_args,"--kind","FT")
+assert ft_groups["groups"][0]["pattern"]=="PPP" and ft_groups["total"]==1 and ft_groups["context"]["missingIdentity"]==3
+ft_result=folder/"ft-selection.xlsx"
+run("export-temperature",*ft_args,"--kind","FT","--mode","step","--step","高温","--pattern","PPP","--output",ft_result)
+with ZipFile(ft_result) as z:
+    assert cells(z,1)[-1][6:10]==["01","0001","1","1"]
+print("PASS CP & FT temperature groups, retest winners, all three export modes and reopenable single-step CSV")
+
 product_ini = folder / "产品配置.ini"
 run("export-product", *product_args, "--output", product_ini)
 ini = product_ini.read_text(encoding="utf-8")

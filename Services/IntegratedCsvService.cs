@@ -149,7 +149,7 @@ public static class IntegratedCsvService
         }).ToArray();
     }
 
-    private static void SaveRows(string path, IReadOnlyList<TestItemData> items, IReadOnlyList<CsvRecord> records,
+    internal static void SaveRows(string path, IReadOnlyList<TestItemData> items, IReadOnlyList<CsvRecord> records,
         (double Lower, double Upper)[]? outlierBounds = null, bool overwrite = true)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

@@ -27,6 +27,11 @@ internal static class Program
                     [--lot LOT] [--wafer WAFER] [--test-time TIME] [--origin TEXT]
                     (--total COUNT --good COUNT | --percent PERCENT) [--catalog PATH]
           yield --product NAME_OR_ID [--recalculate] [--catalog PATH]
+          temperature-groups --product NAME_OR_ID --kind CP|FT [--lot LOT] [--wafer WAFER] [--catalog PATH]
+          export-temperature --product NAME_OR_ID --kind CP|FT --pattern PFF [--pattern PPF ...]
+                             --mode chips|all|step [--step NAME_OR_ID] --output PATH.xlsx [--overwrite]
+                             [--lot LOT] [--wafer WAFER] [--catalog PATH]
+          Patterns follow product step order. P=pass F=fail M=unmeasured U=no HBIN. Step mode also accepts .csv.
           inspect --file PATH [--member ARCHIVE_PATH]
           analyze --file PATH ... [--ini PATH] [--stdf-mode 93k|standard] [--same-wafer]
           analyze --product NAME_OR_ID --registration ID ... [--catalog PATH]
@@ -78,6 +83,8 @@ internal static class Program
                 "remove-registration" => CatalogCommands.RemoveRegistration(options),
                 "set-yield" => CatalogCommands.SetYield(options),
                 "yield" => CatalogCommands.Yield(options),
+                "temperature-groups" => CatalogCommands.Temperature(options, export: false),
+                "export-temperature" => CatalogCommands.Temperature(options, export: true),
                 "inspect" => SourceCommands.Inspect(options),
                 "analyze" => SourceCommands.Analyze(options),
                 "export" => SourceCommands.Export(options),

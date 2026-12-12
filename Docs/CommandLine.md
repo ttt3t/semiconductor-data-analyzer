@@ -1,8 +1,8 @@
 # Git Bash 命令行
 
-从 V2.1.7 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.7 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.7) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 V2.1.8 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。将同目录下整个 `csv-analyzer` 文件夹交给支持 Agent Skills 的客户端。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.8 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.8) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.7 CLI，可通过 `--help` 查看命令。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.8 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -68,6 +68,30 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 "$CLI" analyze --file "$file" --ini "$ini" --filter "$filter_json" --test 101
 "$CLI" export --file "$file" --ini "$ini" --filter "$filter_json" --test 101 --output 'D:/结果/整合.csv'
 ```
+
+## 跨温芯片导出
+
+产品需配置至少两个 CP 或两个 FT 测试步骤。按 `--kind CP` 或 `--kind FT` 分开扫描。批次 `--lot` 和 CP 晶圆 `--wafer` 都可省略，提供时按完整名称匹配。各次调用使用相同的产品、目录和范围。
+
+```bash
+scope=(--product '产品 A' --kind CP --lot LOT-A --wafer W01)
+"$CLI" temperature-groups "${scope[@]}"
+```
+
+先核对 `result.context.steps` 的顺序、`missingIdentity` 和 `warnings`。步骤包含此类型所有已配置步骤，含非必测步骤。`result.groups` 逐组给出 `pattern`、`states` 和芯片数 `count`。P 为良品，F 为不良，M 为该温度没有可匹配的逐颗记录，U 为已测但没有 HBIN。仅当步骤顺序是常温、高温、低温时，PFF 表示常温通过且高低温均失效，PPF 表示仅低温失效。两个组合取并集，多次传入同一组合只计一次。
+
+```bash
+pick=("${scope[@]}" --pattern PFF --pattern PPF)
+"$CLI" export-temperature "${pick[@]}" --mode chips --output 'D:/输出/芯片清单.xlsx'
+"$CLI" export-temperature "${pick[@]}" --mode all --output 'D:/输出/三温数据.xlsx'
+"$CLI" export-temperature "${pick[@]}" --mode step --step '常温' --output 'D:/输出/常温.xlsx'
+"$CLI" export-temperature "${pick[@]}" --mode step --step '常温' --output 'D:/输出/常温.csv'
+```
+
+- `chips` 按组合分表，列出身份及各步骤的 SN、Site、HBIN、SBIN 和判定。`all` 另按组合和实测步骤分表，保留测试编号、单位、限值和所有测试项。
+- `step` 先跨温匹配，再提取目标步骤实际参与管理判定的整条记录。步骤可用名称或 ID。XLSX 按组合分表，整合 CSV 合并所选组，适合在分析器中重读。FT 重读时沿用相同的产品 INI。
+- CP 按批次、晶圆、XY 匹配。FT 按批次和 UUID 匹配，未配置 UUID 才按批次和原始 SN 匹配。沿用产品的 HBIN、PartialPass、首末测和良品优先设置。缺少身份的记录排除并计数，指定良率不产生虚构芯片。读文件失败会终止操作。
+- 返回 `chips` 为实际导出颗数，`records` 为清单行数或测量记录数，`skippedUnmeasured` 为目标温度缺测而跳过的颗数。`sheets` 为工作表名。指定组合不存在或所选温度全部未测时不写文件。已有目标需 `--overwrite`，不允许覆盖登记源文件。
 
 ## 更新产品和登记
 

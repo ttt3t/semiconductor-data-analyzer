@@ -1,8 +1,8 @@
 ---
 name: csv-analyzer
-description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe。从 CSV、Excel、STDF 或压缩包分析测项，按 SBIN、批次／晶圆和测项范围筛选并导出数据，登记或维护 CP／FT 产品及良率。处理普通 CSV 和 Excel 时先核对 INI 布局和身份列。
+description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe。从 CSV、Excel、STDF 或压缩包分析测项，按 SBIN、批次／晶圆和测项范围筛选并导出数据，登记或维护 CP／FT 产品及良率，按多温度 Pass、Fail、未测组合筛选芯片并提取指定温度的测试数据。处理普通 CSV 和 Excel 时先核对 INI 布局和身份列。
 metadata:
-  version: "2.1.7"
+  version: "2.1.8"
   revision: "1"
 ---
 
@@ -10,7 +10,7 @@ metadata:
 
 ## 找到命令行工具
 
-使用 Windows x64 上的 Git Bash。两种 V2.1.7 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 位于桌面 EXE 和 `csv-analyzer` 文件夹旁。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.7 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.7)
+使用 Windows x64 上的 Git Bash。两种 V2.1.8 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 位于桌面 EXE 和 `csv-analyzer` 文件夹旁。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.8 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.8)
 
 路径示例如下。把变量中的路径替换成实际路径，并保留引号。
 
@@ -85,6 +85,12 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 ### 筛选并导出数据
 
 按 SBIN、批次／晶圆、测项范围或偏差筛选样品时，先读 [筛选 JSON 与导出](references/cli-workflows.md#筛选和导出)，用 `analyze --filter` 检查 `filteredRecords`、`selectedRecords` 和目标测项。用同一输入和筛选文件运行 `export --output`。`.csv` 生成可重新打开的整合数据，`.xlsx` 生成 Fail 芯片和复测良品两张工作表。用 `--test` 限制写出的测项。已有输出文件需要显式 `--overwrite`。
+
+### 按跨温结果导出芯片
+
+用户要找常温通过、高低温失效或指定温度失效的芯片时，使用 [跨温芯片导出](references/cli-workflows.md#跨温芯片导出)。先运行 `temperature-groups --product "$product" --kind CP`（FT 改用 FT），读取 `result.context.steps`、`warnings`、`missingIdentity` 及 `groups`。依实际步骤顺序生成组合，不要默认温度排序。P 为良品，F 为不良，M 为没有逐颗记录，U 为缺 HBIN。区分两温均失效和任一温失效。不要把 M、U 计作 F。
+
+使用相同范围调用 `export-temperature`，每个实际出现的目标组合传一次 `--pattern`。只要名单用 `--mode chips`，全部温度测量用 `--mode all`。如用户要研究这些芯片的常温数据，用 `--mode step --step 常温`，按需输出 XLSX 或可重读 CSV。核对返回的实际颗数和跳过数，再向用户报告。若需继续分析 FT，使用相同产品的 INI 保持身份规则一致。
 
 ### 维护产品和批量登记
 

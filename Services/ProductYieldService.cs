@@ -11,7 +11,7 @@ public static partial class ProductYieldService
     internal const int CombinedBinAnalyticsVersion = 3;
     internal const int StageBinAnalyticsVersion = 4;
     private readonly record struct DeviceKey(string Kind, string Lot, string Wafer, string Identity);
-    private sealed record Observation(bool KnownIdentity, string HBin, string SBin, OriginalDisposition Disposition, DateTime? TestTime);
+    internal record Observation(bool KnownIdentity, string HBin, string SBin, OriginalDisposition Disposition, DateTime? TestTime);
 
     public static void Validate(ManagedProduct product)
     {
@@ -350,7 +350,7 @@ public static partial class ProductYieldService
     private static string Month(DateTime? time) => time?.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture) ?? "";
 
     private static void ReadFile(ManagedProduct product, ManagedDataFile file, ProductTestStage stage, ManagedFileResult state,
-        Dictionary<DeviceKey, Dictionary<string, Observation>> devices, SourceIndex sources, CancellationToken token)
+        Dictionary<DeviceKey, Dictionary<string, Observation>> devices, SourceIndex sources, CancellationToken token, bool locateRows = false)
     {
         using var operation = new AnalysisOperation(token);
         var info = new FileInfo(file.FilePath);
@@ -384,12 +384,16 @@ public static partial class ProductYieldService
             string hbin = record.HBin.Trim(), sbin = record.SBin.Trim();
             DateTime? time = file.UseStdfTestTime && file.TestTime == file.DetectedStdfTestTime
                 ? record.StdfTestTime ?? data.StdfMetadata?.TimeForWafer(record.WaferId) ?? file.TestTime : file.TestTime;
-            readings.Add((new(stage.Kind, file.Lot.Trim(), wafer, identity), new(known, hbin, sbin, classifier.Classify(hbin), time)));
+            var disposition = classifier.Classify(hbin);
+            readings.Add((new(stage.Kind, file.Lot.Trim(), wafer, identity), locateRows && known
+                ? new TemperatureReading(hbin, sbin, disposition, time, file.Id, r, record.ChipSerialNumber,
+                    record.Site, record.WaferId, record.X, record.Y, record.RetestUuid)
+                : new Observation(known, hbin, sbin, disposition, time)));
         }
         info.Refresh();
         if (!info.Exists || info.Length != length || info.LastWriteTimeUtc != modified) throw new IOException("文件在计算期间被修改，请重新计算。");
         token.ThrowIfCancellationRequested();
-        sources.Add(file, stage, readings);
+        if (!locateRows) sources.Add(file, stage, readings);
         foreach (var reading in readings)
         {
             if (!devices.TryGetValue(reading.Key, out var stages)) devices[reading.Key] = stages = new(StringComparer.Ordinal);
