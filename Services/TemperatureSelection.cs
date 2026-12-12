@@ -54,6 +54,9 @@ public static partial class ProductYieldService
         int missing = 0;
         var groups = new Dictionary<string, TemperatureGroup>();
         var codes = new char[steps.Length];
+        var fileIds = batches?.Files.Select(f => f.File.Id).ToArray();
+        var fileNumbers = fileIds?.Select((id, index) => (id, index)).ToDictionary(p => p.id, p => p.index);
+        var diskReadings = batches == null ? null : new TemperatureReading?[steps.Length];
         BinaryWriter? output = batches == null ? null : new(AnalysisOperation.Storage.Temporary("chips"));
         try
         {
@@ -74,7 +77,7 @@ public static partial class ProductYieldService
                 AnalysisOperation.CheckCancellation();
                 if (wafer != null && key.Wafer != wafer) continue;
                 if (!observations.Values.First().KnownIdentity) { missing++; continue; }
-                var readings = new TemperatureReading?[steps.Length];
+                var readings = diskReadings ?? new TemperatureReading?[steps.Length];
                 for (int i = 0; i < steps.Length; i++)
                 {
                     var reading = (TemperatureReading?)observations.GetValueOrDefault(steps[i].Id);
@@ -84,11 +87,11 @@ public static partial class ProductYieldService
                 }
                 string pattern = new(codes);
                 if (!groups.TryGetValue(pattern, out var group)) groups[pattern] = group = new(pattern,
-                        output == null ? new List<TemperatureChip>() : new SsdChips(output, steps.Length));
+                        output == null ? new List<TemperatureChip>() : new SsdChips(output, steps.Length, fileIds!));
                 // The FT wafer is informational only. It must never split a cross-wafer UUID.
-                var chip = new TemperatureChip(key.Lot, kind == "CP" ? key.Wafer : readings.First(r => r != null)!.Wafer, readings);
-                if (group.Chips is SsdChips saved) saved.Add(chip, batches!.Order[key], batches.Partition);
-                else ((List<TemperatureChip>)group.Chips).Add(chip);
+                string label = kind == "CP" ? key.Wafer : readings.First(r => r != null)!.Wafer;
+                if (group.Chips is SsdChips saved) saved.Add(key.Lot, label, readings, batches!.Order[key], batches.Partition, fileNumbers!);
+                else ((List<TemperatureChip>)group.Chips).Add(new(key.Lot, label, readings));
             }
         }
         if (missing > 0) warnings.Add($"{missing} 条记录缺少跨温身份，已排除。");
@@ -121,13 +124,16 @@ internal sealed partial class TemperatureSelection(ManagedProduct product, Produ
         CheckFiles();
         var rows = new Dictionary<string, List<(int Row, string Pattern)>>();
         foreach (var group in selected)
-            foreach (var chip in group.Chips)
+        {
+            var locations = group.Chips is ITemperaturePositions disk ? disk.Positions(step) :
+                group.Chips.Select(c => c.Readings[step]).OfType<TemperatureReading>().Select(r => (r.FileId, r.Row));
+            foreach (var (fileId, row) in locations)
             {
                 AnalysisOperation.CheckCancellation();
-                if (chip.Readings[step] is not { } reading) continue;
-                if (!rows.TryGetValue(reading.FileId, out var list)) rows.Add(reading.FileId, list = new());
-                list.Add((reading.Row, group.Pattern));
+                if (!rows.TryGetValue(fileId, out var list)) rows.Add(fileId, list = new());
+                list.Add((row, group.Pattern));
             }
+        }
         if (rows.Count == 0) throw new InvalidDataException($"所选芯片在 {Steps[step].Label} 均未测，无法提取该步骤数据。");
         var sources = ManagedAnalysisService.Sources(product, rows.Keys);
         var config = ProductYieldService.DefaultConfig(product, files.Keys.First(f => f.Id == sources[0].RegistrationId));

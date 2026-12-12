@@ -6,6 +6,8 @@ namespace SemiconductorCsvAnalyzer.Services;
 
 public static class StatisticsService
 {
+    internal sealed record SiteIndex(int[] Rows, int Count);
+
     public static double? CalculateSiteYieldSigma(TestItemData item)
         => CalculateSiteYieldSigma(item.Values, item.LowLimit, item.HighLimit);
 
@@ -13,10 +15,24 @@ public static class StatisticsService
         CalculateSiteYieldSigma(values, lowLimit, highLimit, default);
 
     private static double? CalculateSiteYieldSigma(IReadOnlyList<TestValue> values, double? lowLimit, double? highLimit,
-        ReadOnlySpan<double> ordered)
+        ReadOnlySpan<double> ordered, SiteIndex? siteIndex = null)
     {
         int n = values.Count;
         if (n == 0) return null;
+        if (siteIndex != null)
+        {
+            if (siteIndex.Count == 1) return 0;
+            var counts = new (int Count, int InSpec)[siteIndex.Count];
+            for (int i = 0; i < n; i++)
+            {
+                ref var entry = ref counts[siteIndex.Rows[i]];
+                entry.Count++;
+                double v = ordered[i];
+                if (!(lowLimit.HasValue && v < lowLimit.Value || highLimit.HasValue && v > highLimit.Value))
+                    entry.InSpec++;
+            }
+            return SiteSigma(counts);
+        }
         var sites = new Dictionary<string, (int Count, int InSpec)>(StringComparer.Ordinal);
         if (values is TestValueColumn col)
         {
@@ -59,13 +75,17 @@ public static class StatisticsService
                 if (!failed) counts.InSpec++;
             }
         }
-        if (sites.Count == 0) return null;
+        return SiteSigma(sites.Values);
+    }
+
+    private static double SiteSigma(ICollection<(int Count, int InSpec)> sites)
+    {
         double sum = 0;
-        foreach (var s in sites.Values)
+        foreach (var s in sites)
             sum += 100.0 * s.InSpec / s.Count;
         double mean = sum / sites.Count;
         double varSum = 0;
-        foreach (var s in sites.Values)
+        foreach (var s in sites)
         {
             double diff = 100.0 * s.InSpec / s.Count - mean;
             varSum += diff * diff;
@@ -126,18 +146,67 @@ public static class StatisticsService
         int n = values.Count;
         if (n == 0) return null;
 
-        // Sort a pooled copy so sample order remains unchanged in the value table and scatter plot.
-        double[] sorted = ArrayPool<double>.Shared.Rent(n);
+        // Selection only mutates the pooled copy, never the acquisition order.
+        double[] buffer = ArrayPool<double>.Shared.Rent(n);
         try
         {
-            CopyValues(values, sorted.AsSpan(0, n));
-            Array.Sort(sorted, 0, n);
-            int middle = n / 2;
-            return n % 2 == 1
-                ? sorted[middle]
-                : sorted[middle - 1] * 0.5 + sorted[middle] * 0.5;
+            var span = buffer.AsSpan(0, n);
+            CopyValues(values, span);
+            return ExactMedian(span, AnalysisOperation.Token);
         }
-        finally { ArrayPool<double>.Shared.Return(sorted); }
+        finally { ArrayPool<double>.Shared.Return(buffer); }
+    }
+
+    internal static double ExactMedian(Span<double> values, CancellationToken token)
+    {
+        int middle = values.Length / 2;
+        // Keep the runtime sort's ordering of NaNs and signed zeros for manually supplied lists.
+        if (values.Length <= 32 || values.Contains(double.NaN) || MemoryMarshal.Cast<double, long>(values).Contains(long.MinValue))
+        {
+            token.ThrowIfCancellationRequested();
+            values.Sort();
+            return (values.Length & 1) != 0 ? values[middle] : values[middle - 1] * .5 + values[middle] * .5;
+        }
+        SelectRank(values, middle, token);
+        if ((values.Length & 1) != 0) return values[middle];
+        double lower = values[0];
+        for (int i = 1; i < middle; i++) if (values[i] > lower) lower = values[i];
+        return lower * .5 + values[middle] * .5;
+    }
+
+    // Three-way quickselect handles repeated codes in one partition. Bound the total
+    // partition work and sort the remaining interval on adversarial input.
+    internal static void SelectRank(Span<double> values, int rank, CancellationToken token)
+    {
+        long budget = 6L * values.Length;
+        while (values.Length > 32 && (budget -= values.Length) >= 0)
+        {
+            token.ThrowIfCancellationRequested();
+            double a = values[0], b = values[values.Length / 2], c = values[^1];
+            if (a > b) (a, b) = (b, a);
+            double pivot = c >= b ? b : c > a ? c : a;
+            int left = 0, next = 0, right = values.Length;
+            while (next < right)
+            {
+                double value = values[next];
+                if (value < pivot)
+                {
+                    values[next++] = values[left];
+                    values[left++] = value;
+                }
+                else if (value > pivot)
+                {
+                    values[next] = values[--right];
+                    values[right] = value;
+                }
+                else next++;
+            }
+            if (rank < left) values = values[..left];
+            else if (rank >= right) { values = values[right..]; rank -= right; }
+            else return;
+        }
+        token.ThrowIfCancellationRequested();
+        values.Sort();
     }
 
     internal readonly record struct Metrics(StatisticsResult Stats, double? RobustMean, double? RobustSigma, double? Median, double? SiteSigma)
@@ -147,7 +216,8 @@ public static class StatisticsService
     }
 
     internal static Metrics CalculateSummaryMetrics(IReadOnlyList<TestValue> values, double? lsl, double? usl,
-        bool removeOutliers, double sigmaMultiplier, bool combineSites = false)
+        bool removeOutliers, double sigmaMultiplier, bool combineSites = false, SiteIndex? siteIndex = null,
+        ReadOnlySpan<double> column = default)
     {
         if (!double.IsFinite(sigmaMultiplier) || sigmaMultiplier <= 0)
             throw new ArgumentOutOfRangeException(nameof(sigmaMultiplier));
@@ -159,15 +229,12 @@ public static class StatisticsService
         try
         {
             var span = buffer.AsSpan(0, n);
-            CopyValues(values, span);
+            if (!column.IsEmpty && values is IndexedTestValues filtered) filtered.CopyValuesTo(span, column);
+            else CopyValues(values, span);
             var stats = Calculate(span, lsl, usl);
             var robust = CalculateRobust(span, stats, removeOutliers, sigmaMultiplier);
-            var siteSigma = combineSites ? CalculateSiteYieldSigma(values, lsl, usl, span) : null;
-            Array.Sort(buffer, 0, n);
-            int middle = n / 2;
-            double median = n % 2 == 1
-                ? buffer[middle]
-                : buffer[middle - 1] * 0.5 + buffer[middle] * 0.5;
+            var siteSigma = combineSites ? CalculateSiteYieldSigma(values, lsl, usl, span, siteIndex) : null;
+            double median = ExactMedian(span, AnalysisOperation.Token);
             return new(stats, robust.Mean, robust.Sigma, median, siteSigma);
         }
         finally { ArrayPool<double>.Shared.Return(buffer); }

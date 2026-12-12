@@ -1,0 +1,336 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using SemiconductorCsvAnalyzer.Controls;
+using SemiconductorCsvAnalyzer.Models;
+using SemiconductorCsvAnalyzer.Services;
+
+CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+string root = args[0], mode = args[1];
+int rows = int.Parse(args[2]), tests = int.Parse(args[3]);
+bool splitNames = args[^1].StartsWith("split"), multi = args[^1].EndsWith("-mpr");
+int channels = multi ? 8 : 1;
+bool Split(int col) => splitNames && col / channels != 0 && col / channels % 37 == 0;
+string path = Path.Combine(root, "lot.stdf");
+if (mode == "generate")
+{
+    if (tests < 16 || tests > 10000 || rows < 100) throw new ArgumentOutOfRangeException();
+    using var writer = new BinaryWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 262144));
+    var rng = new Random(70123);
+    void Header(ushort length, byte type, byte sub) { writer.Write(length); writer.Write(type); writer.Write(sub); }
+    void Text(string s) { writer.Write((byte)s.Length); writer.Write(Encoding.ASCII.GetBytes(s)); }
+    Header(2, 0, 10); writer.Write((byte)2); writer.Write((byte)4);
+    string[] mir = ["LOT", "PRODUCT", "NODE", "TESTER", "JOB", "REV"];
+    Header((ushort)(15 + mir.Sum(s => s.Length + 1)), 1, 10);
+    writer.Write((uint)0); writer.Write((uint)0); writer.Write((byte)1); writer.Write((byte)'P');
+    writer.Write((byte)' '); writer.Write((byte)' '); writer.Write((ushort)0); writer.Write((byte)' ');
+    foreach (string s in mir) Text(s);
+    Header(8, 2, 10); writer.Write((byte)1); writer.Write((byte)255); writer.Write(0u); Text("W");
+    byte[][] names = Enumerable.Range(0, tests).Select(i => Encoding.ASCII.GetBytes($"V_{i:D5}")).ToArray();
+    for (int row = 0; row < rows; row++)
+    {
+        byte site = (byte)(1 + row % 4);
+        Header(2, 5, 10); writer.Write((byte)1); writer.Write(site);
+        for (int col = 0; col < tests; col += channels)
+        {
+            if (multi)
+            {
+                int count = Math.Min(channels, tests - col);
+                bool last = col + count == tests;
+                byte flags = last && row % 31 == 5 ? (byte)16 : last && row % 113 == 1 ? (byte)2 : (byte)0;
+                if (flags == 16) count = 0;
+                Header((ushort)(14 + 4 * count + names[col].Length + (row == 0 ? 24 : 0)), 15, 15);
+                writer.Write((uint)(1000 + col)); writer.Write((byte)1); writer.Write(site); writer.Write(flags);
+                writer.Write((byte)0xc0); writer.Write((ushort)0); writer.Write((ushort)count);
+                for (int channel = 0; channel < count; channel++)
+                    writer.Write(channel == 6 ? row % 7f : (float)(rng.NextDouble() - .5));
+                writer.Write((byte)names[col].Length); writer.Write(names[col]); writer.Write((byte)0);
+                if (row == 0)
+                {
+                    writer.Write(0u); writer.Write(-.42f); writer.Write(.42f);
+                    writer.Write(-3.5f); writer.Write(.25f); Text("V"); Text("A");
+                }
+                continue;
+            }
+            if (col == tests - 1 && row % 7 == 5) continue;
+            byte flag = col == tests - 2 && row % 113 == 0 ? (byte)2 :
+                col == tests - 3 && row % 31 == 0 ? (byte)16 : (byte)0;
+            float value = (col % 10) switch
+            {
+                6 => row % 7, 7 => 0.15f, 8 => row * .00001f,
+                _ => (float)(rng.NextDouble() - .5)
+            };
+            bool limits = row == 0;
+            Header((ushort)(14 + names[col].Length + (limits ? 14 : 0)), 15, 10);
+            writer.Write((uint)(1000 + col)); writer.Write((byte)1); writer.Write(site); writer.Write(flag);
+            writer.Write((byte)(col % 2 == 0 ? 0xc0 : 0)); writer.Write(value);
+            writer.Write((byte)names[col].Length); writer.Write(names[col]); writer.Write((byte)0);
+            if (limits)
+            {
+                writer.Write(0u); writer.Write(-.42f); writer.Write(.42f); Text("V");
+            }
+        }
+        string sn = (row + 1).ToString();
+        int die = row > 0 && row % 89 == 0 ? row - 1 : row;
+        Header((ushort)(18 + sn.Length), 5, 20); writer.Write((byte)1); writer.Write(site); writer.Write((byte)0);
+        writer.Write((ushort)tests); writer.Write((ushort)1); writer.Write((ushort)1);
+        writer.Write((short)(die % 240)); writer.Write((short)(die / 240)); writer.Write(0u); Text(sn);
+    }
+    for (int col = 0; col < tests; col += channels)
+    for (byte site = 1; site <= 4; site++)
+    {
+        string name = $"V_{col:D5}" + (Split(col) && site == 4 ? "_S4" : "");
+        Header((ushort)(20 + name.Length), 10, 30);
+        writer.Write((byte)1); writer.Write(site); writer.Write((byte)(multi ? 'M' : 'P')); writer.Write((uint)(1000 + col));
+        writer.Write((uint)rows); writer.Write(0u); writer.Write(0u); Text(name);
+    }
+    Header(5, 1, 20); writer.Write(0u); writer.Write((byte)' ');
+    for (int step = 0; step < 3; step++)
+    {
+        using var csv = new StreamWriter(Path.Combine(root, $"step{step}.csv"));
+        csv.WriteLine("SN,X,Y,Site,SBIN,HBIN,Wafer,UUID,V1,V2,V3\nLSL,,,,,,,0,-1,0,1\nUSL,,,,,,,9999999,1,10,12\nTest Num,,,,,,,101,102,103,104");
+        for (int i = 0; i < rows; i++)
+        {
+            if (step == 2 && i % 13 == 0) continue;
+            string x = i % 113 == 0 ? "" : (i % 223).ToString();
+            string uuid = i % 137 == 0 ? "NA" : i.ToString("D8");
+            string bin = (i + step * 3) % 11 == 0 ? "5" : (i + step) % 67 == 0 ? "" : "1";
+            string number = i % 17 == 0 ? "invalid" : "1.0000000000000002";
+            string sn = $"{i:D8},{x},{i / 223},{i % 4}";
+            csv.WriteLine($"{sn},{bin},{bin},W{i % 2},{uuid},{number},{i % 8},{i % 31}");
+            if (i % 83 == 0) csv.WriteLine($"{sn},1,1,W{i % 2},{uuid},0.0001,4,7");
+        }
+    }
+    return;
+}
+string build = args[4];
+int pass = int.Parse(args[5]);
+string home = Path.Combine(root, build, $"{mode}-{pass}");
+Directory.CreateDirectory(home);
+typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, home);
+using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+void Hash<T>(T item) => digest.AppendData(JsonSerializer.SerializeToUtf8Bytes(item));
+string Fingerprint() => Convert.ToHexString(digest.GetHashAndReset());
+static double Ms(Stopwatch timer) => Math.Round(timer.Elapsed.TotalMilliseconds, 3);
+static double MiB(long bytes) => Math.Round(bytes / 1048576d, 3);
+static (double Median, double P95) Measure(int repeats, Action<int> work)
+{
+    for (int i = 0; i < 4; i++) work(i);
+    var timer = new Stopwatch();
+    var times = new double[repeats];
+    for (int i = 0; i < repeats; i++) { timer.Restart(); work(i); times[i] = Ms(timer); }
+    Array.Sort(times);
+    return (times[(repeats - 1) / 2], times[(int)Math.Ceiling(.95 * repeats) - 1]);
+}
+if (mode == "points")
+{
+    const int n = 1000000, width = 1200, height = 700;
+    var rng = new Random(744);
+    var samples = new TestValue[n];
+    for (int i = 0; i < n; i++)
+        samples[i].Value = i % 137 == 0 ? 250 : rng.Next(40) + 320;
+    var series = ScatterSeries.Build(samples, 300, 400);
+    var pixels = new uint[width * height];
+    var coverage = new byte[pixels.Length];
+    var offsets = ScatterRaster.CrossOffsets(1, out int radius);
+    double sx = (width - 1d) / (n - 1);
+    void Draw(bool lines)
+    {
+        Array.Clear(pixels); Array.Clear(coverage);
+        if (lines) ScatterRaster.DrawConnections(pixels, width, height, series, 1, n, sx, -sx, -1, height);
+#if BASELINE
+        for (int i = 0; i < series.RasterCount; i++)
+        {
+            var point = series.RasterPoint(i);
+            double x = Math.FusedMultiplyAdd(point.Index, sx, -sx), y = Math.FusedMultiplyAdd(point.Value, -1, height);
+            if (!double.IsFinite(x) || !double.IsFinite(y) || x < -radius - .5 || x >= width + radius + .5 ||
+                y < -radius - .5 || y >= height + radius + .5) continue;
+            ScatterRaster.StampCross(pixels, width, height, (int)Math.Round(x), (int)Math.Round(y), radius, offsets,
+                point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass, coverage);
+        }
+#else
+        ScatterRaster.DrawPoints(pixels, coverage, width, height, series, 1, n, sx, -sx, -1, height, radius, offsets, [], null);
+#endif
+    }
+    var raster = Measure(21, _ => Draw(false));
+    digest.AppendData(MemoryMarshal.AsBytes(pixels.AsSpan()));
+    digest.AppendData(coverage);
+    var connected = Measure(21, _ => Draw(true));
+    digest.AppendData(MemoryMarshal.AsBytes(pixels.AsSpan()));
+    digest.AppendData(coverage);
+    var med = Measure(21, _ => StatisticsService.CalculateMedian(samples));
+    Hash(StatisticsService.CalculateMedian(samples));
+    for (int i = 0; i < n; i++) samples[i].Value = 50 + rng.NextDouble() * 600;
+    series = ScatterSeries.Build(samples, 100, 600);
+    var broad = Measure(21, _ => Draw(false));
+    digest.AppendData(MemoryMarshal.AsBytes(pixels.AsSpan()));
+    digest.AppendData(coverage);
+    var continuous = Measure(9, _ => StatisticsService.CalculateMedian(samples));
+    Hash(StatisticsService.CalculateMedian(samples));
+    Console.WriteLine(JsonSerializer.Serialize(new { Build = build, Mode = mode, Pass = pass, Points = n,
+        RasterMs = raster.Median, RasterP95Ms = raster.P95, ConnectedMs = connected.Median,
+        ConnectedP95Ms = connected.P95, MedianMs = med.Median, BroadMs = broad.Median, BroadP95Ms = broad.P95,
+        ContinuousMedianMs = continuous.Median, Digest = Fingerprint() }));
+    return;
+}
+
+var storage = new SsdStorage(mode.EndsWith("ssd"), 256, home);
+storage.Save();
+if (mode.StartsWith("management-"))
+{
+    string kind = mode.StartsWith("management-ft-") ? "FT" : "CP";
+    var layout = new AnalyzerConfig
+    {
+        TestItemRow = 1, LowLimitRow = 2, HighLimitRow = 3, UnitRow = 0, TestNumberRow = 4,
+        DataStartRow = 5, TestItemStartColumn = 8, SerialNumberColumn = 1, XColumn = 2, YColumn = 3,
+        SiteColumn = 4, SBinColumn = 5, HBinColumn = 6, WaferColumn = 7
+    };
+    var product = new ManagedProduct { Id = "prod", Name = kind, PreferGoodRetest = true, ConfigText = ConfigLoader.Serialize(layout),
+        UuidTestNumbers = kind == "FT" ? "101" : "" };
+    for (int i = 0; i < 3; i++)
+    {
+        product.Flow.Add(new() { Id = $"T{i}", Name = $"T{i}", Kind = kind, Temperature = new[] { 25, 125, -40 }[i] });
+        product.Files.Add(new() { Id = $"source-{i}", StageId = $"T{i}", FilePath = Path.Combine(root, $"step{i}.csv"),
+            Lot = "L", TestTime = new DateTime(2026, i + 1, 1), RegisteredUtc = DateTime.UnixEpoch });
+    }
+    var clock = Stopwatch.StartNew();
+    var first = ProductYieldService.Calculate(product);
+    double firstMs = Ms(clock);
+    if (first.FailedFiles != 0) throw new Exception(string.Join(" | ", first.Files.Select(f => f.Error)));
+    double identityMiB = MiB(storage.CachedFiles().Sum(f => f.Length));
+    clock.Restart();
+    var again = ProductYieldService.Calculate(product);
+    double secondMs = Ms(clock);
+    foreach (var state in new[] { first, again })
+    {
+        foreach (var y in state.Yields.Concat(state.MonthlyYields)) y.SourceFileIds = y.SourceFileIds.Order().ToHashSet();
+        void Ordered<T>(IEnumerable<T> values) => Hash(values.Select(v => JsonSerializer.Serialize(v)).Order(StringComparer.Ordinal));
+        Ordered(state.Yields); Ordered(state.MonthlyYields); Ordered(state.StageBins); Ordered(state.CombinedBins);
+        Ordered(state.FailBins); Ordered(state.Radial); Ordered(state.Files); Ordered(state.Categories); Ordered(state.MonthlyCategories);
+    }
+    clock.Restart();
+    using var selection = ProductYieldService.ScanTemperatures(product, kind);
+    double scanMs = Ms(clock);
+    Hash(selection.Groups.Select(g => new { g.Pattern, g.Count }));
+    var group = selection.Groups.First(g => g.Pattern == "PPP");
+    using var analysis = new AnalysisOperation();
+    clock.Restart();
+    var stage = selection.LoadStage([group], 0).Data;
+    double extract = Ms(clock);
+    clock.Restart();
+    var other = selection.LoadStage([group], 0).Data;
+    double indexed = Ms(clock);
+    foreach (var data in new[] { stage, other })
+    {
+        Hash(data.Records.Select(r => r.SerialNumber));
+        foreach (var item in data.Items)
+        {
+            var numbers = new double[item.Values.Count];
+            item.Values.CopyValuesTo(numbers);
+            digest.AppendData(MemoryMarshal.AsBytes(numbers.AsSpan()));
+        }
+    }
+    Console.WriteLine(JsonSerializer.Serialize(new { Build = build, Mode = mode, Pass = pass, Records = first.Files.Sum(f => f.Records),
+        ColdMs = firstMs, RecalculateMs = secondMs, IdentityMiB = identityMiB, ScanMs = scanMs, Count = group.Count,
+        LoadStageMs = extract, ReloadStageMs = indexed, PeakMiB = MiB(Process.GetCurrentProcess().PeakWorkingSet64), Digest = Fingerprint() }));
+    return;
+}
+var config = new AnalyzerConfig { RemoveOutliers = true };
+var timer = Stopwatch.StartNew();
+long allocated = GC.GetTotalAllocatedBytes(true);
+double cold, snapshot, retained, coldAlloc, coldPeak;
+using (var coldOp = new AnalysisOperation())
+{
+    var data = DataFileService.Parse(path, config, stdfMode: StdfImportMode.Advantest93K);
+    cold = Ms(timer);
+    coldAlloc = MiB(GC.GetTotalAllocatedBytes(true) - allocated);
+    coldPeak = MiB(Process.GetCurrentProcess().PeakWorkingSet64);
+    if (data.Records.Count != rows || data.Items.Count != tests + Enumerable.Range(0, tests).Count(Split) || data.Items[0].Values.Count != rows)
+        throw new Exception($"Unexpected dataset {data.Records.Count} / {data.Items.Count}. {data.ImportWarning}");
+    snapshot = MiB(storage.CachedFiles().Sum(f => f.Length));
+    retained = MiB(GC.GetTotalMemory(true));
+    GC.KeepAlive(data);
+}
+SsdColumns.Trim();
+GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+using var operation = new AnalysisOperation();
+bool hit = false;
+timer.Restart();
+var loaded = DataFileService.Parse(path, config, text => hit |= text.Contains("已读取 SSD"), stdfMode: StdfImportMode.Advantest93K);
+double reopen = Ms(timer);
+if (hit != storage.Enabled) throw new Exception("Unexpected cache state");
+Hash(loaded.Items.Select(i => new { i.TestNumber, i.Name, i.DisplayName, i.LowLimit, i.HighLimit, i.Unit }));
+string[] sites = ["1", "2", "3", "4"];
+IReadOnlyList<TestItemSummary> summaries = [];
+var combine = Measure(5, _ => summaries = SummaryService.Build(loaded.Items, sites, true, config));
+void CheckSummary() => Hash(summaries.Select(s => new { s.TestNumber, s.Wafer, s.Site, s.Count, s.Fails, s.Eorr,
+    s.Mean, s.Median, s.Sigma, s.RobustMean, s.RobustSigma, s.SiteSigma, s.Min, s.Max, s.Cpk, s.Cp }));
+CheckSummary();
+var grouped = Measure(5, _ => summaries = SummaryService.Build(loaded.Items, sites, false, config));
+CheckSummary();
+List<CsvRecord> chosen = [];
+var retest = Measure(9, _ => chosen = DatasetService.SelectRetestRecords(loaded.Records, RetestMode.Last));
+Hash(chosen.Select(record => record.SerialNumber));
+var detail = new DetailCache();
+var plots = new List<double>();
+foreach (var which in new[] { "both", "histogram", "scatter" })
+{
+    DetailResult? result = null;
+    var chart = Measure(31, i =>
+    {
+        var request = new DetailRequest(loaded.Items[i % 6], null, 2, 80, true, true, true, true, true);
+#if !BASELINE
+        request = request with { IncludeHistogram = which != "scatter", IncludeScatter = which != "histogram" };
+#endif
+        result = detail.Calculate(request, default);
+    });
+    plots.Add(chart.Median); plots.Add(chart.P95);
+    Hash(result!.Statistics);
+    if (which != "scatter") Hash(new { result.Bins, result.Mean, result.Sigma, result.HistogramView });
+    if (which != "histogram") Hash(result.Scatter.Points);
+}
+double peak = MiB(Process.GetCurrentProcess().PeakWorkingSet64);
+SampleRange[] rules = [new(loaded.Items[0].Id, -.3, .3), new(loaded.Items[1].Id, -.25, .45)];
+CsvParseResult? selectionView = null;
+var filter = Measure(5, _ => selectionView = SampleFilterService.Apply(loaded, rules, RetestMode.All));
+void CheckView(CsvParseResult view)
+{
+    Hash(view.Records.Select(r => r.SerialNumber));
+    var values = new double[view.Records.Count];
+    foreach (var item in view.Items)
+    {
+        Hash(new { item.Values.Count, Errors = item.Errors.Select(r => r.SerialNumber) });
+        item.Values.CopyValuesTo(values);
+        digest.AppendData(MemoryMarshal.AsBytes(values.AsSpan(0, item.Values.Count)));
+    }
+}
+CheckView(selectionView!);
+var retestView = Measure(3, _ => selectionView = DatasetService.SelectRetests(loaded, RetestMode.Last));
+CheckView(selectionView!);
+foreach (var item in loaded.Items)
+{
+    var values = new double[item.Values.Count];
+    item.Values.CopyValuesTo(values);
+    digest.AppendData(MemoryMarshal.AsBytes(values.AsSpan()));
+}
+// Normalize the generated GUIDs only after retest, filtering and detail measurements.
+for (int i = 0; i < loaded.Records.Count; i++) loaded.Records[i].Id = i.ToString("D10");
+var export = Path.Combine(home, "export.csv");
+timer.Restart();
+IntegratedCsvService.Save(export, loaded);
+double write = Ms(timer);
+using (var input = File.OpenRead(export)) digest.AppendData(SHA256.HashData(input));
+File.Delete(export);
+double endPeak = MiB(Process.GetCurrentProcess().PeakWorkingSet64);
+Hash(loaded.Devices);
+Console.WriteLine(JsonSerializer.Serialize(new { Build = build, Mode = mode, Pass = pass, Rows = rows, Tests = tests, Items = loaded.Items.Count, MultiResult = multi,
+    ColdMs = cold, ReopenMs = reopen, SnapshotMiB = snapshot, RetainedMiB = retained, ColdAllocatedMiB = coldAlloc, ColdPeakMiB = coldPeak,
+    PeakMiB = peak, SummaryMs = combine.Median, SiteSummaryMs = grouped.Median, LastRetestMs = retest.Median,
+    FilterMs = filter.Median, RetestViewMs = retestView.Median,
+    BothMs = plots[0], BothP95Ms = plots[1], HistogramMs = plots[2], HistogramP95Ms = plots[3],
+    ScatterMs = plots[4], ScatterP95Ms = plots[5], ExportMs = write, EndPeakMiB = endPeak,
+    Digest = Fingerprint() }));

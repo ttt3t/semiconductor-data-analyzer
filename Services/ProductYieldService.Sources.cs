@@ -8,12 +8,21 @@ public static partial class ProductYieldService
     private sealed class SourceIndex
     {
         private readonly Dictionary<SourceScope, HashSet<string>> _files = new();
+        private readonly Dictionary<int, string> _periods = new();
+
+        public string Period(DateTime? time)
+        {
+            if (time is not DateTime date) return "";
+            int key = date.Year * 12 + date.Month;
+            if (!_periods.TryGetValue(key, out var period)) _periods.Add(key, period = Month(date));
+            return period;
+        }
 
         public void Add(Models.ManagedDataFile file, Models.ProductTestStage stage,
             IEnumerable<(DeviceKey Key, Observation Observation)> readings)
         {
             foreach (var scope in readings.Select(r => new SourceScope(stage.Kind, r.Key.Lot, r.Key.Wafer,
-                stage.Id, Month(r.Observation.TestTime))).Distinct())
+                stage.Id, Period(r.Observation.TestTime))).Distinct())
                 Add(scope, file.Id);
         }
 

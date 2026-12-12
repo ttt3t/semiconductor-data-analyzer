@@ -16,6 +16,7 @@ static class Probe
         try
         {
             string root=Path.GetFullPath(args[0]);Directory.CreateDirectory(root);string logs=Path.Combine(root,"logs");
+            typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, Path.Combine(root, "user"));
             var app=new App();app.InitializeComponent();app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
             var item=new TestItemData{Id="a",Name="Repro_Item",DisplayName="Repro_Item",TestNumber="123",LowLimit=0,HighLimit=1};
             var rows=new List<CsvRecord>{new(){Id="r1",WaferId="W",SerialNumber="1",Measurements=new(){{"a","0.1"}}},new(){Id="r2",WaferId="W",SerialNumber="2",Measurements=new(){{"a","0.2"}}}};

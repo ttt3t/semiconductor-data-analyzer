@@ -7,7 +7,8 @@ param(
     [int]$FinalIdleMilliseconds = 10000,
     [switch]$CollectEach,
     [switch]$Maps,
-    [string]$RunName = 'baseline'
+    [string]$RunName = 'baseline',
+    [switch]$Ssd
 )
 $ErrorActionPreference = 'Stop'
 $taskAssembly = (Resolve-Path -LiteralPath $Assembly).Path
@@ -27,6 +28,7 @@ $env:DOTNET_NOLOGO = '1'
 $env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 $taskMode = if ($CollectEach) { 'collect' } else { 'natural' }
 if ($Maps) { $taskMode += '-maps' }
+if ($Ssd) { $taskMode += '-ssd' }
 $taskResults = Join-Path $taskProjectRoot ($RunName + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 & dotnet run --project (Join-Path $taskProjectRoot 'Probe.csproj') -c Release -p:UseSharedCompilation=false -p:RestoreSources="$env:USERPROFILE\.nuget\packages" -p:RestorePackagesPath="$env:USERPROFILE\.nuget\packages" -- $taskResults $Config $Cycles $IdleMilliseconds $taskMode $FinalIdleMilliseconds @Files
 if ($LASTEXITCODE -ne 0) { throw 'Repeated-open memory probe failed.' }

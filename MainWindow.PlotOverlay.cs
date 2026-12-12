@@ -60,7 +60,8 @@ public partial class MainWindow
             bool needsHistogram = histogramKeys.Contains(key), needsScatter = scatterKeys.Contains(key);
             // Histogram zoom crops the comparison window as a whole, so the underlying bins stay stable.
             var layerRequest = request with { Item = key.Item, Site = key.Site, Wafer = key.Wafer,
-                HistogramRangeScale = 1, HistogramCenterOffset = 0 };
+                HistogramRangeScale = 1, HistogramCenterOffset = 0,
+                IncludeHistogram = needsHistogram, IncludeScatter = needsScatter };
             if (cache.TryGetValue(key, out var entry) && entry.Request == layerRequest &&
                 entry.Histogram == needsHistogram && entry.Scatter == needsScatter) continue;
 

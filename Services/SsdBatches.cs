@@ -61,11 +61,9 @@ public static partial class ProductYieldService
                     for (int i = 0; i < source.Count; i++)
                     {
                         if ((i & 1023) == 0) AnalysisOperation.CheckCancellation();
-                        string identity = reader.ReadString();
                         var row = SsdIdentity.Read(reader);
                         string wafer = stage.Kind == "FT" ? "" : file.WaferOverride.Length > 0 ? file.WaferOverride : row.Wafer;
-                        bool known = identity.Length > 0;
-                        var key = new DeviceKey(stage.Kind, lot, wafer, known ? identity : $"UNKNOWN:{file.Id}:{row.Row}");
+                        var key = DeviceKey.From(stage.Kind, lot, wafer, file.Id, row, source.BySerial);
                         Scopes.TryAdd((stage.Kind, lot, wafer), Scopes.Count);
                         DateTime? time = file.TestTime;
                         if (fromStdf)
@@ -76,7 +74,7 @@ public static partial class ProductYieldService
                         }
                         if (!locateRows)
                         {
-                            links.Add(new(stage.Kind, lot, wafer, stage.Id, Month(time)));
+                            links.Add(new(stage.Kind, lot, wafer, stage.Id, sources.Period(time)));
                             if (stage.Kind == "CP" && row.X is int x && row.Y is int y)
                             {
                                 var scope = (lot, wafer);
@@ -90,10 +88,13 @@ public static partial class ProductYieldService
                             }
                         }
                         var part = parts[(int)((uint)key.GetHashCode() % count)];
-                        part.Write(index); part.Write(wafer); part.Write(key.Identity); part.Write(known);
+                        part.Write(index); part.Write(wafer);
                         if (locateRows) (row with { Time = time }).Write(part);
                         else
                         {
+                            part.Write((byte)key.IdKind);
+                            if (key.IdKind == DatasetService.ChipIdKind.Coordinates) { part.Write(key.X); part.Write(key.Y); }
+                            else part.Write(key.Id!);
                             part.Write(row.HBin); part.Write(row.SBin);
                             part.Write(time.HasValue); if (time is DateTime t) part.Write(t.ToBinary());
                         }
@@ -128,21 +129,26 @@ public static partial class ProductYieldService
                         AnalysisOperation.CheckCancellation();
                         int index = r.ReadInt32();
                         var source = Files[index];
-                        var key = new DeviceKey(source.Stage.Kind, source.File.Lot.Trim(), labels.Get(r.ReadString()), r.ReadString());
-                        bool known = r.ReadBoolean();
+                        string kind = source.Stage.Kind, lot = source.File.Lot.Trim(), wafer = labels.Get(r.ReadString());
+                        DeviceKey key;
                         Observation observation;
                         if (locateRows)
                         {
                             var row = SsdIdentity.Read(r);
+                            key = DeviceKey.From(kind, lot, wafer, source.File.Id, row, source.BySerial);
                             Order.TryAdd(key, ((long)index << 32) | (uint)row.Row);
-                            observation = known ? new TemperatureReading(row.HBin, row.SBin, source.Classifier.Classify(row.HBin),
+                            observation = key.Known ? new TemperatureReading(row.HBin, row.SBin, source.Classifier.Classify(row.HBin),
                                 row.Time, source.File.Id, row.Row, row.Serial, row.Site, row.Wafer, row.X, row.Y, row.Uuid)
                                 : new Observation(false, row.HBin, row.SBin, source.Classifier.Classify(row.HBin), row.Time);
                         }
                         else
                         {
-                            string hbin = r.ReadString(), sbin = r.ReadString();
-                            observation = new(known, hbin, sbin, source.Classifier.Classify(hbin),
+                            var idKind = (DatasetService.ChipIdKind)r.ReadByte();
+                            key = idKind == DatasetService.ChipIdKind.Coordinates
+                                ? new(kind, lot, wafer, idKind, null, r.ReadInt32(), r.ReadInt32())
+                                : new(kind, lot, wafer, idKind, r.ReadString());
+                            string hbin = labels.Get(r.ReadString()), sbin = labels.Get(r.ReadString());
+                            observation = new(key.Known, hbin, sbin, source.Classifier.Classify(hbin),
                                 r.ReadBoolean() ? DateTime.FromBinary(r.ReadInt64()) : null);
                         }
                         RecordObservation(product, devices, key, source.Stage.Id, observation);

@@ -73,7 +73,31 @@ static class Probe
     static void Views()
     {
         using var operation = new AnalysisOperation();
+        var rng = new Random(711);
+        foreach (int rows in new[] { 1, 63, 64, 65, 127, 128, 129, 16383, 16384, 16385, 50000 })
+        foreach (int percent in new[] { 0, 1, 10, 50, 90, 99, 100 })
+        {
+            var included = new SsdValidity(rows, 0);
+            var omitted = new SsdValidity(rows, rows);
+            var reference = new List<int>();
+            for (int row = 0; row < rows; row++)
+            {
+                if (rng.Next(100) < percent) { included.Mark(row); reference.Add(row); }
+                else omitted.Unmark(row);
+            }
+            if (included.Finish() != reference.Count || omitted.Finish() != reference.Count ||
+                reference.Where((row, rank) => included.Row(rank) != row || omitted.Row(rank) != row).Any())
+                throw new Exception($"Mask position error {rows}/{percent}");
+        }
+        Check(true, "77 sparse and dense masks match all selected row ordinals across word and page boundaries");
         var source = Fixture();
+        Check(source.DeviceCount == 3 && !source.MultipleDeviceWafers &&
+            source.DeviceProjection.Select(d => d.SerialNumber).SequenceEqual(new[] { "r2", "r3", "r4" }),
+            "unique-device index uses the last chip at each location in original location order");
+        var snapshot = source.Devices;
+        snapshot[0].HBin = "edited";
+        Check(ReferenceEquals(snapshot, source.Devices) && source.Records[2].HBin == "1",
+            "public device details remain editable without changing source measurements or bins");
         var expected = new Dictionary<RetestMode, string>
         {
             [RetestMode.First] = "r0:a,b;r1:c;r3:a,b;r4:",
@@ -247,10 +271,12 @@ static class Probe
             var full = DataFileService.ReadForYield(multi, cp, default);
             var emitted = new List<CsvRecord>();
             var tail = DataFileService.ReadForYield(multi, cp, default, yieldRow: emitted.Add);
-            Check(emitted.Count >= 2048 && full.Records.Count == 4502 &&
+            Check(emitted.Count >= 2048 && full.Records.Count == 4504 &&
+                full.Records[0].ChipSerialNumber == "0-0-1" && full.Records[2].ChipSerialNumber == "0-0-3" &&
+                full.Records.Count(r => r.HBin == "" && r.HasNonblankMeasurements) == 2 &&
                 emitted.Concat(tail.Records).Select(r => (r.ChipSerialNumber, r.X, r.Y, r.WaferId, r.Site, r.HBin, r.StdfTestTime))
                     .SequenceEqual(full.Records.Select(r => (r.ChipSerialNumber, r.X, r.Y, r.WaferId, r.Site, r.HBin, r.StdfTestTime))),
-                "multi-site STDF streaming preserves original PIR order across batches");
+                "multi-site STDF streaming preserves PIR order across batches, skips empty PIRs and recovers measured parts missing PRRs");
         }
         using var cts = new CancellationTokenSource(); cts.Cancel();
         Reject<OperationCanceledException>(() => DataFileService.ReadForYield(path, config, cts.Token), "yield read honors cancellation");
@@ -272,6 +298,7 @@ static class Probe
             // Three sites start in order and finish in reverse, across the 2,048-record streaming boundary.
             for (int cycle = 0; cycle < cycles; cycle++)
             {
+                if (cycle == 413) R(5, 10, w => { w.Write((byte)1); w.Write((byte)1); });
                 for (byte site = 1; site <= 3; site++)
                     R(5, 10, w => { w.Write((byte)1); w.Write(site); });
                 for (byte site = 3; site > 0; site--)
@@ -287,6 +314,11 @@ static class Probe
             R(15, 15, w => { U4(w, 901); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((byte)0); U2(w, 0); U2(w, 2); U4(w, BitConverter.SingleToUInt32Bits(2)); U4(w, BitConverter.SingleToUInt32Bits(3)); });
             R(15, 20, w => { U4(w, 902); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); });
             R(5, 20, w => { w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); U2(w, 4); U2(w, (ushort)(wafer + 1)); U2(w, 1); U2(w, 2); U2(w, 3); U4(w, 0); C(w, "S" + wafer); });
+            if (cycles > 0)
+            {
+                R(5, 10, w => { w.Write((byte)1); w.Write((byte)1); });
+                R(15, 10, w => { U4(w, 900); w.Write((byte)1); w.Write((byte)1); U2(w, 0); U4(w, BitConverter.SingleToUInt32Bits(1.5f)); });
+            }
             R(2, 20, w => { w.Write((byte)1); w.Write((byte)1); for (int i = 0; i < 6; i++) U4(w, 30); C(w, "W" + wafer); });
         }
         R(1, 20, w => { U4(w, 40); w.Write((byte)' '); });
@@ -617,6 +649,100 @@ static class Probe
         }
         Reject<InvalidDataException>(() => ConfigLoader.Parse(legacy + "\n[Scatter]\nScatterShowMean=maybe"), "invalid scatter boolean is rejected");
     }
+    static void HistogramLookup()
+    {
+        string[] codes = ["", "01", "1.0", "-0", "  12 ", "1e+2", "cat", "中文", "١", "1,000",
+            "9999999999999999999999999999", "79228162514264337593543950335", "79228162514264337593543950336"];
+        Check(Enumerable.Range(0, 65536).Select(i => i.ToString(CultureInfo.InvariantCulture)).Concat(codes)
+            .All(raw => BinStatisticsService.NormalizeBin(raw) ==
+                (decimal.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                ? number.ToString("G29", CultureInfo.InvariantCulture) : raw.Trim().ToUpperInvariant())),
+            "bin fast path agrees with decimal G29 and text classification");
+        var item = Fixture().Items[0];
+        var request = new DetailRequest(item, null, 2, 40, true, true, true, true, true);
+        var cache = new DetailCache();
+        var histogram = cache.Calculate(request with { IncludeScatter = false }, default);
+        var scatter = cache.Calculate(request with { IncludeHistogram = false }, default);
+        var both = cache.Calculate(request, default);
+        Check(histogram.Scatter.SampleCount == 0 && histogram.Bins.Sum(b => b.Count) == item.Values.Count &&
+            scatter.Bins.Count == 0 && scatter.Scatter.SampleCount == item.Values.Count &&
+            ReferenceEquals(histogram.Bins, both.Bins) && ReferenceEquals(scatter.Scatter, both.Scatter) &&
+            ReferenceEquals(histogram.Statistics, both.Statistics) && ReferenceEquals(scatter.Statistics, both.Statistics),
+            "chart visibility avoids hidden work and restores both plots from the same statistics");
+        var reverse = new DetailCache();
+        var pointsFirst = reverse.Calculate(request with { IncludeHistogram = false }, default);
+        var restored = reverse.Calculate(request, default);
+        Check(pointsFirst.Bins.Count == 0 && ReferenceEquals(pointsFirst.Scatter, restored.Scatter) &&
+            restored.Bins.Select(b => (b.From, b.To, b.Count)).SequenceEqual(both.Bins.Select(b => (b.From, b.To, b.Count))) &&
+            reverse.Calculate(request with { IncludeScatter = false }, default).Scatter.SampleCount == 0,
+            "scatter-only first visit restores exact histogram boundaries");
+        var random = new Random(9922);
+        int scenarios = 0;
+        foreach (var mode in new[] { 0, 1, 2 })
+        foreach (bool integers in new[] { false, true })
+        foreach (var factor in new[] { .001, 1d, 1000d })
+        foreach (var bounds in new (double? Lo, double? Hi)[] { (null, null), (1, null), (null, -1), (0, 0), (-3, 7), (7, -3), (-4, Math.BitDecrement(4)) })
+        foreach (int count in new[] { 1, 2, 9, 99, 1000 })
+        {
+            var input = Enumerable.Range(0, 1100).Select(i => integers ? random.Next(-33, 39) : 60 * random.NextDouble() - 30)
+                .Concat(new[] { -4d, -3, -1, -0d, 0, 1, 4, 7, Math.BitDecrement(4), Math.BitIncrement(7), Math.BitDecrement(-3) })
+                .Select(x => new TestValue { Value = x / factor }).ToArray();
+            double? low = bounds.Lo / factor, high = bounds.Hi / factor;
+            var limits = HistogramService.FindIntegerLimits(input, factor, low, high, default);
+            var range = mode switch
+            {
+                1 when low < high => HistogramService.SpecRange(low.Value, high.Value),
+                2 => HistogramService.MedianRange(input, default, out _, out _),
+                _ => HistogramService.FixedRange(input, low, high, true, default)
+            };
+            var actual = HistogramService.CreateRangeBins(input, count, range.From, range.To, low, high, true, limits, factor, default);
+            if (actual.View == null) continue;
+            var reference = limits != null || factor == 1 ? actual :
+                HistogramService.CreateRangeBins(input, count, range.From, range.To, low, high, true, limits, 1, default);
+            int[] hits = new int[reference.Bins.Count];
+            foreach (var value in input)
+            {
+                int found = HistogramService.FindBin(reference.Bins, limits != null ? value.Value * factor : value.Value);
+                if (found >= 0) hits[found]++;
+            }
+            if (!hits.SequenceEqual(actual.Bins.Select(b => b.Count))) throw new Exception($"Histogram counts: {mode}/{integers}/{factor}/{bounds}/{count}");
+            scenarios++;
+        }
+        Check(scenarios > 500, $"{scenarios} histogram distributions match binary search including spec cuts and adjacent doubles");
+    }
+    static void ExactQuantiles()
+    {
+        var random = new Random(331);
+        int cases = 0;
+        foreach (int n in Enumerable.Range(1, 256).Concat(new[] { 501, 4096, 65537, 100000 }))
+            for (int kind = 0; kind < 8; kind++)
+            {
+                double[] input = Enumerable.Range(0, n).Select(i => kind switch
+                {
+                    0 => random.NextDouble() * 1e11 - 1e10, 1 => (double)random.Next(7),
+                    2 => i, 3 => -i, 4 => 4.2, 5 => i < n / 2 ? i : n - i,
+                    6 => i % 3 == 0 ? -0d : 0d,
+                    _ => (i % 2 == 0 ? 1d : -1d) * Math.ScaleB(random.NextDouble(), random.Next(-1074, 1024))
+                }).ToArray();
+                var values = input.Select(v => new TestValue { Value = v }).ToArray();
+                Array.Sort(input);
+                double Q(double percentile)
+                {
+                    double p = percentile * (n - 1);
+                    int k = (int)p;
+                    return k + 1 == n ? input[k] : input[k] * (1 - (p - k)) + input[k + 1] * (p - k);
+                }
+                static long Bits(double x) => BitConverter.DoubleToInt64Bits(x);
+                double median = (n & 1) != 0 ? input[n / 2] : input[n / 2 - 1] * .5 + input[n / 2] * .5;
+                HistogramService.MedianRange(values, default, out double center, out double sigma);
+                if (Bits(StatisticsService.CalculateMedian(values)!.Value) != Bits(median) ||
+                    Bits(center) != Bits(Q(.5)) || Bits(sigma) != Bits((Q(.75) - Q(.25)) / 1.349))
+                    throw new Exception($"Quantile mismatch {n} / {kind}");
+                cases++;
+            }
+        Check(StatisticsService.CalculateMedian(Array.Empty<TestValue>()) == null,
+            $"{cases} exact median and interpolated quartile cases match full sort bit for bit");
+    }
     static int Main(string[] args)
     {
         try
@@ -624,7 +750,7 @@ static class Probe
             folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
             new SsdStorage(args.Contains("--ssd"), 256).Save();
-            ScatterReferenceConfig(); Views(); SelectionMatrix(); Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); CompactFailExport();
+            ExactQuantiles(); HistogramLookup(); ScatterReferenceConfig(); Views(); SelectionMatrix(); Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); CompactFailExport();
             Console.WriteLine($"ALL {checks} CORE MEMORY CHECKS PASSED"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

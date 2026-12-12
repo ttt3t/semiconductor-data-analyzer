@@ -172,6 +172,22 @@ internal ref struct StdfFields
         return length == 0 ? "" : Encoding.Latin1.GetString(Take(length));
     }
     public string? OptionalCn() => Remaining == 0 ? null : Cn();
+    public string InheritedCn(string fallback)
+    {
+        if (Remaining == 0) return fallback;
+        int length = U1();
+        if (length == 0) return fallback;
+        var text = Take(length);
+        if (length == 1 && text[0] == 0) return "";
+        // PTR names normally repeat for every part. Compare the Latin-1 bytes directly.
+        if (length == fallback.Length)
+        {
+            int i = 0;
+            while (i < length && text[i] == fallback[i]) i++;
+            if (i == length) return fallback;
+        }
+        return Encoding.Latin1.GetString(text).Trim();
+    }
     public void SkipCn() => Skip(U1());
     public void OptionalSkipCn() { if (Remaining > 0) Skip(U1()); }
     public void OptionalBits() { if (Remaining > 0) Skip((U2() + 7) / 8); }

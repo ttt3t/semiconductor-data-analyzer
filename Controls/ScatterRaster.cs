@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using SemiconductorCsvAnalyzer.Services;
 
@@ -45,37 +46,96 @@ internal static class ScatterRaster
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void StampCross(uint[] pixels, int width, int height, int x, int y,
-        int radius, (int X, int Y)[] offsets, uint color, byte[]? coverage = null)
+        int radius, (int X, int Y)[] offsets, uint color, byte[]? coverage = null, int layers = 1)
     {
         int kind = color == Mark ? 3 : color == Fail ? 2 : 1;
         if (x >= radius && x < width - radius && y >= radius && y < height - radius)
         {
             int center = y * width + x;
-            foreach (var offset in offsets) Pixel(pixels, coverage, center + offset.Y * width + offset.X, color, kind);
+            foreach (var offset in offsets) Pixel(pixels, coverage, center + offset.Y * width + offset.X, color, kind, layers);
         }
         else
         {
             foreach (var offset in offsets)
             {
                 int px = x + offset.X, py = y + offset.Y;
-                if ((uint)px < (uint)width && (uint)py < (uint)height) Pixel(pixels, coverage, py * width + px, color, kind);
+                if ((uint)px < (uint)width && (uint)py < (uint)height) Pixel(pixels, coverage, py * width + px, color, kind, layers);
             }
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Pixel(uint[] pixels, byte[]? coverage, int index, uint color, int kind)
+    private static void Pixel(uint[] pixels, byte[]? coverage, int index, uint color, int kind, int layers)
     {
         if (coverage == null) { pixels[index] = color; return; }
         int old = coverage[index], priority = kind << 4;
         // A byte stores priority plus a capped overlap count. Blue > red > green,
         // independent of record order; colors never blend into an ambiguous brown.
         if ((old & 0xf0) > priority) return;
-        int count = (old & 0xf0) == priority ? Math.Min(9, (old & 15) + 1) : 1;
+        int count = (old & 0xf0) == priority ? Math.Min(9, (old & 15) + layers) : layers;
         int next = priority | count;
         if (old == next) return; // Nine 50% layers already round to fully opaque.
         coverage[index] = (byte)next;
         pixels[index] = DensityColors[kind - 1][count];
+    }
+
+    internal static void DrawPoints(uint[] pixels, byte[]? coverage, int width, int height, ScatterSeries series,
+        double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY,
+        int radius, (int X, int Y)[] offsets, bool[] marked, uint? color)
+    {
+        double edge = scaleX > 0 ? (radius + 1) / scaleX : 1;
+        int start = series.RasterStart(visibleMinX - edge);
+        // At high density all samples still contribute. Combine identical projected centres in
+        // one screen column, preserving the exact priority and opacity of overlapping crosses.
+        // Waterfall strokes are order dependent, so keep their original draw order.
+        int length = height + radius * 2, used = 0, column = 0;
+        int[]? bins = null;
+        if (coverage != null && color == null && scaleX < 1d / 64 && series.RasterCount > width * 64)
+        {
+            bins = ArrayPool<int>.Shared.Rent(length * 2);
+            Array.Clear(bins, 0, length);
+        }
+        try
+        {
+            for (int i = start; i < series.RasterCount; i++)
+            {
+                var point = series.RasterPoint(i);
+                if (point.Index > visibleMaxX + edge) break;
+                double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX);
+                double y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
+                if (!double.IsFinite(x) || !double.IsFinite(y) || x < -radius - .5 || x >= width + radius + .5 ||
+                    y < -radius - .5 || y >= height + radius + .5) continue;
+                int px = (int)Math.Round(x), py = (int)Math.Round(y);
+                bool selected = i < marked.Length && marked[i];
+                if (bins == null)
+                {
+                    uint ink = selected ? Mark : color ?? (point.OutOfSpec ? Fail : Pass);
+                    StampCross(pixels, width, height, px, py, radius, offsets, ink, coverage);
+                    continue;
+                }
+                int slot = py + radius;
+                if ((uint)slot >= (uint)length) continue;
+                if (px != column) { Flush(); column = px; }
+                int old = bins[slot], priority = selected ? 48 : point.OutOfSpec ? 32 : 16;
+                if (old == 0) bins[length + used++] = slot;
+                if (old < priority) bins[slot] = priority + 1;
+                else if (old < priority + 9) bins[slot] = old + 1;
+            }
+            if (used != 0) Flush();
+        }
+        finally { if (bins != null) ArrayPool<int>.Shared.Return(bins); }
+
+        void Flush()
+        {
+            for (int j = 0; j < used; j++)
+            {
+                int slot = bins![length + j], count = bins[slot];
+                uint ink = count >= 48 ? Mark : count >= 32 ? Fail : Pass;
+                StampCross(pixels, width, height, column, slot - radius, radius, offsets, ink, coverage, count & 15);
+                bins[slot] = 0;
+            }
+            used = 0;
+        }
     }
 
     internal static void DrawConnections(uint[] pixels, int width, int height, ScatterSeries series,
@@ -96,9 +156,11 @@ internal static class ScatterRaster
             verticalX = -1;
         }
 
+        var previous = series.RasterPoint(start);
         for (int i = start + 1; i <= end; i++)
         {
-            var a = series.RasterPoint(i - 1); var b = series.RasterPoint(i);
+            var a = previous; var b = series.RasterPoint(i);
+            previous = b;
             bool boundary = group < groups.Length && b.Index > groups[group].EndIndex;
             if (boundary)
                 while (group < groups.Length && b.Index > groups[group].EndIndex) group++;

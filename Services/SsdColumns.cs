@@ -8,15 +8,18 @@ namespace SemiconductorCsvAnalyzer.Services;
 /// <summary>Transpose one bounded row batch at a time. Each column in a batch is one sequential range.</summary>
 internal sealed class SsdColumns
 {
-    private readonly FileStream _file;
+    private FileStream _file;
     private readonly int _rows, _width, _stride;
-    private readonly long _start;
+    private long _start;
     private readonly Page?[] _pages;
     private double[] _batch = [];
-    private int _first;
+    private float[] _stdfBatch = [];
+    internal bool NativeStdf { get; }
+    private readonly int _cellBytes;
+    private int _first, _rowBatch = -1;
     private sealed class Page
     {
-        public double[]? Data;
+        public byte[]? Data;
         public LinkedListNode<Page>? Node;
     }
 
@@ -24,7 +27,7 @@ internal sealed class SsdColumns
     private static readonly LinkedList<Page> Hot = new();
     private static long _bytes;
     [ThreadStatic] private static Page? _previous;
-    [ThreadStatic] private static double[]? _scratch;
+    [ThreadStatic] private static byte[]? _scratch;
     [ThreadStatic] private static Page? _lastScan;
     [ThreadStatic] private static bool Scanning;
 
@@ -39,12 +42,16 @@ internal sealed class SsdColumns
         public void Dispose() => Scanning = _previous;
     }
 
-    internal SsdColumns(FileStream file, int rows, int width, RawMeasurementStore? owner, long start = 0)
+    internal SsdColumns(FileStream file, int rows, int width, RawMeasurementStore? owner, long start = 0, bool nativeStdf = false)
     {
         if (owner != null) Attach(owner);
         _file = file; _rows = rows; _width = width; _start = start;
         _stride = Math.Min(16384, Math.Max(1, 2097152 / width));
-        _pages = new Page?[checked(((rows - 1) / _stride + 1) * width)];
+        NativeStdf = nativeStdf;
+        _cellBytes = nativeStdf ? sizeof(float) : sizeof(double);
+        // Row-wise reads (Run, export, merge) share one batch per source, counted in
+        // the same LRU. A sequential export should not evict the interactive columns.
+        _pages = new Page?[checked(((rows - 1) / _stride + 1) * width + (nativeStdf ? 1 : 0))];
     }
 
     // A merged view may retain rows from only one input. Keep the numeric file alive
@@ -66,7 +73,7 @@ internal sealed class SsdColumns
             {
                 if (page?.Node == null) continue;
                 Hot.Remove(page.Node);
-                _bytes -= page.Data!.Length * sizeof(double);
+                _bytes -= page.Data!.Length;
                 page.Node = null;
                 page.Data = null;
             }
@@ -79,6 +86,11 @@ internal sealed class SsdColumns
         if (row > 0) FlushBatch(row);
         _first = row;
         int count = Math.Min(_rows - row, _stride) * _width;
+        if (NativeStdf)
+        {
+            if (_stdfBatch.Length < count) _stdfBatch = new float[count];
+            return;
+        }
         if (_batch.Length < count) _batch = new double[count];
         Array.Fill(_batch, double.NaN, 0, count);
     }
@@ -86,20 +98,39 @@ internal sealed class SsdColumns
     internal void Set(int column, int row, double value) =>
         _batch[column * Math.Min(_stride, _rows - _first) + row - _first] = value;
 
-    private void FlushBatch(int next) =>
-        _file.Write(MemoryMarshal.AsBytes(_batch.AsSpan(0, (next - _first) * _width)));
+    internal void SetStdfRow(int row, ReadOnlySpan<float> values)
+    {
+        int count = Math.Min(_stride, _rows - _first);
+        for (int column = 0, index = row - _first; column < values.Length; column++, index += count)
+            _stdfBatch[index] = values[column];
+    }
+
+    private void FlushBatch(int next)
+    {
+        int count = (next - _first) * _width;
+        _file.Write(NativeStdf ? MemoryMarshal.AsBytes(_stdfBatch.AsSpan(0, count))
+            : MemoryMarshal.AsBytes(_batch.AsSpan(0, count)));
+    }
 
     internal void Finish()
     {
         FlushBatch(_rows);
         _file.Flush();
         _batch = [];
+        _stdfBatch = [];
     }
 
     internal void CopyTo(Stream target)
     {
         _file.Position = 0;
         SsdStorage.Copy(_file, target);
+    }
+
+    internal void UseSnapshot(string path, long start)
+    {
+        _file.Dispose();
+        _file = SsdStorage.Open(path);
+        _start = start;
     }
 
     internal static void Trim()
@@ -116,19 +147,22 @@ internal sealed class SsdColumns
         }
     }
 
-    private double[] Block(int column, int first)
+    private byte[] Block(int column, int first)
     {
-        int slot = first / _stride * _width + column;
+        int slot = column < 0 ? _pages.Length - 1 : first / _stride * _width + column;
         var page = _pages[slot] ?? Interlocked.CompareExchange(ref _pages[slot], new Page(), null) ?? _pages[slot]!;
         int count = Math.Min(_stride, _rows - first);
         var values = Volatile.Read(ref page.Data);
-        if (values != null && (Scanning || _previous == page)) return values;
-        if (Scanning)
+        // RawMeasurementStore serializes copying a row. No caller retains the batch buffer.
+        bool refill = column < 0 && _rowBatch != first;
+        if (!refill && values != null && (Scanning || _previous == page)) return values;
+        int size = count * _cellBytes * (column < 0 ? _width : 1);
+        if (Scanning && column >= 0)
         {
             // A full summary scan must not evict interactive pages, or fill RAM with one-use columns.
             if (_lastScan == page) return _scratch!;
             _lastScan = null;
-            if (_scratch == null || _scratch.Length < count) _scratch = new double[count];
+            if (_scratch == null || _scratch.Length < size) _scratch = new byte[size];
             Read(_scratch);
             _lastScan = page;
             return _scratch;
@@ -137,20 +171,27 @@ internal sealed class SsdColumns
         lock (page)
         {
             values = page.Data;
-            if (values == null)
+            if (values == null || refill)
             {
-                values = new double[count];
+                if (values == null || values.Length != size) values = new byte[size];
+                if (column < 0) _rowBatch = -1;
                 Read(values);
+                if (column < 0) _rowBatch = first;
             }
             lock (Hot)
             {
-                if (page.Node != null) Hot.Remove(page.Node);
-                else _bytes += count * sizeof(double);
-                page.Node = Hot.AddLast(page);
+                if (page.Node != null)
+                {
+                    Hot.Remove(page.Node);
+                    Hot.AddLast(page.Node);
+                    _bytes -= page.Data!.Length;
+                }
+                else page.Node = Hot.AddLast(page);
+                _bytes += size;
                 Volatile.Write(ref page.Data, values);
                 while (_bytes > SsdStorage.Current.PageBudget && Hot.First is { } node)
                 {
-                    _bytes -= node.Value.Data!.Length * sizeof(double);
+                    _bytes -= node.Value.Data!.Length;
                     Volatile.Write(ref node.Value.Data, null);
                     node.Value.Node = null;
                     Hot.RemoveFirst();
@@ -159,10 +200,10 @@ internal sealed class SsdColumns
             return values;
         }
 
-        void Read(double[] buffer)
+        void Read(byte[] buffer)
         {
-            long offset = _start + ((long)first * _width + (long)column * count) * sizeof(double);
-            var bytes = MemoryMarshal.AsBytes(buffer.AsSpan(0, count));
+            long offset = _start + ((long)first * _width + (long)Math.Max(0, column) * count) * _cellBytes;
+            var bytes = buffer.AsSpan(0, size);
             while (!bytes.IsEmpty)
             {
                 int read = RandomAccess.Read(_file.SafeFileHandle, bytes, offset);
@@ -176,15 +217,43 @@ internal sealed class SsdColumns
     internal double Get(int column, int row)
     {
         int first = row / _stride * _stride;
-        return Block(column, first)[row - first];
+        var bytes = Block(column, first).AsSpan();
+        return NativeStdf ? MemoryMarshal.Cast<byte, float>(bytes)[row - first]
+            : MemoryMarshal.Cast<byte, double>(bytes)[row - first];
     }
 
-    internal void Copy(int column, Span<double> target)
+    internal void CopyStdfRow(int row, Span<float> values)
     {
+        int first = row / _stride * _stride;
+        int count = Math.Min(_stride, _rows - first);
+        var block = MemoryMarshal.Cast<byte, float>(Block(-1, first).AsSpan());
+        for (int column = 0, index = row - first; column < values.Length; column++, index += count)
+            values[column] = block[index];
+    }
+
+    internal void Copy(int column, Span<double> target, bool skipMissing = false)
+    {
+        int written = 0;
         for (int first = 0; first < _rows; first += _stride)
         {
             AnalysisOperation.CheckCancellation();
-            Block(column, first).AsSpan(0, Math.Min(_rows - first, _stride)).CopyTo(target[first..]);
+            int count = Math.Min(_rows - first, _stride);
+            var bytes = Block(column, first).AsSpan(0, count * _cellBytes);
+            if (NativeStdf)
+            {
+                var source = MemoryMarshal.Cast<byte, float>(bytes);
+                if (skipMissing)
+                {
+                    foreach (float value in source) if (float.IsFinite(value)) target[written++] = value;
+                }
+                else for (int i = 0; i < source.Length; i++) target[first + i] = source[i];
+            }
+            else if (skipMissing)
+            {
+                foreach (double value in MemoryMarshal.Cast<byte, double>(bytes))
+                    if (double.IsFinite(value)) target[written++] = value;
+            }
+            else MemoryMarshal.Cast<byte, double>(bytes).CopyTo(target[first..]);
         }
     }
 
@@ -208,6 +277,7 @@ internal sealed class SsdValidity
         if (filled % 64 != 0) _bits[filled / 64] = (1UL << (filled % 64)) - 1;
     }
     internal void Mark(int row) => _bits[row / 64] |= 1UL << (row % 64);
+    internal void Unmark(int row) => _bits[row / 64] &= ~(1UL << (row % 64));
     internal bool Contains(int row) => (_bits[row / 64] & (1UL << (row % 64))) != 0;
     internal int Finish()
     {
@@ -218,7 +288,9 @@ internal sealed class SsdValidity
     }
     internal int Row(int index)
     {
-        int lo = 0, hi = _ends.Length;
+        // The physical row lies between the requested ordinal and that ordinal
+        // plus all missing cells. Dense partial retests usually need just one or two words.
+        int lo = index / 64, hi = _ends.Length - (_ends[^1] - index - 1) / 64;
         while (lo < hi)
         {
             int mid = (lo + hi) / 2;
@@ -227,6 +299,7 @@ internal sealed class SsdValidity
         }
         int skip = index - (lo > 0 ? _ends[lo - 1] : 0);
         ulong word = _bits[lo];
+        if (word == ulong.MaxValue) return lo * 64 + skip;
         if (System.Runtime.Intrinsics.X86.Bmi2.X64.IsSupported)
             word = System.Runtime.Intrinsics.X86.Bmi2.X64.ParallelBitDeposit(1UL << skip, word);
         else while (skip-- > 0) word &= word - 1;
@@ -236,10 +309,14 @@ internal sealed class SsdValidity
     {
         foreach (ulong word in _bits) writer.Write(word);
     }
-    internal static SsdValidity Read(BinaryReader reader, int rows)
+    internal static SsdValidity Read(BinaryReader reader, int rows, int[]? positions)
     {
         var mask = new SsdValidity(rows, 0);
         for (int i = 0; i < mask._bits.Length; i++) mask._bits[i] = reader.ReadUInt64();
-        return mask;
+        if (positions == null) return mask;
+        var selected = new SsdValidity(positions.Length, 0);
+        for (int i = 0; i < positions.Length; i++)
+            if (mask.Contains(positions[i])) selected.Mark(i);
+        return selected;
     }
 }

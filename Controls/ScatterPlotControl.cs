@@ -800,23 +800,12 @@ public partial class ScatterPlotControl : CachedPlotControl
             biasY = (_plotH - _offsetY + _dataMinY * _plotH * _scaleY * invSpanY) * pxPerDipY;
         }
 
-        int r = _stampRadius;
-        double edgeSamples = scaleX > 0 ? (r + 1) / scaleX : 1;
         uint? color = traceColor is Color tint ? ScatterRaster.Premultiply(tint.R, tint.G, tint.B, 172) : null;
         if (ShowConnections)
             ScatterRaster.DrawConnections(pixels, bmpW, bmpH, series, visMinX, visMaxX, scaleX, biasX, scaleY, biasY,
                 traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 76) : ScatterRaster.Connection);
-        int start = series.RasterStart(visMinX - edgeSamples);
-        for (int i = start; i < series.RasterCount; i++)
-        {
-            var point = series.RasterPoint(i);
-            if (point.Index > visMaxX + edgeSamples) break;
-            double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX), y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
-            if (!double.IsFinite(x) || !double.IsFinite(y) || x < -r - .5 || x >= bmpW + r + .5 || y < -r - .5 || y >= bmpH + r + .5) continue;
-            bool marked = i < markedPoints.Length && markedPoints[i];
-            uint ink = marked ? ScatterRaster.Mark : color ?? (point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass);
-            ScatterRaster.StampCross(pixels, bmpW, bmpH, (int)Math.Round(x), (int)Math.Round(y), r, _stampOffsets, ink, coverage);
-        }
+        ScatterRaster.DrawPoints(pixels, coverage, bmpW, bmpH, series, visMinX, visMaxX,
+            scaleX, biasX, scaleY, biasY, _stampRadius, _stampOffsets, markedPoints, color);
     }
 
     private void DrawGroupBoundaries(DrawingContext dc, double min, double max)

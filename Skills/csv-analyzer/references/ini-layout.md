@@ -1,6 +1,6 @@
 # INI 布局与身份列
 
-适用于 CSV Analyzer V2.1.9 CLI 的普通 CSV、文本表和 Excel。首次处理某种布局时，先看源文件，再配 INI，最后用只读的 `analyze` 核对。STDF 和软件导出的整合 CSV 已携带结构信息。
+适用于 CSV Analyzer V2.1.10 CLI 的普通 CSV、文本表和 Excel。首次处理某种布局时，先看源文件，再配 INI，最后用只读的 `analyze` 核对。STDF 和软件导出的整合 CSV 已携带结构信息。
 
 ## 1. 查看源文件
 

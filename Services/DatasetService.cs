@@ -27,21 +27,28 @@ public static partial class DatasetService
         return result;
     }
 
-    internal static (string Wafer, int? X, int? Y, string Fallback) ChipKey(CsvRecord record)
+    internal enum ChipIdKind : byte { Coordinates, Serial, Uuid, Record }
+    internal readonly record struct ChipIdentity(string Lot, string Wafer, int? X, int? Y, ChipIdKind Kind, string? Id);
+
+    internal static ChipIdentity ChipKey(CsvRecord record)
     {
         string lot = record.Lot.Trim();
-        string scope = $"LOT:{lot.Length}:{lot}|";
-        if (record.IsFtIdentity)
-            return ("", null, null, scope + (RetestIdentityService.FtKey(record) ?? "ROW:" + record.Id));
-        bool coordinates = record.X.HasValue && record.Y.HasValue;
-        string fallback = coordinates ? "" : !string.IsNullOrWhiteSpace(record.ChipSerialNumber)
-            ? "SN:" + record.ChipSerialNumber.Trim() : "ROW:" + record.Id;
-        return (record.WaferId, coordinates ? record.X : null, coordinates ? record.Y : null, scope + fallback);
+        string wafer = record.IsFtIdentity ? "" : record.WaferId;
+        if (record.IsFtIdentity && !record.UseFtSerialIdentity)
+            return !string.IsNullOrWhiteSpace(record.RetestUuid)
+                ? new(lot, wafer, null, null, ChipIdKind.Uuid, record.RetestUuid)
+                : new(lot, wafer, null, null, ChipIdKind.Record, record.Id);
+        if (!record.IsFtIdentity && record.X.HasValue && record.Y.HasValue)
+            return new(lot, wafer, record.X, record.Y, ChipIdKind.Coordinates, null);
+        string serial = record.ChipSerialNumber.Trim();
+        return serial.Length != 0
+            ? new(lot, wafer, null, null, ChipIdKind.Serial, serial)
+            : new(lot, wafer, null, null, ChipIdKind.Record, record.Id);
     }
 
-    private static (string Wafer, int? X, int? Y, string Fallback) DeviceKey(CsvRecord record) =>
+    private static ChipIdentity DeviceKey(CsvRecord record) =>
         record.IsFtIdentity || record.X.HasValue && record.Y.HasValue ? ChipKey(record) :
-            (record.WaferId, record.X, record.Y, $"LOT:{record.Lot.Trim().Length}:{record.Lot.Trim()}|ROW:" + record.Id);
+            new(record.Lot.Trim(), record.WaferId, record.X, record.Y, ChipIdKind.Record, record.Id);
 
     // Export needs raw record selection only, without rebuilding every numeric column.
     public static List<CsvRecord> SelectRetestRecords(List<CsvRecord> source, RetestMode mode, AnalyzerConfig? config = null)
@@ -51,33 +58,39 @@ public static partial class DatasetService
         if (mode == RetestMode.All) return source;
         if (mode != RetestMode.First && mode != RetestMode.Last && mode != RetestMode.OnlyRetests)
             throw new ArgumentOutOfRangeException(nameof(mode));
-        var groups = new Dictionary<(string Wafer, int? X, int? Y, string Fallback), List<int>>();
-        for (int row = 0; row < source.Count; row++)
+        // Build acquisition chains in selection order. Unique chips only need a row
+        // number. Allocate the links only when a physical chip is actually repeated.
+        var heads = new Dictionary<ChipIdentity, int>(source.Count);
+        int[]? next = null;
+        for (int i = 0; i < source.Count; i++)
         {
-            AnalysisOperation.CheckCancellation();
-            var key = ChipKey(source[row]);
-            if (!groups.TryGetValue(key, out var group)) groups[key] = group = new();
-            group.Add(row);
+            if ((i & 1023) == 0) AnalysisOperation.CheckCancellation();
+            int row = mode == RetestMode.Last ? i : source.Count - 1 - i;
+            ref int head = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                heads, ChipKey(source[row]), out bool repeated);
+            if (repeated)
+            {
+                next ??= new int[source.Count];
+                next[row] = head + 1;
+            }
+            head = row;
         }
-        if (groups.Count == source.Count)
+        if (next == null)
             return mode == RetestMode.OnlyRetests ? new List<CsvRecord>() : source;
-        // Resolve one chip at a time. Only compact presence masks survive the group;
-        // never retain a string HashSet for every selected record.
         var selected = new MeasurementCollection?[source.Count];
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var group in groups.Values)
+        foreach (int head in heads.Values)
         {
             AnalysisOperation.CheckCancellation();
-            if (group.Count == 1)
+            if (next[head] == 0)
             {
-                if (mode != RetestMode.OnlyRetests) selected[group[0]] = source[group[0]].Measurements;
+                if (mode != RetestMode.OnlyRetests) selected[head] = source[head].Measurements;
                 continue;
             }
             seen.Clear();
-            for (int i = 0; i < group.Count; i++)
+            for (int row = head; row >= 0; row = next[row] - 1)
             {
                 AnalysisOperation.CheckCancellation();
-                int row = group[mode == RetestMode.Last ? group.Count - 1 - i : i];
                 var measurements = source[row].Measurements.SelectKeys(key =>
                 {
                     bool first = seen.Add(key);
@@ -115,7 +128,11 @@ public static partial class DatasetService
         return TryValue(text, out double value) ? (value, null) : (null, text);
     }
 
-    public static CsvParseResult Build(List<TestItemData> items, List<CsvRecord> records)
+    public static CsvParseResult Build(List<TestItemData> items, List<CsvRecord> records) => Build(items, records, null);
+
+    // Only the parser's unmodified native schema can share R4 storage. Merged, converted
+    // and text inputs use the ordinary double path even if an item originated in STDF.
+    internal static CsvParseResult Build(List<TestItemData> items, List<CsvRecord> records, RawMeasurementStore? nativeStdf)
     {
         AnalysisOperation.CheckCancellation();
         var byId = new Dictionary<string, TestItemData>(items.Count, StringComparer.Ordinal);
@@ -145,7 +162,8 @@ public static partial class DatasetService
 
         var storage = AnalysisOperation.Storage;
         var disk = storage.Enabled && records.Count > 0 && items.Count > 0
-            ? new SsdColumns(storage.Temporary("columns"), records.Count, items.Count, records[0].Measurements.RawStore) : null;
+            ? new SsdColumns(storage.Temporary("columns"), records.Count, items.Count, records[0].Measurements.RawStore,
+                nativeStdf: nativeStdf != null) : null;
         var stores = disk == null ? null : new HashSet<RawMeasurementStore>();
         if (stores != null && records[0].Measurements.RawStore is { } firstStore) stores.Add(firstStore);
         var shared = disk == null ? null : new SsdTextPool();
@@ -156,7 +174,7 @@ public static partial class DatasetService
             else item.Values.Initialize(records, item.Id, item.IsStdfMeasurement);
             item.Errors.Reset(disk != null ? records : null);
         }
-        var devices = new Dictionary<(string Wafer, int? X, int? Y, string Record), DeviceInfo>(records.Count);
+        var devices = new Dictionary<ChipIdentity, CsvRecord>(records.Count);
         TestItemData[]? defaultItemsArray = null;
         MeasurementSchema? lastSchema = null;
         TestItemData[]? lastSchemaItems = null;
@@ -184,7 +202,7 @@ public static partial class DatasetService
                     record.Product = shared.Get(record.Product);
                     record.Program = shared.Get(record.Program);
                 }
-                if (measurements.Count > 0)
+                if (measurements.Count > 0 || disk?.NativeStdf == true)
                 {
                     var recordSchema = measurements.Schema!;
                     if (!ReferenceEquals(recordSchema, lastSchema))
@@ -222,6 +240,11 @@ public static partial class DatasetService
                     }
 
                     var rawRow = measurements.ReadRow(ref rowBuffer);
+                    if (disk?.NativeStdf == true)
+                    {
+                        disk.SetStdfRow(row, rawRow.StdfNumbers);
+                        measurements.SetStdfRow(row);
+                    }
                     var schemaItems = lastSchemaItems!;
                     for (int col = 0; col < schemaItems.Length; col++)
                     {
@@ -251,12 +274,7 @@ public static partial class DatasetService
                     string.IsNullOrWhiteSpace(record.SBin) &&
                     string.IsNullOrWhiteSpace(record.HBin);
                 if (blank) continue;
-                var key = DeviceKey(record);
-                devices[key] = new DeviceInfo
-                {
-                    WaferId = record.WaferId, SerialNumber = record.SerialNumber, X = record.X, Y = record.Y,
-                    Site = record.Site, Result = record.Result, SBin = record.SBin, HBin = record.HBin, Lot = record.Lot.Trim()
-                };
+                devices[DeviceKey(record)] = record;
             }
         }
         finally
@@ -265,8 +283,9 @@ public static partial class DatasetService
         }
 
         disk?.Finish();
+        if (disk?.NativeStdf == true) nativeStdf!.UseStdfColumns(disk);
         foreach (var item in items) { item.Values.Complete(); item.Errors.Complete(); }
-        return new CsvParseResult { Items = items, Records = records, Devices = devices.Values.ToList() };
+        return new CsvParseResult { Items = items, Records = records, DeviceRows = devices.Values.ToArray() };
     }
 
     public static CsvParseResult LoadSources(IReadOnlyList<CsvImportSource> sources, AnalyzerConfig config)
@@ -627,7 +646,7 @@ public static partial class DatasetService
         var data = DataFileService.ParseSource(source, layout, tarBatch, positions);
         if (source.RegistrationId != null && config.TestMode == TestAnalysisMode.FT)
             data.RetestIdentitySignature = RetestIdentityService.Signature(config);
-        if (source.WaferOverride is { Length: > 0 } && data.Devices.Select(d => d.WaferId).Distinct().Skip(1).Any())
+        if (source.WaferOverride is { Length: > 0 } && data.MultipleDeviceWafers)
             throw new InvalidDataException("含多晶圆的文件不能整体覆盖为一个片号，请在登记中清空晶圆覆盖值。");
         if (source.WaferOverride != null || source.LotOverride != null || source.ShowLotInWafer)
         {
@@ -639,14 +658,14 @@ public static partial class DatasetService
                 if (source.ShowLotInWafer) record.WaferId = record.Lot + " / " + record.WaferId;
             }
             data.Records = data.Records.ToList(); // Invalidate any previously materialized wafer-name cache.
-            data.Devices = BuildDevices(data.Records);
+            data.DeviceRows = BuildDeviceRows(data.Records);
         }
         return data;
     }
 
-    internal static CsvRecord CloneRecord(CsvRecord record) => new()
+    internal static CsvRecord CloneRecord(CsvRecord record) => new(record.GeneratedId, record.GeneratedId == Guid.Empty ? record.Id : null)
     {
-        Id = record.Id, WaferId = record.WaferId, SerialNumber = record.SerialNumber,
+        WaferId = record.WaferId, SerialNumber = record.SerialNumber,
         OriginalSerialNumber = record.OriginalSerialNumber,
         IsFtIdentity = record.IsFtIdentity, UseFtSerialIdentity = record.UseFtSerialIdentity,
         RetestUuid = record.RetestUuid, UuidTestNumbers = record.UuidTestNumbers,
@@ -658,9 +677,9 @@ public static partial class DatasetService
         Measurements = record.Measurements
     };
 
-    internal static List<DeviceInfo> BuildDevices(IReadOnlyList<CsvRecord> records)
+    internal static CsvRecord[] BuildDeviceRows(IReadOnlyList<CsvRecord> records)
     {
-        var devices = new Dictionary<(string Wafer, int? X, int? Y, string Record), DeviceInfo>(records.Count);
+        var devices = new Dictionary<ChipIdentity, CsvRecord>(records.Count);
         byte[]? rowBuffer = null;
         try
         {
@@ -700,19 +719,14 @@ public static partial class DatasetService
                     }
                     if (rawBlank) continue;
                 }
-                var keyForDevice = DeviceKey(record);
-                devices[keyForDevice] = new DeviceInfo
-                {
-                    WaferId = record.WaferId, SerialNumber = record.SerialNumber, X = record.X, Y = record.Y,
-                    Site = record.Site, Result = record.Result, SBin = record.SBin, HBin = record.HBin, Lot = record.Lot.Trim()
-                };
+                devices[DeviceKey(record)] = record;
             }
         }
         finally
         {
             if (rowBuffer != null) ArrayPool<byte>.Shared.Return(rowBuffer);
         }
-        return devices.Values.ToList();
+        return devices.Values.ToArray();
     }
 
     internal static TestItemData CloneItem(TestItemData item) => new()

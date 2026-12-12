@@ -156,6 +156,7 @@ static class Probe
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             string folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
+            typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
             Uuids(folder); Lots(folder); Colors(); RunScopes();
             Console.WriteLine($"Retest identity and cumulative-color checks passed: {checks}"); app.Shutdown(); return 0;
         }

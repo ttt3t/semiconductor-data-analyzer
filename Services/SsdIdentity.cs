@@ -10,7 +10,12 @@ internal readonly record struct SsdIdentity(int Row, string Wafer, string Serial
 {
     internal void Write(BinaryWriter w)
     {
-        w.Write(Row); w.Write(Wafer); w.Write(Serial); w.Write(Site);
+        w.Write(Row); WriteFields(w);
+    }
+
+    internal void WriteFields(BinaryWriter w)
+    {
+        w.Write(Wafer); w.Write(Serial); w.Write(Site);
         w.Write(Uuid != null); if (Uuid != null) w.Write(Uuid);
         w.Write(X.HasValue); if (X is int x) w.Write(x);
         w.Write(Y.HasValue); if (Y is int y) w.Write(y);
@@ -18,19 +23,29 @@ internal readonly record struct SsdIdentity(int Row, string Wafer, string Serial
         w.Write(Time.HasValue); if (Time is DateTime time) w.Write(time.ToBinary());
     }
 
-    internal static SsdIdentity Read(BinaryReader r) => new(r.ReadInt32(), r.ReadString(), r.ReadString(), r.ReadString(),
+    internal static SsdIdentity Read(BinaryReader r) => ReadFields(r, r.ReadInt32());
+
+    internal static SsdIdentity ReadFields(BinaryReader r, int row) => new(row, r.ReadString(), r.ReadString(), r.ReadString(),
         r.ReadBoolean() ? r.ReadString() : null, r.ReadBoolean() ? r.ReadInt32() : null, r.ReadBoolean() ? r.ReadInt32() : null,
         r.ReadString(), r.ReadString(), r.ReadBoolean() ? DateTime.FromBinary(r.ReadInt64()) : null);
 
-    internal static string? Key(CsvRecord record, bool ft) => ft ? RetestIdentityService.FtKey(record) :
-        record.X.HasValue && record.Y.HasValue ? $"XY:{record.X},{record.Y}" : null;
+    internal static SsdIdentity From(CsvRecord record, int row) => new(row, record.WaferId, record.ChipSerialNumber,
+        record.Site, record.RetestUuid, record.X, record.Y, record.HBin.Trim(), record.SBin.Trim(), record.StdfTestTime);
+
+    internal DatasetService.ChipIdKind IdentityKind(string kind, bool bySerial)
+    {
+        if (kind == "CP") return X.HasValue && Y.HasValue ? DatasetService.ChipIdKind.Coordinates : DatasetService.ChipIdKind.Record;
+        if (bySerial) return string.IsNullOrWhiteSpace(Serial) ? DatasetService.ChipIdKind.Record : DatasetService.ChipIdKind.Serial;
+        return string.IsNullOrWhiteSpace(Uuid) ? DatasetService.ChipIdKind.Record : DatasetService.ChipIdKind.Uuid;
+    }
 
     internal sealed record Source(FileStream Stream, ManagedDataFile File, ProductTestStage Stage, int Count,
-        HBinClassifier Classifier, StdfFileMetadata? Metadata);
+        HBinClassifier Classifier, StdfFileMetadata? Metadata, bool BySerial);
 
     internal static Source Prepare(ManagedDataFile file, ProductTestStage stage, AnalyzerConfig config, ManagedFileResult state)
     {
-        const long magic = 0x315444495F414453;
+        const long magic = 0x325444495F414453;
+        bool bySerial = config.UuidTestNumbers.Count == 0;
         using var input = SourceFileReader.Open(file.FilePath);
         var stamp = new SourceFileStamp(input);
         _ = input.ReadByte();
@@ -48,11 +63,9 @@ internal readonly record struct SsdIdentity(int Row, string Wafer, string Serial
                 first ??= record.WaferId;
                 multiple |= first != record.WaferId;
                 empty |= string.IsNullOrWhiteSpace(record.WaferId);
-                string? key = Key(record, stage.Kind == "FT");
-                if (key == null) missing++;
-                w.Write(key ?? "");
-                new SsdIdentity(position, record.WaferId, record.ChipSerialNumber, record.Site,
-                    record.RetestUuid, record.X, record.Y, record.HBin.Trim(), record.SBin.Trim(), record.StdfTestTime).Write(w);
+                var identity = From(record, position);
+                if (identity.IdentityKind(stage.Kind, bySerial) == DatasetService.ChipIdKind.Record) missing++;
+                identity.Write(w);
                 count++;
             }
             var data = DataFileService.ReadForYield(file.FilePath, config, AnalysisOperation.Token, file.StdfMode,
@@ -95,7 +108,7 @@ internal readonly record struct SsdIdentity(int Row, string Wafer, string Serial
             // even if another window trims the cache meanwhile, without reserving a buffer per file.
             var classifier = new HBinClassifier(config);
             var snapshot = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1, FileOptions.SequentialScan);
-            return new(snapshot, file, stage, count, classifier, metadata);
+            return new(snapshot, file, stage, count, classifier, metadata, bySerial);
         }
     }
 }

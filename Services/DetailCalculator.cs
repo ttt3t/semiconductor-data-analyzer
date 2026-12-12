@@ -5,7 +5,11 @@ namespace SemiconductorCsvAnalyzer.Services;
 public sealed record DetailRequest(TestItemData Item, string? Site, int BinMode, int BinCount,
     bool IncludeOutOfLimit, bool ShowLsl, bool ShowUsl, bool ShowMean, bool ShowThreeSigma,
     string? Wafer = null, ScatterOrder ScatterOrder = ScatterOrder.SerialNumber,
-    IReadOnlyList<string>? WaferOrder = null, double HistogramRangeScale = 1, double HistogramCenterOffset = 0);
+    IReadOnlyList<string>? WaferOrder = null, double HistogramRangeScale = 1, double HistogramCenterOffset = 0)
+{
+    public bool IncludeHistogram { get; init; } = true;
+    public bool IncludeScatter { get; init; } = true;
+}
 
 public sealed record DetailResult(StatisticsResult Statistics, List<HistogramBin> Bins,
     double Mean, double Sigma, ScatterSeries Scatter)
@@ -22,13 +26,14 @@ public static class DetailCalculator
     public static DetailResult Calculate(DetailRequest request, CancellationToken token)
     {
         var prepared = Prepare(request, token);
+        if (!request.IncludeHistogram) return ScatterOnly(request, prepared);
         var original = CreateHistogram(request, prepared, token);
         return ApplyHistogramRange(request, prepared, original, token);
     }
 
     internal static DetailResult CalculateOverlay(DetailRequest request, bool histogram, bool scatter, CancellationToken token)
     {
-        if (histogram) return CreateHistogram(request, Prepare(request, token, scatter), token);
+        if (histogram) return CreateHistogram(request, Prepare(request with { IncludeHistogram = true, IncludeScatter = scatter }, token), token);
         return new(new StatisticsResult(), [], 0, 0, BuildScatter(request, SelectValues(request, token), token));
     }
 
@@ -47,23 +52,28 @@ public static class DetailCalculator
         return new IndexedTestValues(values, filtered);
     }
 
-    private static ScatterSeries BuildScatter(DetailRequest request, IReadOnlyList<TestValue> values, CancellationToken token) =>
+    internal static ScatterSeries BuildScatter(DetailRequest request, IReadOnlyList<TestValue> values, CancellationToken token) =>
         ScatterSeries.BuildSorted(values, request.Item.LowLimit, request.Item.HighLimit, request.ScatterOrder, token,
-            request.WaferOrder, trackChips: true).Scale(request.Item.DisplayFactor);
+            request.WaferOrder, trackChips: true, displayFactor: request.Item.DisplayFactor);
 
-    internal static PreparedDetail Prepare(DetailRequest request, CancellationToken token, bool includeScatter = true)
+    internal static DetailResult ScatterOnly(DetailRequest request, PreparedDetail prepared) =>
+        new(prepared.Statistics, [], prepared.Statistics.Mean * request.Item.DisplayFactor,
+            prepared.Statistics.StdDev * request.Item.DisplayFactor, prepared.Scatter);
+
+    internal static PreparedDetail Prepare(DetailRequest request, CancellationToken token)
     {
         var item = request.Item;
         var values = SelectValues(request, token);
         token.ThrowIfCancellationRequested();
         var statistics = StatisticsService.Calculate(values, item.LowLimit, item.HighLimit);
         token.ThrowIfCancellationRequested();
-        double factor = item.DisplayFactor;
-        var integerLimits = factor > 0 && double.IsFinite(factor)
-            ? HistogramService.FindIntegerLimits(values, factor, item.LowLimit, item.HighLimit, token)
-            : null;
-        return new(values, statistics, includeScatter ? BuildScatter(request, values, token) : ScatterSeries.Empty, integerLimits);
+        return new(values, statistics, request.IncludeScatter ? BuildScatter(request, values, token) : ScatterSeries.Empty,
+            request.IncludeHistogram ? IntegerLimits(item, values, token) : null);
     }
+
+    internal static HistogramIntegerLimits? IntegerLimits(TestItemData item, IReadOnlyList<TestValue> values, CancellationToken token) =>
+        item.DisplayFactor > 0 && double.IsFinite(item.DisplayFactor)
+            ? HistogramService.FindIntegerLimits(values, item.DisplayFactor, item.LowLimit, item.HighLimit, token) : null;
 
     internal static DetailResult CreateHistogram(DetailRequest request, PreparedDetail prepared, CancellationToken token)
     {
@@ -114,7 +124,8 @@ public static class DetailCalculator
 /// <summary>Accessed by the single detail worker. Retains one item/scope/order and three histogram modes.</summary>
 public sealed class DetailCache
 {
-    private (TestItemData Item, string? Site, string? Wafer, double? Lsl, double? Usl, int Count)? _key;
+    private (TestItemData Item, string? Site, string? Wafer, double? Lsl, double? Usl, int Count, double Factor)? _key;
+    private bool _hasScatter, _hasIntegerLimits;
     private ScatterOrder _order;
     private string[]? _waferOrder;
     private PreparedDetail? _prepared;
@@ -123,7 +134,8 @@ public sealed class DetailCache
     public DetailResult Calculate(DetailRequest request, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var key = (request.Item, request.Site, request.Wafer, request.Item.LowLimit, request.Item.HighLimit, request.Item.Values.Count);
+        var key = (request.Item, request.Site, request.Wafer, request.Item.LowLimit, request.Item.HighLimit,
+            request.Item.Values.Count, request.Item.DisplayFactor);
         if (_key != key || _prepared == null)
         {
             _prepared = null;
@@ -132,20 +144,28 @@ public sealed class DetailCache
             var prepared = DetailCalculator.Prepare(request, token);
             token.ThrowIfCancellationRequested();
             _prepared = prepared;
+            _hasScatter = request.IncludeScatter;
+            _hasIntegerLimits = request.IncludeHistogram;
             _order = request.ScatterOrder;
             _waferOrder = request.WaferOrder?.ToArray();
             _key = key;
         }
-        else if (_order != request.ScatterOrder || request.ScatterOrder == ScatterOrder.Wafer &&
-            !(_waferOrder == null ? request.WaferOrder == null : request.WaferOrder != null && _waferOrder.SequenceEqual(request.WaferOrder)))
+        else if (request.IncludeScatter && (!_hasScatter || _order != request.ScatterOrder || request.ScatterOrder == ScatterOrder.Wafer &&
+            !(_waferOrder == null ? request.WaferOrder == null : request.WaferOrder != null && _waferOrder.SequenceEqual(request.WaferOrder))))
         {
-            var scatter = ScatterSeries.BuildSorted(_prepared.Values, request.Item.LowLimit,
-                request.Item.HighLimit, request.ScatterOrder, token, request.WaferOrder, trackChips: true).Scale(request.Item.DisplayFactor);
+            var scatter = DetailCalculator.BuildScatter(request, _prepared.Values, token);
             token.ThrowIfCancellationRequested();
             _prepared = _prepared with { Scatter = scatter };
+            _hasScatter = true;
             foreach (var cached in _modes.Keys.ToArray()) _modes[cached] = _modes[cached] with { Scatter = scatter };
             _order = request.ScatterOrder;
             _waferOrder = request.WaferOrder?.ToArray();
+        }
+        if (!request.IncludeHistogram) return DetailCalculator.ScatterOnly(request, _prepared);
+        if (!_hasIntegerLimits)
+        {
+            _prepared = _prepared with { IntegerLimits = DetailCalculator.IntegerLimits(request.Item, _prepared.Values, token) };
+            _hasIntegerLimits = true;
         }
         var modeKey = (request.BinMode, request.BinCount, request.IncludeOutOfLimit);
         if (!_modes.TryGetValue(modeKey, out var original))
@@ -155,6 +175,7 @@ public sealed class DetailCache
             if (_modes.Count >= 3) _modes.Clear();
             _modes[modeKey] = original;
         }
-        return DetailCalculator.ApplyHistogramRange(request, _prepared, original, token);
+        var result = DetailCalculator.ApplyHistogramRange(request, _prepared, original, token);
+        return request.IncludeScatter || result.Scatter == ScatterSeries.Empty ? result : result with { Scatter = ScatterSeries.Empty };
     }
 }

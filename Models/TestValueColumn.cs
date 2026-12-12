@@ -18,17 +18,18 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
     private SsdValidity? _valid;
     internal bool OnSsd => _disk != null || _source?.OnSsd == true;
     internal SsdColumns? Storage => _disk;
-    internal IReadOnlyList<CsvRecord>? DenseRows => OnSsd && _count == _records.Count ? _records : null;
+    internal IReadOnlyList<CsvRecord>? DenseRows => _completed && _count == _records.Count ? _records : null;
+    internal bool SharesRows(IReadOnlyList<CsvRecord> records) => _completed && ReferenceEquals(_records, records);
     internal void Prefetch(CancellationToken token)
     {
         if (_source != null) _source.Prefetch(token);
         else _disk?.Prefetch(_column, token);
     }
 
-    internal void InitializeSsd(IReadOnlyList<CsvRecord> records, string testId, SsdColumns disk, int column)
+    internal void InitializeSsd(IReadOnlyList<CsvRecord> records, string testId, SsdColumns disk, int column, int[]? positions = null)
     {
         Clear();
-        _disk = disk; _column = column; _records = records; _testId = testId;
+        _disk = disk; _column = column; _records = records; _testId = testId; _sourceRows = positions;
     }
 
     internal void SaveValidity(System.IO.BinaryWriter writer)
@@ -37,10 +38,11 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         _valid?.Write(writer);
     }
 
-    internal void LoadValidity(System.IO.BinaryReader reader)
+    internal void LoadValidity(System.IO.BinaryReader reader, int sourceCount, int[]? positions)
     {
-        if (reader.ReadBoolean()) _valid = SsdValidity.Read(reader, _records.Count);
+        if (reader.ReadBoolean()) _valid = SsdValidity.Read(reader, sourceCount, positions);
         _count = _valid?.Finish() ?? _records.Count;
+        if (_count == _records.Count) _valid = null;
         _completed = true;
     }
     private TestValueColumn? _source;
@@ -68,7 +70,7 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         return _source != null ? _source.SourceNumber(_sourceRows![row]) : Number(_compact ? index : row);
     }
     internal CsvRecord GetRecordAt(int index) => _records[Row(index)];
-    private double Number(int offset) => _disk != null ? _disk.Get(_column, offset) :
+    private double Number(int offset) => _disk != null ? _disk.Get(_column, _sourceRows == null ? offset : _sourceRows[offset]) :
         _singleNumbers is { } singles ? singles[offset] : _numbers[offset];
 
     internal bool TryGetContiguousValues(out ReadOnlySpan<double> values)
@@ -87,7 +89,7 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         if (destination.Length < _count) throw new ArgumentException("Destination is too short.", nameof(destination));
         if (_disk != null)
         {
-            if (_valid == null) _disk.Copy(_column, destination);
+            if (_sourceRows == null) _disk.Copy(_column, destination, _valid != null);
             else for (int i = 0; i < _count; i++) destination[i] = GetValueAt(i);
             return;
         }
@@ -98,7 +100,13 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         }
         if (_source != null)
         {
-            for (int i = 0; i < _count; i++) destination[i] = GetValueAt(i);
+            if (_valid != null && _count >= _records.Count / 2)
+            {
+                int output = 0;
+                for (int row = 0; row < _records.Count; row++)
+                    if (_valid.Contains(row)) destination[output++] = _source.SourceNumber(_sourceRows![row]);
+            }
+            else for (int i = 0; i < _count; i++) destination[i] = GetValueAt(i);
             return;
         }
         var rows = _validRows;
@@ -128,7 +136,8 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         _compact = _completed = false;
     }
 
-    internal void InitializeView(TestValueColumn source, IReadOnlyList<CsvRecord> records, int[] sourceRows, string testId)
+    internal void InitializeView(TestValueColumn source, IReadOnlyList<CsvRecord> records, int[] sourceRows, string testId,
+        List<int>? changedRows)
     {
         Clear();
         // Capture storage, not a mutable column object. Either side detaches on edits.
@@ -138,13 +147,35 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         _records = records;
         _testId = testId;
         _completed = true;
+        // A dense source can only lose cells on rows masked by a partial retest.
+        // Keep a bit mask only for affected tests, without duplicating all valid indexes.
+        if (source.DenseRows != null)
+        {
+            _count = records.Count;
+            if (changedRows == null) return;
+            foreach (int row in changedRows)
+            {
+                if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
+                if (records[row].Measurements.ContainsKey(testId)) continue;
+                (_valid ??= new SsdValidity(records.Count, records.Count)).Unmark(row);
+            }
+            if (_valid != null) _count = _valid.Finish();
+            return;
+        }
         List<int>? valid = null;
+        int nextChange = 0;
         for (int row = 0; row < records.Count; row++)
         {
             if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
+            bool present = true;
+            if (changedRows != null && nextChange < changedRows.Count && changedRows[nextChange] == row)
+            {
+                nextChange++;
+                present = records[row].Measurements.ContainsKey(testId);
+            }
             if (_source.OnSsd)
             {
-                if (records[row].Measurements.ContainsKey(testId) && (_source._valid?.Contains(sourceRows[row]) ?? true))
+                if (present && (_source._valid?.Contains(sourceRows[row]) ?? true))
                 {
                     _valid?.Mark(row);
                     _count++;
@@ -152,7 +183,7 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
                 else _valid ??= new SsdValidity(records.Count, row);
                 continue;
             }
-            if (records[row].Measurements.ContainsKey(testId) && double.IsFinite(_source.GetSourceRowValue(sourceRows[row])))
+            if (present && double.IsFinite(_source.GetSourceRowValue(sourceRows[row])))
             {
                 _count++;
                 valid?.Add(row);
@@ -174,7 +205,7 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         {
             if (row != _count) _valid ??= new SsdValidity(_records.Count, _count);
             _valid?.Mark(row);
-            _disk.Set(_column, row, number);
+            if (!_disk.NativeStdf) _disk.Set(_column, row, number);
             _count++;
             return;
         }
@@ -295,10 +326,14 @@ public sealed class IndexedTestValues : IReadOnlyList<TestValue>
     internal double GetValueAt(int index) => _source is TestValueColumn col ? col.GetValueAt(_indices[index]) : _source[_indices[index]].Value;
     internal CsvRecord GetRecordAt(int index) => _source is TestValueColumn col ? col.GetRecordAt(_indices[index]) : _source[_indices[index]].Record;
 
-    internal void CopyValuesTo(Span<double> destination)
+    internal void CopyValuesTo(Span<double> destination, ReadOnlySpan<double> column = default)
     {
         int n = _indices.Count;
-        if (_source is TestValueColumn col)
+        if (!column.IsEmpty)
+        {
+            for (int i = 0; i < n; i++) destination[i] = column[_indices[i]];
+        }
+        else if (_source is TestValueColumn col)
         {
             for (int i = 0; i < n; i++)
                 destination[i] = col.GetValueAt(_indices[i]);

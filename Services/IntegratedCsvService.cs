@@ -181,85 +181,59 @@ public static class IntegratedCsvService
                 Metadata("#DisplayName", i => i.DisplayName);
                 if (extended) Metadata("#UnitMerge", UnitConversion.ExportMerge);
                 var presence = new char[items.Count];
-                var values = new string[items.Count];
+                // Format each cell once. The presence bitmap precedes the cells, so retain
+                // just one reusable row buffer until all outlier decisions are known.
+                var payload = new StringBuilder();
                 MeasurementSchema? lastSchema = null;
                 int[]? schemaIndices = null;
                 foreach (var record in records)
                 {
                     AnalysisOperation.CheckCancellation();
                     var measurements = record.Measurements;
-                    if (measurements.IsOnDisk && measurements.Schema is { } schema)
+                    var schema = measurements.IsOnDisk ? measurements.Schema : null;
+                    if (schema != null && !ReferenceEquals(schema, lastSchema))
                     {
-                        if (!ReferenceEquals(schema, lastSchema))
-                        {
-                            lastSchema = schema;
-                            schemaIndices = new int[items.Count];
-                            for (int i = 0; i < items.Count; i++)
-                                schemaIndices[i] = schema.Indices.TryGetValue(items[i].Id, out int idx) ? idx : -1;
-                        }
-                        var rawRow = measurements.Count > 0 ? measurements.ReadRow(ref rowBuffer) : null;
-                        var indices = schemaIndices!;
+                        lastSchema = schema;
+                        schemaIndices = new int[items.Count];
                         for (int i = 0; i < items.Count; i++)
-                        {
-                            int col = indices[i];
-                            bool present = col >= 0 && rawRow != null && measurements.PresentAt(col);
-                            if (!present)
-                            {
-                                presence[i] = '0';
-                                values[i] = "";
-                                continue;
-                            }
-                            if (rawRow!.IsNumeric(col))
-                            {
-                                double num = rawRow.ReadNumeric(col);
-                                if (outlierBounds != null && (num < outlierBounds[i].Lower || num > outlierBounds[i].Upper))
-                                {
-                                    presence[i] = '0';
-                                    values[i] = "";
-                                }
-                                else
-                                {
-                                    presence[i] = '1';
-                                    values[i] = num.ToString("R", CultureInfo.InvariantCulture);
-                                }
-                            }
-                            else
-                            {
-                                var raw = rawRow.RawTextSpan(col);
-                                if (outlierBounds != null && DatasetService.TryValue(raw, out double value) &&
-                                    (value < outlierBounds[i].Lower || value > outlierBounds[i].Upper))
-                                {
-                                    presence[i] = '0';
-                                    values[i] = "";
-                                }
-                                else
-                                {
-                                    presence[i] = '1';
-                                    values[i] = raw.IsEmpty ? "" : raw.ToString();
-                                }
-                            }
-                        }
+                            schemaIndices[i] = schema.Indices.TryGetValue(items[i].Id, out int idx) ? idx : -1;
                     }
-                    else
-                    {
-                        // Presence distinguishes an untested item from an actually blank measurement.
-                        for (int i = 0; i < items.Count; i++)
-                        {
-                            bool present = measurements.TryGetText(items[i].Id, out var raw);
-                            if (present && outlierBounds != null && DatasetService.TryValue(raw, out double value) &&
-                                (value < outlierBounds[i].Lower || value > outlierBounds[i].Upper)) present = false;
-                            // Removed values are absent, not new blank-value errors. Do not mutate the source.
-                            presence[i] = present ? '1' : '0';
-                            values[i] = present ? raw.ToString() : "";
-                        }
-                    }
+                    var row = schema != null && measurements.Count > 0 ? measurements.ReadRow(ref rowBuffer) : null;
+                    payload.Clear();
                     for (int i = 0; i < items.Count; i++)
-                        if (presence[i] == '1') values[i] = MeasurementDisplay.ExportText(items[i], values[i]);
-                    Row(new[] { record.WaferId, record.Id, record.SerialNumber, record.X?.ToString(CultureInfo.InvariantCulture) ?? "",
+                    {
+                        payload.Append(',');
+                        presence[i] = '0';
+                        ReadOnlySpan<char> raw = default;
+                        double number = 0;
+                        bool binary = false;
+                        if (schema != null)
+                        {
+                            int column = schemaIndices![i];
+                            if (row == null || column < 0 || !measurements.PresentAt(column)) continue;
+                            binary = row.IsNumeric(column);
+                            if (binary) number = row.ReadNumeric(column);
+                            else raw = row.RawTextSpan(column);
+                        }
+                        else if (!measurements.TryGetText(items[i].Id, out raw)) continue;
+
+                        double factor = items[i].DisplayFactor;
+                        bool numeric = binary || (outlierBounds != null || factor != 1) && DatasetService.TryValue(raw, out number);
+                        if (outlierBounds != null && numeric && (number < outlierBounds[i].Lower || number > outlierBounds[i].Upper))
+                            continue;
+                        presence[i] = '1';
+                        if (binary || numeric && factor != 1)
+                            payload.Append(CultureInfo.InvariantCulture, $"{number * factor:R}");
+                        else if (raw.IndexOfAny(EscapedCharacters) >= 0) payload.Append(Escape(raw.ToString()));
+                        else payload.Append(raw);
+                    }
+                    var identity = new[] { record.WaferId, record.Id, record.SerialNumber, record.X?.ToString(CultureInfo.InvariantCulture) ?? "",
                         record.Y?.ToString(CultureInfo.InvariantCulture) ?? "", record.Site, record.Result, record.SBin, record.HBin, new string(presence) }
                         .Concat(context ? new[] { record.Product, record.Program, record.Lot } : Array.Empty<string>())
                         .Concat(sourceSerial ? new[] { record.OriginalSerialNumber ?? "", record.OriginalSerialNumber != null ? "1" : "0" } : Array.Empty<string>())
-                        .Concat(ftIdentity ? new[] { record.RetestUuid ?? "", record.UuidTestNumbers, record.UuidEncoding.ToString(CultureInfo.InvariantCulture) } : Array.Empty<string>()).Concat(values));
+                        .Concat(ftIdentity ? new[] { record.RetestUuid ?? "", record.UuidTestNumbers, record.UuidEncoding.ToString(CultureInfo.InvariantCulture) } : Array.Empty<string>());
+                    writer.Write(string.Join(",", identity.Select(Escape)));
+                    writer.WriteLine(payload);
                 }
             }
             AnalysisOperation.CheckCancellation();
@@ -374,6 +348,7 @@ public static class IntegratedCsvService
     }
 
     private static string LimitText(double? value, string? text) => value?.ToString("R", CultureInfo.InvariantCulture) ?? text ?? "";
-    private static string Escape(string value) => value.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0
+    private static readonly SearchValues<char> EscapedCharacters = SearchValues.Create(",\"\r\n");
+    private static string Escape(string value) => value.AsSpan().IndexOfAny(EscapedCharacters) >= 0
         ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
 }

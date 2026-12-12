@@ -49,7 +49,7 @@ public static class MapDataService
         var classifier = new HBinClassifier(config);
         var sbins = soft ? HBinClassifier.ForSBin(config) : null;
         string basis = !soft ? "HBIN" : sbins == null ? "SBIN（沿用同记录的 HBIN 判定）" : "SBIN";
-        var byWafer = data.Devices.Where(d => d.X.HasValue && d.Y.HasValue)
+        var byWafer = data.DeviceProjection.Where(d => d.X.HasValue && d.Y.HasValue)
             .ToLookup(d => (Lot: d.Lot.Trim(), d.WaferId));
         return data.Records.Select(r => (Lot: r.Lot.Trim(), r.WaferId)).Distinct().Select(key =>
         {

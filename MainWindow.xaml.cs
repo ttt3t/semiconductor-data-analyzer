@@ -25,7 +25,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<TestItemSummary> _summaries = [];
     private ListCollectionView? _summaryView;
     private readonly IdleMemoryReclaimer _memoryReclaimer;
-    private List<DeviceInfo> _devices = new();
+    private int _deviceCount;
     private List<string> _allSites = new();
     private TestItemData? _currentItem;
     private string _currentSite = TestItemSummary.CombinedSite;
@@ -83,8 +83,7 @@ public partial class MainWindow : Window
             ApplySearchFilter(_currentItem?.DisplayName, _currentSite, _currentWafer);
         };
 
-        _detailTimer = new DispatcherTimer(DispatcherPriority.Background)
-            { Interval = TimeSpan.FromMilliseconds(35) };
+        _detailTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.Zero };
         _detailTimer.Tick += async (_, _) =>
         {
             _detailTimer.Stop();
@@ -145,7 +144,7 @@ public partial class MainWindow : Window
             _currentItem = null;
             _summaries = [];
             _allItems = new();
-            _devices = new();
+            _deviceCount = 0;
             _data = new(); _scopeData = _scopeSource = null; _sampleRanges = _scopeRanges = Array.Empty<SampleRange>(); _sampleIncludedIds = null;
             _sampleSBins = _scopeSBins = Array.Empty<string>();
             _sampleLocations = _scopeLocations = Array.Empty<SampleLocation>();
@@ -153,7 +152,7 @@ public partial class MainWindow : Window
             _sources.Clear();
             _datasetLease?.Dispose(); _datasetLease = null;
             _runIndex = -1;
-            _runLookup = new(0, 0);
+            _runLookup = new([], 0);
             DgTestItems.ScrollActivityChanged -= OnListScrollActivityChanged;
             settings.SaveFailed -= OnLayoutSaveFailed;
         };
@@ -387,7 +386,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.9 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.10 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -788,7 +787,7 @@ public partial class MainWindow : Window
         _sampleIncludedIds = prepared.IncludedIds;
         TxtSampleFilterAction.Text = SampleFilterCount == 0 ? "数据筛选" : $"数据筛选（{SampleFilterCount}）";
         _allItems = prepared.Data.Items;
-        _devices = prepared.Scope.Devices;
+        _deviceCount = prepared.Scope.DeviceCount;
         _allSites = prepared.Sites;
         _summaries = prepared.Summaries;
         InitializeRun(prepared.NewRunLookup, prepared.RunRow);
@@ -1008,7 +1007,7 @@ public partial class MainWindow : Window
     {
         if (_allItems.Count == 0) return;
         TxtBottomInfo.Text =
-            $"测试项 {_allItems.Count} 个 | Site {_allSites.Count} 个 | Wafer {ActiveData.Wafers.Count} 个 | 表格 {_summaries.Count} 行 | 唯一芯片 {_devices.Count} 颗" +
+            $"测试项 {_allItems.Count} 个 | Site {_allSites.Count} 个 | Wafer {ActiveData.Wafers.Count} 个 | 表格 {_summaries.Count} 行 | 唯一芯片 {_deviceCount} 颗" +
             (_config.PreferGoodRetest ? " | 良品优先" : "") +
             (SampleFilterCount > 0 ? $" | 筛选记录 {ActiveData.Records.Count:N0}/{_data.Records.Count:N0}" : "");
     }
@@ -1145,9 +1144,8 @@ public partial class MainWindow : Window
         _detailVersion++;
         _detailCancellation?.Cancel();
         _detailTimer.Stop();
-        // Queue a cached selection at background priority as soon as pending input drains.
-        // Scroll activity and version cancellation still suppress superseded chart work.
-        _detailTimer.Interval = _currentItem?.Values.OnSsd == true ? TimeSpan.Zero : TimeSpan.FromMilliseconds(35);
+        // Background priority coalesces pending input. Scroll activity and version
+        // cancellation suppress superseded work in both storage modes.
         if (!_closing && !_isBusy && _detailPending && !DgTestItems.IsScrollActive) _detailTimer.Start();
     }
 
@@ -1193,9 +1191,13 @@ public partial class MainWindow : Window
             _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite,
             _binMode, _config.HistogramBinCount(_binMode), _config.IncludeOutOfLimitData,
             _config.ShowLowLimit, _config.ShowHighLimit, _config.ShowMean, _config.ShowThreeSigma,
-            _currentWafer, _scatterOrder, _data.Wafers, _histogramRangeScale, _histogramCenterOffset);
-        var histogramSelections = _histogramSelections.ToArray();
-        var scatterSelections = _scatterSelections.ToArray();
+            _currentWafer, _scatterOrder, _data.Wafers, _histogramRangeScale, _histogramCenterOffset)
+        {
+            IncludeHistogram = _plotView != "Scatter",
+            IncludeScatter = _plotView != "Histogram"
+        };
+        var histogramSelections = request.IncludeHistogram ? _histogramSelections.ToArray() : [];
+        var scatterSelections = request.IncludeScatter ? _scatterSelections.ToArray() : [];
         var overlayCache = _overlayCache;
         using var cancellation = new CancellationTokenSource();
         _detailCancellation = cancellation;
@@ -1230,25 +1232,43 @@ public partial class MainWindow : Window
             Histogram.Title = ScatterPlot.Title = request.Item.DisplayName;
             string? lslText = request.Item.StdfLowLimitDisplay == null ? null : LimitDisplay.Present(request.Item, false, _config).Text;
             string? uslText = request.Item.StdfHighLimitDisplay == null ? null : LimitDisplay.Present(request.Item, true, _config).Text;
-            if (!ReferenceEquals(_displayedBins, result.Bins) || Histogram.LslText != lslText || Histogram.UslText != uslText)
-                Histogram.Apply(result.Bins, request.Item.DisplayLowLimit, request.Item.DisplayHighLimit,
-                    result.Mean, result.Sigma, request.ShowLsl, request.ShowUsl, request.ShowMean,
-                    request.ShowThreeSigma, request.Item.ShownUnit,
-                    lslText, uslText, view: result.HistogramView);
-            if (!ReferenceEquals(_displayedScatter, result.Scatter))
-                ScatterPlot.SetSeries(result.Scatter, request.Item.DisplayLowLimit, request.Item.DisplayHighLimit, request.Item.ShownUnit);
-            Histogram.SetOverlay(overlays.Histogram.Layers, request.HistogramRangeScale, request.HistogramCenterOffset, overlays.Histogram.Active);
-            ScatterPlot.SetOverlay(overlays.Scatter.Layers, overlays.Scatter.Active);
-            ScatterPlot.ShowConnections = _config.ScatterShowConnections;
-            ScatterPlot.SetReferenceLines(stats.Count > 0 ? stats.Mean * request.Item.DisplayFactor : null,
-                stats.Count > 0 ? stats.StdDev * request.Item.DisplayFactor : null,
-                _config.ScatterShowLowLimit, _config.ScatterShowHighLimit, _config.ScatterShowMean, _config.ScatterShowThreeSigma);
+            bool changed = _displayedItem != request.Item || _displayedSite != request.Site || _displayedWafer != request.Wafer;
+            if (request.IncludeHistogram)
+            {
+                if (!ReferenceEquals(_displayedBins, result.Bins) || Histogram.LslText != lslText || Histogram.UslText != uslText)
+                    Histogram.Apply(result.Bins, request.Item.DisplayLowLimit, request.Item.DisplayHighLimit,
+                        result.Mean, result.Sigma, request.ShowLsl, request.ShowUsl, request.ShowMean,
+                        request.ShowThreeSigma, request.Item.ShownUnit, lslText, uslText, view: result.HistogramView);
+                Histogram.SetOverlay(overlays.Histogram.Layers, request.HistogramRangeScale, request.HistogramCenterOffset, overlays.Histogram.Active);
+                _displayedHistogramMode = request.BinMode;
+                _displayedBins = result.Bins;
+            }
+            else if (changed && _displayedBins != null)
+            {
+                Histogram.SetOverlay([], 1, 0);
+                Histogram.Apply(null, null, null, null, null, true, true, true, true);
+                _displayedBins = null;
+            }
+            if (request.IncludeScatter)
+            {
+                if (!ReferenceEquals(_displayedScatter, result.Scatter))
+                    ScatterPlot.SetSeries(result.Scatter, request.Item.DisplayLowLimit, request.Item.DisplayHighLimit, request.Item.ShownUnit);
+                ScatterPlot.SetOverlay(overlays.Scatter.Layers, overlays.Scatter.Active);
+                ScatterPlot.ShowConnections = _config.ScatterShowConnections;
+                ScatterPlot.SetReferenceLines(stats.Count > 0 ? stats.Mean * request.Item.DisplayFactor : null,
+                    stats.Count > 0 ? stats.StdDev * request.Item.DisplayFactor : null,
+                    _config.ScatterShowLowLimit, _config.ScatterShowHighLimit, _config.ScatterShowMean, _config.ScatterShowThreeSigma);
+                _displayedScatter = result.Scatter;
+            }
+            else if (changed && _displayedScatter != null)
+            {
+                ScatterPlot.SetOverlay([]);
+                ScatterPlot.SetSeries(ScatterSeries.Empty, null, null, "");
+                _displayedScatter = null;
+            }
             _displayedItem = request.Item;
             _displayedSite = request.Site;
             _displayedWafer = request.Wafer;
-            _displayedHistogramMode = request.BinMode;
-            _displayedBins = result.Bins;
-            _displayedScatter = result.Scatter;
             _detailPending = false;
             if (request.HistogramRangeScale != _histogramRangeScale ||
                 request.HistogramCenterOffset != _histogramCenterOffset) ScheduleDetail();
@@ -1551,7 +1571,7 @@ public partial class MainWindow : Window
 
     private void ShowBinMap(string binName, bool soft)
     {
-        if (_devices.Count == 0)
+        if (_deviceCount == 0)
         {
             MessageBox.Show("请先打开 CSV / STDF 文件", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
             return;

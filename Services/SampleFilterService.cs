@@ -44,10 +44,11 @@ public static partial class SampleFilterService
             return allowedLocations.Contains(location) || allowedLocations.Contains(new(location.Lot));
         }
         var records = new List<CsvRecord>();
-        foreach (var record in data.Records)
+        for (int row = 0; row < data.Records.Count; row++)
         {
             AnalysisOperation.CheckCancellation();
-            if (MatchesBin(record.SBin) && MatchesLocation(record) && (matchesRange == null || matchesRange(record)))
+            var record = data.Records[row];
+            if (MatchesBin(record.SBin) && MatchesLocation(record) && (matchesRange == null || matchesRange(row)))
                 records.Add(record);
         }
         AnalysisOperation.CheckCancellation();
@@ -57,38 +58,43 @@ public static partial class SampleFilterService
         return result;
     }
 
-    private static Func<CsvRecord, bool> RangeMatcher(CsvParseResult data, IReadOnlyList<SampleRange> rules,
+    private static Func<int, bool> RangeMatcher(CsvParseResult data, IReadOnlyList<SampleRange> rules,
         RetestMode mode, SampleMatchMode match, AnalyzerConfig? config)
     {
         var selected = DatasetService.SelectRetestRecords(data.Records, mode, config);
         var items = data.Items.ToDictionary(item => item.Id, StringComparer.Ordinal);
         var resolved = rules.Select(rule => Resolve(items.GetValueOrDefault(rule.ItemId), rule, selected)).ToArray();
-        bool InRange(CsvRecord record, int index) =>
-            resolved[index].ForRecord(record) is { } interval && ReadValue(record, rules[index].ItemId) is double value &&
-            interval.Matches(value, rules[index].Outside);
-        bool Matches(IEnumerable<bool> flags) => match == SampleMatchMode.Union ? flags.Any(x => x) : flags.All(x => x);
-        var indices = Enumerable.Range(0, rules.Count);
+        bool union = match == SampleMatchMode.Union;
         if (mode == RetestMode.All)
         {
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var record in selected)
+            var columns = rules.Select(rule => items[rule.ItemId].Values)
+                .Select(column => column.SharesRows(data.Records) ? column : null).ToArray();
+            return row =>
             {
-                AnalysisOperation.CheckCancellation();
-                if (Matches(indices.Select(index => InRange(record, index)))) ids.Add(record.Id);
-            }
-            return record => ids.Contains(record.Id);
+                var record = data.Records[row];
+                for (int i = 0; i < rules.Count; i++)
+                {
+                    double value = columns[i]?.GetSourceRowValue(row) ?? ReadValue(record, rules[i].ItemId) ?? double.NaN;
+                    bool included = double.IsFinite(value) && resolved[i].ForRecord(record) is { } range &&
+                        range.Matches(value, rules[i].Outside);
+                    if (included == union) return union;
+                }
+                return !union;
+            };
         }
         // Partial retests can carry different items in different records of one physical chip.
-        var matches = new Dictionary<(string Wafer, int? X, int? Y, string Fallback), bool[]>();
+        var matches = new Dictionary<DatasetService.ChipIdentity, bool[]>();
         foreach (var record in selected)
         {
             AnalysisOperation.CheckCancellation();
             var key = DatasetService.ChipKey(record);
             if (!matches.TryGetValue(key, out var flags)) matches[key] = flags = new bool[rules.Count];
             for (int i = 0; i < rules.Count; i++)
-                if (record.Measurements.ContainsKey(rules[i].ItemId)) flags[i] = InRange(record, i);
+                if (record.Measurements.ContainsKey(rules[i].ItemId))
+                    flags[i] = resolved[i].ForRecord(record) is { } interval && ReadValue(record, rules[i].ItemId) is double value &&
+                        interval.Matches(value, rules[i].Outside);
         }
-        var included = matches.Where(p => Matches(p.Value)).Select(p => p.Key).ToHashSet();
-        return record => included.Contains(DatasetService.ChipKey(record));
+        return row => matches.TryGetValue(DatasetService.ChipKey(data.Records[row]), out var flags) &&
+            (union ? flags.Contains(true) : !flags.Contains(false));
     }
 }

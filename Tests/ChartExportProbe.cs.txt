@@ -235,15 +235,25 @@ static class Probe
             .Concat(Enumerable.Range(-50, 101).Select((value, index) =>
                 $"SN{index},{index},0,1,1,1,W1,{(value == 0 ? "0.25" : value.ToString(CultureInfo.InvariantCulture))}")));
         Wait((Task)Call(main, "ApplySettings", config)!);
+        Call(main, "SetPlotView", "Histogram");
         Wait((Task)Call(main, "OpenSelectedFilesAsync", (object)new[] { csv })!);
         ((DataGrid)main.FindName("DgTestItems")).SelectedIndex = 0;
-        Call(main, "SetPlotView", "Histogram");
         WaitForHistogram(main);
         bool HasRange(int count, double from, double to, int samples) => histogram.Bins is { } bins &&
             bins.Count == count && Math.Abs(bins[0].From - from) < 1e-9 && Math.Abs(bins[^1].To - to) < 1e-9 &&
             bins.Sum(bin => bin.Count) == samples;
         Check(HasRange(40, -50, 50, 101), "main histogram starts at the observed range with the configured number of bins");
+        Check(Field(main, "_displayedScatter") == null, "histogram-only import leaves hidden scatter unbuilt");
+        Call(main, "SetPlotView", "Scatter");
+        WaitForHistogram(main);
+        Check(Field(main, "_displayedScatter") is ScatterSeries { SampleCount: 101 }, "showing the hidden scatter builds the current series");
         var scatter = Field(main, "_displayedScatter");
+        Call(main, "SetPlotView", "Both");
+        WaitForHistogram(main);
+        Check(ReferenceEquals(scatter, Field(main, "_displayedScatter")) && HasRange(40, -50, 50, 101),
+            "switching to both keeps the existing scatter and exact histogram");
+        Call(main, "SetPlotView", "Histogram");
+        WaitForHistogram(main);
         Call(main, "ChangeHistogramRange", 2d);
         WaitForHistogram(main);
         Check(HasRange(40, -100, 100, 101), "zoom out rebins the larger range into the same 40 bins");
@@ -529,12 +539,18 @@ static class Probe
             var pixelBuffer = Field(scatter, "_pixelBuffer"); double scale = (double)Field(scatter, "_scaleX")!;
             var sizes = new[] { (FrameworkElement)histogram, scatter };
             var methods = new[] { "CopyHistogram_Click", "CopyScatter_Click" };
+            bool useClipboard = !args.Contains("--skip-clipboard");
             for (int i = 0; i < 2; i++)
             {
-                Copy(main, methods[i]);
-                Check(Status(main).Contains("已复制") && Clipboard.ContainsData("PNG") && Clipboard.ContainsImage(), "clipboard contains persistent PNG and compatible bitmap: " + i);
-                using var png = (MemoryStream)Clipboard.GetData("PNG"); var bytes = png.ToArray();
-                Check(bytes.Take(8).SequenceEqual(new byte[] {137,80,78,71,13,10,26,10}), "clipboard payload is a real PNG file: " + i);
+                if (useClipboard)
+                {
+                    Copy(main, methods[i]);
+                    Check(Status(main).Contains("已复制") && Clipboard.ContainsData("PNG") && Clipboard.ContainsImage(), "clipboard contains persistent PNG and compatible bitmap: " + i);
+                }
+                using var png = useClipboard ? (MemoryStream)Clipboard.GetData("PNG") :
+                    ChartImage.Png(ChartImage.Capture(sizes[i], ChartImage.SizeOf(sizes[i])));
+                var bytes = png.ToArray();
+                Check(bytes.Take(8).SequenceEqual(new byte[] {137,80,78,71,13,10,26,10}), "chart payload is a real PNG file: " + i);
                 var copied = Png(png); var size = ChartImage.SizeOf(sizes[i]);
                 Check(copied.PixelWidth == size.PixelWidth && copied.PixelHeight == size.PixelHeight && Same(copied, ChartImage.Capture(sizes[i], size)), "copied pixels and dimensions match the live chart including current viewport and marks: " + i);
                 if (i == 1)
@@ -559,23 +575,31 @@ static class Probe
             using (var image = ChartImage.Png(ChartImage.Capture((FrameworkElement)main.Content, ChartImage.SizeOf((FrameworkElement)main.Content)))) File.WriteAllBytes(Path.Combine(folder, "copy-buttons.png"), image.ToArray());
             Check(scatter.ChipMarkCount == 1 && (double)Field(scatter, "_scaleX")! == scale && ReferenceEquals(pixelBuffer, Field(scatter, "_pixelBuffer")), "copy preserves marking, zoom and the existing raster buffer");
             main.Width = 1100; main.Height = 780; Pump(); main.UpdateLayout(); Pump();
-            Copy(main, "CopyHistogram_Click"); using (var png = (MemoryStream)Clipboard.GetData("PNG")) Check(Png(png).PixelWidth == ChartImage.SizeOf(histogram).PixelWidth, "copy follows resized chart dimensions");
+            if (useClipboard)
+            {
+                Copy(main, "CopyHistogram_Click");
+                using var png = (MemoryStream)Clipboard.GetData("PNG");
+                Check(Png(png).PixelWidth == ChartImage.SizeOf(histogram).PixelWidth, "copy follows resized chart dimensions");
+            }
             var visibleSize = ChartImage.SizeOf(histogram); Call(main, "SetPlotView", "Scatter"); main.UpdateLayout(); Pump();
             var hiddenSize = (ChartImageSize)Call(main, "ReportChartSize", histogram, Field(main, "_histogramImageSize")!)!;
             Check(hiddenSize.Width == visibleSize.Width && hiddenSize.Height == visibleSize.Height, "hidden chart retains its last displayed report dimensions");
             Call(main, "SetPlotView", "Both"); main.UpdateLayout(); Pump();
-            string token = Guid.NewGuid().ToString("N"); string readyName = "Local\\Chart-ready-" + token, releaseName = "Local\\Chart-release-" + token;
-            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, readyName); using var release = new EventWaitHandle(false, EventResetMode.ManualReset, releaseName);
-            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
-            if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
-            start.ArgumentList.Add("--hold-clipboard"); start.ArgumentList.Add(readyName); start.ArgumentList.Add(releaseName);
-            using (var holder = Process.Start(start)!)
+            if (useClipboard)
             {
-                try { Check(ready.WaitOne(TimeSpan.FromSeconds(15)), "independent process holds real Windows clipboard"); foreach (string method in methods) { Copy(main, method); Check(Status(main).Contains("剪贴板正忙，请重试") && main.IsVisible, "busy clipboard is handled safely: " + method); } }
-                finally { release.Set(); if (!holder.WaitForExit(10000)) { holder.Kill(); holder.WaitForExit(); } }
-                Check(holder.ExitCode == 0, "clipboard holder exits normally");
+                string token = Guid.NewGuid().ToString("N"); string readyName = "Local\\Chart-ready-" + token, releaseName = "Local\\Chart-release-" + token;
+                using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, readyName); using var release = new EventWaitHandle(false, EventResetMode.ManualReset, releaseName);
+                var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+                if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
+                start.ArgumentList.Add("--hold-clipboard"); start.ArgumentList.Add(readyName); start.ArgumentList.Add(releaseName);
+                using (var holder = Process.Start(start)!)
+                {
+                    try { Check(ready.WaitOne(TimeSpan.FromSeconds(15)), "independent process holds real Windows clipboard"); foreach (string method in methods) { Copy(main, method); Check(Status(main).Contains("剪贴板正忙，请重试") && main.IsVisible, "busy clipboard is handled safely: " + method); } }
+                    finally { release.Set(); if (!holder.WaitForExit(10000)) { holder.Kill(); holder.WaitForExit(); } }
+                    Check(holder.ExitCode == 0, "clipboard holder exits normally");
+                }
+                Copy(main, "CopyScatter_Click"); Check(Status(main).Contains("已复制"), "PNG copy succeeds after releasing clipboard");
             }
-            Copy(main, "CopyScatter_Click"); Check(Status(main).Contains("已复制"), "PNG copy succeeds after releasing clipboard");
             var options = new ExportDataWindow(data.Wafers, report: true, scatterOrder: ScatterOrder.Wafer, scatterUseLimitRange: true) { Owner = main };
             options.Show(); Pump(); Check(options.ScatterOrder == ScatterOrder.Wafer && options.ScatterUseLimitRange, "report dialog initializes scatter mode and range from caller");
             options.ScatterModeChanged += order => ((ListBox)main.FindName("ScatterSortMode")).SelectedIndex = (int)order;

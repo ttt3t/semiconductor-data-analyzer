@@ -111,10 +111,23 @@ public static class HistogramService
                 if (double.IsFinite(value)) sorted[count++] = value;
             }
             if (count == 0) return (double.NaN, double.NaN);
-            Array.Sort(sorted, 0, count);
+            var span = sorted.AsSpan(0, count);
+            if (count <= 32 || System.Runtime.InteropServices.MemoryMarshal.Cast<double, long>(span).Contains(long.MinValue))
+            {
+                span.Sort();
+                center = Percentile(sorted, count, 0.5);
+                scale = (Percentile(sorted, count, 0.75) - Percentile(sorted, count, 0.25)) / 1.349;
+            }
+            else
+            {
+                // The median partition also bounds the searches for Q1 and Q3.
+                int middle = count / 2;
+                center = StatisticsService.ExactMedian(span, token);
+                double q1 = SelectPercentile(span[..middle], .25 * (count - 1), token);
+                double q3 = SelectPercentile(span[middle..], .75 * (count - 1) - middle, token);
+                scale = (q3 - q1) / 1.349;
+            }
             token.ThrowIfCancellationRequested();
-            center = Percentile(sorted, count, 0.5);
-            scale = (Percentile(sorted, count, 0.75) - Percentile(sorted, count, 0.25)) / 1.349;
         }
         finally { ArrayPool<double>.Shared.Return(sorted); }
         return PadConstant(center - 8 * scale, center + 8 * scale);
@@ -136,6 +149,7 @@ public static class HistogramService
         int below = 0, above = 0;
         var read = ValueReader(values);
         double lowerView = integerBins ? plotFrom : from, upperView = integerBins ? plotTo : to;
+        double binsPerUnit = bins.Count / (upperView - lowerView);
         for (int i = 0; i < values.Count; i++)
         {
             if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
@@ -146,7 +160,11 @@ public static class HistogramService
             else if (position > upperView) above++;
             else
             {
-                int index = FindBin(bins, position);
+                // Most sections are nearly uniform. The estimate is never used at a
+                // boundary or outside the actual interval, where exact inclusion rules apply.
+                int index = (int)((position - lowerView) * binsPerUnit);
+                if ((uint)index >= (uint)bins.Count || position <= bins[index].From || position >= bins[index].To)
+                    index = FindBin(bins, position);
                 if (index >= 0) bins[index].Count++;
             }
         }
@@ -345,6 +363,17 @@ public static class HistogramService
         IndexedTestValues indexed => indexed.GetValueAt,
         _ => index => values[index].Value
     };
+
+    private static double SelectPercentile(Span<double> values, double index, CancellationToken token)
+    {
+        int lower = (int)index;
+        StatisticsService.SelectRank(values, lower, token);
+        double fraction = index - lower;
+        if (fraction == 0) return values[lower];
+        double upper = values[lower + 1];
+        for (int i = lower + 2; i < values.Length; i++) if (values[i] < upper) upper = values[i];
+        return values[lower] * (1 - fraction) + upper * fraction;
+    }
 
     private static double Percentile(double[] sorted, int count, double percentile)
     {

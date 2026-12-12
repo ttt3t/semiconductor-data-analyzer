@@ -34,10 +34,10 @@ public sealed class TestErrorRows : IReadOnlyList<CsvRecord>
         _mask?.Write(writer);
     }
 
-    internal void Read(BinaryReader reader, IReadOnlyList<CsvRecord> records)
+    internal void Read(BinaryReader reader, IReadOnlyList<CsvRecord> records, int sourceCount, int[]? positions)
     {
         Reset(records);
-        if (reader.ReadBoolean()) _mask = SsdValidity.Read(reader, records.Count);
+        if (reader.ReadBoolean()) _mask = SsdValidity.Read(reader, sourceCount, positions);
         Complete();
     }
 

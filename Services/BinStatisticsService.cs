@@ -30,9 +30,15 @@ public sealed record BinStatisticsResult(int ChipCount, int MissingSBin, int Mis
 public static class BinStatisticsService
 {
     // Numeric spellings such as 01 and 1.0 can use the same classification rule.
-    public static string NormalizeBin(string bin) =>
-        decimal.TryParse(bin.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-            ? number.ToString("G29", CultureInfo.InvariantCulture) : bin.Trim().ToUpperInvariant();
+    public static string NormalizeBin(string bin)
+    {
+        string code = bin.Trim();
+        // An unsigned integer with no redundant zeros and at most 28 digits is already in decimal G29 form.
+        if (code.Length is > 0 and <= 28 && (code.Length == 1 || code[0] != '0') &&
+            !code.AsSpan().ContainsAnyExceptInRange('0', '9')) return code;
+        return decimal.TryParse(code, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            ? number.ToString("G29", CultureInfo.InvariantCulture) : code.ToUpperInvariant();
+    }
 
     public static BinStatisticsResult Build(IReadOnlyList<CsvRecord> records, RetestMode mode, AnalyzerConfig config)
     {

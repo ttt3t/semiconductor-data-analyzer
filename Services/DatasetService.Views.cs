@@ -7,37 +7,56 @@ public static partial class DatasetService
     /// <summary>Share numeric storage and one row mapping across all selected columns.</summary>
     internal static CsvParseResult CreateView(CsvParseResult source, List<CsvRecord> records, IReadOnlySet<string>? testIds = null)
     {
-        var sourceRows = new Dictionary<string, int>(source.Records.Count, StringComparer.Ordinal);
-        for (int row = 0; row < source.Records.Count; row++)
-        {
-            if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
-            sourceRows.Add(source.Records[row].Id, row);
-        }
-        var rows = new int[records.Count];
-        var selected = new Dictionary<string, int>(records.Count, StringComparer.Ordinal);
-        for (int row = 0; row < records.Count; row++)
-        {
-            AnalysisOperation.CheckCancellation();
-            rows[row] = sourceRows[records[row].Id];
-            selected.Add(records[row].Id, row);
-        }
         var items = new List<TestItemData>(testIds?.Count ?? source.Items.Count);
-        foreach (var original in source.Items)
+        if (source.Records.All(r => r.GeneratedId != Guid.Empty) && records.All(r => r.GeneratedId != Guid.Empty))
+            MapRows(r => r.GeneratedId);
+        else
+            MapRows(r => r.Id);
+
+        void MapRows<TKey>(Func<CsvRecord, TKey> id) where TKey : notnull
         {
-            AnalysisOperation.CheckCancellation();
-            if (testIds != null && !testIds.Contains(original.Id)) continue;
-            var item = CloneItem(original);
-            item.Values.InitializeView(original.Values, records, rows, item.Id);
-            item.Errors.Reset(item.Values.OnSsd ? records : null);
-            foreach (var error in original.Errors)
-                if (selected.TryGetValue(error.Id, out int row) && records[row].Measurements.ContainsKey(item.Id))
-                    item.Errors.AddRow(row, records[row]);
-            item.Errors.Complete();
-            items.Add(item);
+            var index = new Dictionary<TKey, int>(source.Records.Count);
+            for (int row = 0; row < source.Records.Count; row++)
+            {
+                if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
+                index.Add(id(source.Records[row]), row);
+            }
+            var rows = new int[records.Count];
+            List<int>? changedRows = null;
+            for (int row = 0; row < records.Count; row++)
+            {
+                if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
+                rows[row] = index[id(records[row])];
+                if (!ReferenceEquals(records[row].Measurements, source.Records[rows[row]].Measurements))
+                    (changedRows ??= new()).Add(row);
+            }
+            // Once the forward mapping is complete, errors only need the reverse lookup.
+            if (source.Items.Any(item => item.Errors.Count != 0))
+            {
+                index.Clear();
+                for (int row = 0; row < records.Count; row++)
+                {
+                    if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
+                    index.Add(id(records[row]), row);
+                }
+            }
+            foreach (var original in source.Items)
+            {
+                AnalysisOperation.CheckCancellation();
+                if (testIds != null && !testIds.Contains(original.Id)) continue;
+                var item = CloneItem(original);
+                item.Values.InitializeView(original.Values, records, rows, item.Id, changedRows);
+                item.Errors.Reset(item.Values.OnSsd ? records : null);
+                foreach (var error in original.Errors)
+                    if (index.TryGetValue(id(error), out int row) && records[row].Measurements.ContainsKey(item.Id))
+                        item.Errors.AddRow(row, records[row]);
+                item.Errors.Complete();
+                items.Add(item);
+            }
         }
         return new CsvParseResult
         {
-            Items = items, Records = records, Devices = BuildDevices(records),
+            Items = items, Records = records, DeviceRows = BuildDeviceRows(records),
             SourceDescription = source.SourceDescription, StdfMetadata = source.StdfMetadata,
             ImportWarning = source.ImportWarning,
             StdfWaferOrigins = source.StdfWaferOrigins,

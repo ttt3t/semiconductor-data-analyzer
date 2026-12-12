@@ -63,7 +63,6 @@ static class Probe
             Call(main, "CommitAnalysis", data, prepare.GetType().GetProperty("Result")!.GetValue(prepare));
             Set(main, "_sources", new List<CsvImportSource> { new(path) });
             Set(main, "_currentCsvPath", path); Set(main, "_currentDataName", Path.GetFileName(path));
-            Call(main, "RefreshOpenMaps");
             Console.WriteLine($"ALLOC file={Path.GetFileName(path)} parse-MB={(parsed-start)/1048576.0:F2} prepare-MB={(prepared-parsed)/1048576.0:F2} commit-MB={(GC.GetTotalAllocatedBytes()-prepared)/1048576.0:F2} parse-ms={parseMs}");
         }))!;
     }
@@ -72,7 +71,8 @@ static class Probe
     {
         var data = (CsvParseResult)Field(main, "_data")!; if (data.Records.Count == 0) return;
         var column = data.Items[data.Items.Count / 2].Values;
-        object numbers = Field(column, "_singleNumbers") ?? Field(column, "_numbers")!;
+        // SSD columns use a shared empty array. Track their backing store instead.
+        object numbers = Field(column, "_disk") ?? Field(column, "_singleNumbers") ?? Field(column, "_numbers")!;
         object? store = typeof(MeasurementCollection).GetProperty("RawStore", Hidden)!.GetValue(data.Records[0].Measurements);
         retired.Add(new(round, new(data), new(data.Items), new(data.Records), new(column), new(numbers),
             store == null ? null : new(store), new(Field(main, "_summaries")!), new(Field(main, "_summaryView")!)));
@@ -133,13 +133,15 @@ static class Probe
             int cycles = int.Parse(args[2]), idle = int.Parse(args[3]); bool forceEach = args[4].StartsWith("collect"); bool maps = args[4].Contains("maps");
             int finalIdle = int.Parse(args[5]);
             var paths = args.Skip(6).Select(Path.GetFullPath).ToArray(); var config = ConfigLoader.Load(args[1]);
-            // App.xaml has no shared resources. A plain Application avoids App's
-            // automatic product-management startup window and isolates the analyzer.
+            // Load the analyzer theme without starting an additional management window.
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources.Source = new Uri("/SemiconductorCsvAnalyzer;component/Styles/WorkspaceTheme.xaml", UriKind.Relative);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             string local = Path.Combine(folder, "user"); Directory.CreateDirectory(local);
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, local);
             typeof(AppSettings).GetField("_legacyDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, local);
+            bool ssd = args[4].Contains("ssd");
+            File.WriteAllText(Path.Combine(local, "storage.json"), JsonSerializer.Serialize(new { Enabled = ssd, BudgetMiB = 256, Folder = local }));
             ConfigLoader.Save(Path.Combine(local, "last_config.ini"), config);
             var main = new MainWindow(new LayoutSettings(Path.Combine(folder, "layout.json")),
                 new RecentFilesService(Path.Combine(folder, "recent.json")), new UiPreferencesService(Path.Combine(folder, "ui.json")));
@@ -154,6 +156,8 @@ static class Probe
                 Wait(Open(main, path, config));
                 var grid = (DataGrid)main.FindName("DgTestItems");
                 grid.SelectedIndex = Math.Min(round % 7, grid.Items.Count - 1); Settle(main);
+                if ((Field(((CsvParseResult)Field(main, "_data")!).Items[0].Values, "_disk") != null) != ssd)
+                    throw new InvalidOperationException("Unexpected storage mode");
                 if (maps && round % 2 == 1)
                 {
                     Call(main, "ShowBinMap", "SBIN", true); Call(main, "ShowBinMap", "HBIN", false);

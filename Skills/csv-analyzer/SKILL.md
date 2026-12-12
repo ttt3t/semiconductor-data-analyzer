@@ -2,7 +2,7 @@
 name: csv-analyzer
 description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe。从 CSV、Excel、STDF 或压缩包分析测项，按 SBIN、批次／晶圆和测项范围筛选并导出数据，登记或维护 CP／FT 产品及良率，按多温度 Pass、Fail、未测组合筛选芯片并提取指定温度的测试数据。处理普通 CSV 和 Excel 时先核对 INI 布局和身份列。
 metadata:
-  version: "2.1.9"
+  version: "2.1.10"
   revision: "1"
 ---
 
@@ -10,9 +10,9 @@ metadata:
 
 ## 找到命令行工具
 
-使用 Windows x64 上的 Git Bash。两种 V2.1.9 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 位于桌面 EXE 和 `csv-analyzer` 文件夹旁。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.9 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.9)
+使用 Windows x64 上的 Git Bash。两种 V2.1.10 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE、`SKILL.md`、`cli-workflows.md`、`ini-layout.md` 同处程序文件夹根目录。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.10 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.10)
 
-CLI 沿用当前用户在桌面端「数据缓存设置」中选择的原有模式或 SSD 缓存模式。读取模式不需要额外命令行参数。SSD 缓存包含原始测量值和芯片标识，仍需保留源文件。已保存的缓存合计超过 2 GB 时自动优先清理旧文件。Test Item 主列表统计只保留在内存中。如果文件内容变动但大小和最后修改时间均保持不变，可从桌面端清理该目录的缓存后再读。
+CLI 沿用当前用户在桌面端「数据缓存设置」中选择的原有模式或 SSD 缓存模式。读取模式不需要额外命令行参数。升级后首次读取会按需重建旧缓存。SSD 缓存包含原始测量值和芯片标识，仍需保留源文件。已保存的缓存合计超过 2 GB 时自动优先清理旧文件。Test Item 主列表统计只保留在内存中。如果文件内容变动但大小和最后修改时间均保持不变，可从桌面端清理该目录的缓存后再读。
 
 路径示例如下。把变量中的路径替换成实际路径，并保留引号。
 

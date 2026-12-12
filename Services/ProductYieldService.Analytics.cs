@@ -6,77 +6,75 @@ namespace SemiconductorCsvAnalyzer.Services;
 public static partial class ProductYieldService
 {
     private static void AddAnalytics(ManagedProduct product, AnalyzerConfig config, HBinClassifier? sbinClassifier, ManagementSnapshot snapshot,
-        Dictionary<DeviceKey, Dictionary<string, Observation>> devices, CancellationToken token,
-        Dictionary<(string Lot, string Wafer), WaferBounds>? bounds = null)
+        IGrouping<(string Kind, string Lot, string Wafer), KeyValuePair<DeviceKey, Dictionary<string, Observation>>> scope,
+        SourceIndex sources, CancellationToken token, Dictionary<(string Lot, string Wafer), WaferBounds>? bounds)
     {
         bool Fail(Observation o) => o.HBin.Length > 0 && !HBinClassifier.IsGood(o.Disposition, product.IncludePartialPass);
-        static (double X, double Y)? XY(DeviceKey key)
+        double cx = 0, cy = 0, radius = 0;
+        if (scope.Key.Kind == "CP")
         {
-            if (key.Kind != "CP" || !key.Identity.StartsWith("XY:", StringComparison.Ordinal)) return null;
-            var text = key.Identity.AsSpan(3); int comma = text.IndexOf(',');
-            return comma > 0 && int.TryParse(text[..comma], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x) &&
-                int.TryParse(text[(comma + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y) ? (x, y) : null;
+            // SSD partitions use the whole-wafer bounds, even when a partition sees only a few dies.
+            if (bounds == null)
+            {
+                var local = new WaferBounds();
+                foreach (var device in scope)
+                    if (device.Key.IdKind == DatasetService.ChipIdKind.Coordinates) local.Include(device.Key.X, device.Key.Y);
+                foreach (var device in scope)
+                    if (device.Key.IdKind == DatasetService.ChipIdKind.Coordinates) local.Measure(device.Key.X, device.Key.Y);
+                if (local.Radius > 0) (cx, cy, radius) = (local.X, local.Y, local.Radius);
+            }
+            else if (bounds.TryGetValue((scope.Key.Lot, scope.Key.Wafer), out var whole))
+                (cx, cy, radius) = (whole.X, whole.Y, whole.Radius);
         }
-        foreach (var scope in devices.GroupBy(d => (d.Key.Kind, d.Key.Lot, d.Key.Wafer)))
+        foreach (var stage in product.Flow.Where(s => s.Kind == scope.Key.Kind))
         {
             token.ThrowIfCancellationRequested();
-            var population = scope.ToArray();
-            var coordinates = bounds == null && scope.Key.Kind == "CP" ? population.Select(d => XY(d.Key)).Where(p => p.HasValue).Select(p => p!.Value).ToArray() : Array.Empty<(double X, double Y)>();
-            double cx = coordinates.Length == 0 ? 0 : (coordinates.Min(p => p.X) + coordinates.Max(p => p.X)) / 2;
-            double cy = coordinates.Length == 0 ? 0 : (coordinates.Min(p => p.Y) + coordinates.Max(p => p.Y)) / 2;
-            double radius = coordinates.Select(p => Math.Sqrt((p.X - cx) * (p.X - cx) + (p.Y - cy) * (p.Y - cy))).DefaultIfEmpty(0).Max();
-            if (scope.Key.Kind == "CP" && bounds != null && bounds.TryGetValue((scope.Key.Lot, scope.Key.Wafer), out var whole))
-                (cx, cy, radius) = (whole.X, whole.Y, whole.Radius);
-            foreach (var stage in product.Flow.Where(s => s.Kind == scope.Key.Kind))
+            foreach (string type in new[] { "HBIN", "SBIN" })
             {
-                token.ThrowIfCancellationRequested();
-                var selected = population.Where(d => d.Value.ContainsKey(stage.Id)).ToArray();
-                foreach (string type in new[] { "HBIN", "SBIN" })
+                bool soft = type == "SBIN";
+                var bins = new Dictionary<(string Period, string Bin, OriginalDisposition? Disposition), int>();
+                var failures = new Dictionary<(string Period, string Bin), int>();
+                foreach (var device in scope)
                 {
-                    bool soft = type == "SBIN";
-                    var bins = new Dictionary<(string Period, string Bin, OriginalDisposition? Disposition), int>();
-                    var failures = new Dictionary<(string Period, string Bin), int>();
-                    foreach (var device in selected)
+                    token.ThrowIfCancellationRequested();
+                    if (!device.Value.TryGetValue(stage.Id, out var observation)) continue;
+                    string bin = BinStatisticsService.NormalizeBin(soft ? observation.SBin : observation.HBin);
+                    string month = sources.Period(observation.TestTime);
+                    OriginalDisposition? disposition = bin.Length == 0 ? null :
+                        soft && sbinClassifier != null ? sbinClassifier.ClassifyNormalized(bin) :
+                        observation.HBin.Length == 0 ? null : observation.Disposition;
+                    var key = (month, bin, disposition);
+                    bins[key] = bins.GetValueOrDefault(key) + 1;
+                    if (Fail(observation))
                     {
-                        token.ThrowIfCancellationRequested();
-                        var observation = device.Value[stage.Id];
-                        string bin = BinStatisticsService.NormalizeBin(soft ? observation.SBin : observation.HBin);
-                        string month = Month(observation.TestTime);
-                        OriginalDisposition? disposition = bin.Length == 0 ? null :
-                            soft && sbinClassifier != null ? sbinClassifier.ClassifyNormalized(bin) :
-                            observation.HBin.Length == 0 ? null : observation.Disposition;
-                        var key = (month, bin, disposition);
-                        bins[key] = bins.GetValueOrDefault(key) + 1;
-                        if (Fail(observation))
-                        {
-                            var failure = (month, bin);
-                            failures[failure] = failures.GetValueOrDefault(failure) + 1;
-                        }
+                        var failure = (month, bin);
+                        failures[failure] = failures.GetValueOrDefault(failure) + 1;
                     }
-                    foreach (var (key, count) in bins)
-                        snapshot.StageBins.Add(new(scope.Key.Kind, scope.Key.Lot, scope.Key.Wafer, stage.Id,
-                            key.Period, type, key.Bin, key.Disposition, count));
-                    foreach (var (key, count) in failures)
-                        snapshot.FailBins.Add(new()
-                        {
-                            Kind = scope.Key.Kind, Lot = scope.Key.Lot, Wafer = scope.Key.Wafer, StageId = stage.Id,
-                            Period = key.Period, BinType = type, Bin = key.Bin.Length == 0 ? "未记录" : key.Bin,
-                            Description = soft ? config.SBinDescriptions.GetValueOrDefault(key.Bin, "") : "", Count = count
-                        });
                 }
-                if (radius <= 0 || !double.IsFinite(radius)) continue;
-                var rings = Enumerable.Range(0, 4).Select(region => new ManagedRadialCount
-                { Lot = scope.Key.Lot, Wafer = scope.Key.Wafer, StageId = stage.Id, Region = region, CenterX = cx, CenterY = cy, Radius = radius }).ToArray();
-                foreach (var device in selected)
-                {
-                    if (XY(device.Key) is not { } point) continue;
-                    double normalized = Math.Sqrt((point.X - cx) * (point.X - cx) + (point.Y - cy) * (point.Y - cy)) / radius;
-                    int region = normalized <= .4 ? 0 : normalized <= .7 ? 1 : normalized <= .9 ? 2 : 3;
-                    rings[region].Total++;
-                    if (HBinClassifier.IsGood(device.Value[stage.Id].Disposition, product.IncludePartialPass)) rings[region].Good++;
-                }
-                snapshot.Radial.AddRange(rings);
+                foreach (var (key, count) in bins)
+                    snapshot.StageBins.Add(new(scope.Key.Kind, scope.Key.Lot, scope.Key.Wafer, stage.Id,
+                        key.Period, type, key.Bin, key.Disposition, count));
+                foreach (var (key, count) in failures)
+                    snapshot.FailBins.Add(new()
+                    {
+                        Kind = scope.Key.Kind, Lot = scope.Key.Lot, Wafer = scope.Key.Wafer, StageId = stage.Id,
+                        Period = key.Period, BinType = type, Bin = key.Bin.Length == 0 ? "未记录" : key.Bin,
+                        Description = soft ? config.SBinDescriptions.GetValueOrDefault(key.Bin, "") : "", Count = count
+                    });
             }
+            if (radius <= 0 || !double.IsFinite(radius)) continue;
+            var rings = Enumerable.Range(0, 4).Select(region => new ManagedRadialCount
+            { Lot = scope.Key.Lot, Wafer = scope.Key.Wafer, StageId = stage.Id, Region = region, CenterX = cx, CenterY = cy, Radius = radius }).ToArray();
+            foreach (var device in scope)
+            {
+                if (device.Key.IdKind != DatasetService.ChipIdKind.Coordinates || !device.Value.TryGetValue(stage.Id, out var reading)) continue;
+                var point = device.Key;
+                double normalized = Math.Sqrt((point.X - cx) * (point.X - cx) + (point.Y - cy) * (point.Y - cy)) / radius;
+                int region = normalized <= .4 ? 0 : normalized <= .7 ? 1 : normalized <= .9 ? 2 : 3;
+                rings[region].Total++;
+                if (HBinClassifier.IsGood(reading.Disposition, product.IncludePartialPass)) rings[region].Good++;
+            }
+            snapshot.Radial.AddRange(rings);
         }
     }
 
@@ -89,7 +87,7 @@ public static partial class ProductYieldService
 
     private readonly record struct CombinedBin(string Code, string? FailureCode, OriginalDisposition? Disposition);
 
-    private static CombinedBin CombineBin(Observation[] observations, bool complete, bool soft, bool officialFailure,
+    private static CombinedBin CombineBin(ReadOnlySpan<Observation> observations, bool complete, bool soft, bool officialFailure,
         HBinClassifier? sbinClassifier, Dictionary<string, RankedBin> binCodes)
     {
         RankedBin? fail = null, partial = null, pass = null;

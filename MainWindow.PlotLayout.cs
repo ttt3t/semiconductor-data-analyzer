@@ -26,6 +26,7 @@ public partial class MainWindow
             if (total > 0 && HistogramRow.ActualHeight > 30 && ScatterRow.ActualHeight > 30)
                 _bothChartRatio = HistogramRow.ActualHeight / total;
         }
+        bool changed = _plotView != mode;
         _plotView = mode;
         bool both = mode == "Both", histogram = mode != "Scatter", scatter = mode != "Histogram";
         HistogramPanel.Visibility = histogram ? Visibility.Visible : Visibility.Collapsed;
@@ -37,6 +38,7 @@ public partial class MainWindow
         _updatingPlotView = true;
         try { PlotBoth.IsChecked = both; PlotHistogram.IsChecked = mode == "Histogram"; PlotScatter.IsChecked = mode == "Scatter"; }
         finally { _updatingPlotView = false; }
+        if (changed && _currentItem != null) ScheduleDetail();
     }
 
     private void PlotDivider_DragCompleted(object sender, DragCompletedEventArgs e)

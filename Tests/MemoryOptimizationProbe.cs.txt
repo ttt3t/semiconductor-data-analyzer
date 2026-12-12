@@ -291,6 +291,7 @@ static class Probe
         try
         {
             folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
+            typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
             assemblyPath = Path.GetFullPath(args[1]);
             var app = new App(); app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());

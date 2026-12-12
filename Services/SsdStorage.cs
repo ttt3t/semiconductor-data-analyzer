@@ -143,7 +143,7 @@ internal sealed record SsdStorage(bool Enabled = false, int BudgetMiB = 512, str
     }
 
     internal string SourcePath(string type, FileStream source, AnalyzerConfig c, StdfImportMode mode,
-        string? member, string? sheet) => CachePath(type, 2, source.Name, source.Length,
+        string? member, string? sheet) => CachePath(type, 3, source.Name, source.Length,
             File.GetLastWriteTimeUtc(source.SafeFileHandle), mode, member, sheet,
             c.EncodingName, c.Delimiter, c.HasQuotedFields, c.TestItemRow, c.TestItemRows, c.TestItemColumns,
             c.SkipRepeatedHeaders, c.LowLimitRow, c.HighLimitRow, c.UnitRow, c.TestNumberRow, c.SBinRow, c.HBinRow,
@@ -162,7 +162,7 @@ internal sealed record SsdStorage(bool Enabled = false, int BudgetMiB = 512, str
     internal static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read,
         FileShare.Read | FileShare.Delete, 65536, FileOptions.SequentialScan);
 
-    internal static void Publish(string path, Action<BinaryWriter> write)
+    internal static void Publish(string path, Action<BinaryWriter> write, Action<string>? openSnapshot = null)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -171,6 +171,8 @@ internal sealed record SsdStorage(bool Enabled = false, int BudgetMiB = 512, str
             using (var writer = new BinaryWriter(output, Encoding.UTF8))
                 write(writer);
             AnalysisOperation.CheckCancellation();
+            // Open this exact snapshot before it becomes eligible for replacement or disk eviction.
+            openSnapshot?.Invoke(temp);
             File.Move(temp, path, true);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

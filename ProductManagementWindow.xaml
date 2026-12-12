@@ -1,6 +1,6 @@
 <Window x:Class="SemiconductorCsvAnalyzer.ProductManagementWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="clr-namespace:SemiconductorCsvAnalyzer.Controls"
-        Title="产品良率与数据管理 · CSV Analyzer V2.1.9" Width="1460" Height="860" MinHeight="660" MinWidth="900" UseLayoutRounding="True" KeyDown="Workspace_KeyDown"
+        Title="产品良率与数据管理 · CSV Analyzer V2.1.10" Width="1460" Height="860" MinHeight="660" MinWidth="900" UseLayoutRounding="True" KeyDown="Workspace_KeyDown"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource WorkspaceBackground}" Foreground="{DynamicResource TextPrimary}" FontFamily="Microsoft YaHei UI" FontSize="12">
     <Window.Resources><ResourceDictionary>
             <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></ResourceDictionary.MergedDictionaries>

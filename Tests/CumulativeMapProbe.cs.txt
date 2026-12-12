@@ -195,6 +195,7 @@ static class Probe
         {
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             var folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
+            typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, Path.Combine(folder, "user"));
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             CheckCounts(); CheckWindow(folder, "SBIN"); CheckWindow(folder, "HBIN"); CheckPfWindow(folder);

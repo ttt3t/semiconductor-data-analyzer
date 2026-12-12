@@ -128,6 +128,8 @@ using (var operation = new AnalysisOperation())
     string staleSummary = Path.Combine(ssd.Root, "summary-" + new string('A', 64) + ".sdacache");
     File.WriteAllText(staleSummary, "legacy");
     var first = DataFileService.Parse(src, config);
+    Check(Directory.EnumerateFiles(ssd.Root).All(path => path.EndsWith(".sdacache")),
+        "CSV cold load releases raw and numeric temporary copies");
     Check(first.Items.All(i => i.Values.OnSsd) && Summary(first, true) == full && Summary(first, false) == bySite,
         "cold columns, exact summary, valid/error masks and wafer/site scopes");
     var warm = DataFileService.Parse(src, config);
@@ -181,6 +183,18 @@ foreach (var kind in new[] { "CP", "FT" })
     using var selection = ProductYieldService.ScanTemperatures(product, kind);
     var group = selection.Groups.First(g => g.Pattern.StartsWith('P'));
     var chips = kind == "CP" ? group.ForWafer("W1") : group;
+    foreach (var subset in selection.Groups.Append(chips))
+    {
+        var expectedPositions = Enumerable.Range(0, selection.Steps.Length)
+            .Select(_ => new List<(string FileId, int Row)>()).ToArray();
+        foreach (var chip in subset.Chips)
+            for (int step = 0; step < chip.Readings.Length; step++)
+                if (chip.Readings[step] is { } reading) expectedPositions[step].Add((reading.FileId, reading.Row));
+        for (int step = 0; step < selection.Steps.Length; step++)
+            if (!((ITemperaturePositions)subset.Chips).Positions(step).SequenceEqual(expectedPositions[step]))
+                throw new Exception($"Location mismatch {kind}/{subset.Pattern}/{step}");
+    }
+    Check(true, kind + " single-step source positions match full records across all patterns, missing steps and wafer selections");
     var wanted = chips.Chips.Select(c => c.Readings[0]!.Row).Order().ToArray();
     using var operation = new AnalysisOperation();
     var selected = selection.LoadStage([chips], 0).Data;
@@ -229,5 +243,129 @@ using (var file = ssd.Temporary("stress"))
     store.Copy(0, values);
     long bytes = (long)typeof(SsdColumns).GetField("_bytes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
     Check(bytes > 0 && bytes <= ssd.PageBudget && values.Select((v, i) => v == i).All(x => x), "numeric page limit and exact reload after eviction");
+}
+string native = Path.Combine(home, "native.stdf");
+float[] codes = [0f, -0f, float.Epsilon, -float.Epsilon, float.MaxValue, float.MinValue, 0.1f, float.BitIncrement(1)];
+const int count = 16400;
+using (var file = new BinaryWriter(File.Create(native)))
+{
+    void H(ushort length, byte type, byte sub) { file.Write(length); file.Write(type); file.Write(sub); }
+    H(2, 0, 10); file.Write((byte)2); file.Write((byte)4);
+    H(15, 1, 10); file.Write(new byte[15]);
+    H(8, 2, 10); file.Write((byte)1); file.Write((byte)255); file.Write(0u); file.Write((byte)1); file.Write((byte)'W');
+    for (int pair = 0; pair < count; pair += 2)
+    {
+        for (byte site = 1; site <= 2; site++)
+        {
+            H(2, 5, 10); file.Write((byte)1); file.Write(site);
+            int row = pair + site - 1;
+            if (row == 77) continue;
+            void Ptr(uint number, float value, byte flag = 0)
+            {
+                H(12, 15, 10); file.Write(number); file.Write((byte)1); file.Write(site);
+                file.Write(flag); file.Write((byte)0xc0); file.Write(value);
+            }
+            Ptr(11, codes[row % codes.Length]);
+            if (row % 5 != 0) Ptr(12, row, row % 3 == 0 ? (byte)0x10 : (byte)0);
+            if (row % 17 == 0)
+            {
+                Ptr(13, float.NaN); Ptr(14, float.PositiveInfinity); Ptr(15, -9.125f, 2);
+            }
+            H(20, 15, 15); file.Write(16u); file.Write((byte)1); file.Write(site);
+            file.Write((byte)0); file.Write((byte)0xc0); file.Write((ushort)0); file.Write((ushort)2);
+            file.Write(row + .125f); file.Write(-row - .25f);
+        }
+        // Finish in reverse order, including one part without any measurements.
+        for (byte site = 2; site >= 1; site--)
+        {
+            H(17, 5, 20); file.Write((byte)1); file.Write(site); file.Write((byte)0);
+            file.Write((ushort)5); file.Write((ushort)1); file.Write((ushort)1);
+            file.Write((short)pair); file.Write((short)site); file.Write(0u);
+        }
+    }
+    H(5, 1, 20); file.Write(0u); file.Write((byte)' ');
+}
+var ftConfig = new AnalyzerConfig { TestMode = TestAnalysisMode.FT, UuidTestNumbers = ["11"] };
+memory.Save();
+CsvParseResult sourceData;
+DatasetLease retainedSource;
+using (var sourceLease = new AnalysisOperation())
+{
+    sourceData = DataFileService.Parse(native, ftConfig);
+    retainedSource = new DatasetLease(sourceData.Records);
+}
+ssd.Save();
+using (retainedSource)
+using (var operation = new AnalysisOperation())
+{
+    var previous = Directory.EnumerateFiles(ssd.Root).ToHashSet();
+    var cold = DataFileService.Parse(native, ftConfig);
+    Check(Directory.EnumerateFiles(ssd.Root).Except(previous).Single().EndsWith(".sdacache"),
+        "STDF cold load retains only the published snapshot");
+    string snapshot;
+    using (var input = SourceFileReader.Open(native))
+        snapshot = ssd.SourcePath("source", input, ftConfig, StdfImportMode.Standard, null, null);
+    Check(cold.Items.All(item => item.Values.Storage!.NativeStdf), "native matrix only for original STDF");
+    using (var file = File.OpenRead(snapshot))
+    {
+        file.Seek(-32, SeekOrigin.End);
+        using var reader = new BinaryReader(file);
+        long start = reader.ReadInt64(), end = reader.ReadInt64();
+        Check(end - start == (long)count * cold.Items.Count * 4 && start < count * cold.Items.Count * 4L,
+            "snapshot contains a single four-byte R4 matrix and only exceptional descriptions");
+    }
+    var warm = DataFileService.Parse(native, ftConfig);
+    var identity = DataFileService.ReadForYield(native, ftConfig, default);
+    Check(warm.Records.Count == count && cold.Records.Select(r => r.Id).SequenceEqual(warm.Records.Select(r => r.Id)) &&
+        warm.Records.Select(r => r.RetestUuid).SequenceEqual(identity.Records.Select(r => r.RetestUuid)),
+        "binary IDs and full precision FT UUIDs match management after reopening");
+    int[] selectedRows = [0, 1, 2, 3, 4, 5, 6, 7, 17, 77, 16383, 16384, count - 1];
+    var selectedData = SsdSource.Read(snapshot, selectedRows, false, default)!;
+    File.Delete(snapshot);
+    SsdColumns.Trim();
+    Check(!File.Exists(snapshot), "evicted cold and reopened snapshots stay readable after page release");
+    var pageBytes = typeof(SsdColumns).GetField("_bytes", BindingFlags.NonPublic | BindingFlags.Static)!;
+    var testId = cold.Items.Single(i => i.TestNumber == "11").Id;
+    foreach (int pos in new[] { 11, 16386, 17, 16384, 16383 })
+    {
+        var expected = ((double)codes[pos % codes.Length]).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        int cells = pos < 16384 ? 16384 : count - 16384;
+        if (cold.Records[pos].Measurements[testId] != expected || (long)pageBytes.GetValue(null)! != (long)cells * cold.Items.Count * 4)
+            throw new Exception("Run row batch reload / memory accounting");
+    }
+    Check(true, "alternating full and partial Run batches retain only the current R4 block in the global LRU");
+    foreach (var data in new[] { sourceData, cold, warm, selectedData })
+    {
+        var test = data.Items.Single(i => i.TestNumber == "11");
+        var mpr = data.Items.Where(i => i.BaseTestNumber == "16").ToArray();
+        for (int i = 0; i < data.Records.Count; i++)
+        {
+            int pos = data == selectedData ? selectedRows[i] : i;
+            var record = data.Records[i];
+            if (pos == 77)
+            {
+                if (record.Measurements.Count != 0 || !double.IsNaN(test.Values.GetSourceRowValue(i))) throw new Exception("absent part");
+                continue;
+            }
+            double value = codes[pos % codes.Length];
+            if (BitConverter.DoubleToInt64Bits(value) != BitConverter.DoubleToInt64Bits(test.Values.GetSourceRowValue(i)) ||
+                record.Measurements[test.Id] != value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) ||
+                mpr[0].Values.GetSourceRowValue(i) != pos + .125 || mpr[1].Values.GetSourceRowValue(i) != -pos - .25)
+                throw new Exception($"R4/part order mismatch {pos}");
+            if (pos % 17 == 0 && !(record.Measurements[data.Items.Single(t => t.TestNumber == "13").Id].Contains("RESULT=NaN)") &&
+                record.Measurements[data.Items.Single(t => t.TestNumber == "14").Id].Contains("RESULT=Infinity)") &&
+                record.Measurements[data.Items.Single(t => t.TestNumber == "15").Id].Contains("RESULT=-9.125)")))
+                throw new Exception($"Exceptional text mismatch {pos}");
+        }
+        var sparse = data.Items.Single(t => t.TestNumber == "12");
+        int[] order = data == selectedData ? selectedRows : Enumerable.Range(0, count).ToArray();
+        Check(sparse.Values.Select(v => v.Value).SequenceEqual(order.Where(p => p != 77 && p % 5 != 0 && p % 3 != 0).Select(p => (double)p)) &&
+            sparse.Errors.Select(r => r.SerialNumber).SequenceEqual(order.Where(p => p != 77 && p % 5 != 0 && p % 3 == 0).Select(p => (p + 1).ToString())),
+            $"sparse values, empty and error masks, invalid texts, signed zero, extreme R4 and reversed site completion, {order.Length} rows");
+    }
+    var view = DatasetService.CreateView(selectedData, selectedData.Records.Skip(4).ToList());
+    Check(view.Items.Single(t => t.TestNumber == "12").Values.Select(v => v.Value)
+        .SequenceEqual(selectedRows.Skip(4).Where(p => p != 77 && p % 5 != 0 && p % 3 != 0).Select(p => (double)p)),
+        "filtered view of a noncontiguous projection retains source row mapping");
 }
 Console.WriteLine("All SSD checks passed");

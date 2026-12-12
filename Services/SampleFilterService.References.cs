@@ -38,8 +38,7 @@ public static partial class SampleFilterService
         }
     }
 
-    internal static double? ReadValue(CsvRecord record, string id) =>
-        record.Measurements.TryGetText(id, out var raw) && DatasetService.TryValue(raw, out double value) ? value : null;
+    internal static double? ReadValue(CsvRecord record, string id) => record.Measurements.ReadNumber(id);
 
     private static ResolvedRange Resolve(TestItemData? item, SampleRange rule, IReadOnlyList<CsvRecord> records)
     {
@@ -152,10 +151,7 @@ public static partial class SampleFilterService
             if (ReadValue(record, id) is double value) values.Add(value);
         }
         if (values.Count == 0) return null;
-        values.Sort();
-        AnalysisOperation.CheckCancellation();
-        int mid = values.Count / 2;
-        return values.Count % 2 == 0 ? values[mid - 1] / 2 + values[mid] / 2 : values[mid];
+        return StatisticsService.ExactMedian(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(values), AnalysisOperation.Token);
     }
 
     internal static Dictionary<string, string> Preview(CsvParseResult data, IReadOnlyList<SampleRange> rules, RetestMode mode,

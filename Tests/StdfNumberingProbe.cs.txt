@@ -31,6 +31,16 @@ static class Probe
                 R(15, 20, w => { w.Write((uint)200); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((byte)0); for (int i = 0; i < 6; i++) w.Write((uint)0); w.Write((short)0); w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)0); C(w, ""); C(w, ""); C(w, ""); C(w, "Functional"); });
             }
             if (full && chip == 2) Mpr("ArrayA", Array.Empty<float>(), 0x10);
+            if (full) R(15, 15, w =>
+            {
+                w.Write(401u); w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((byte)0xc0);
+                w.Write((ushort)3); w.Write((ushort)3); w.Write((ushort)0);
+                w.Write(chip * 10 + 1f); w.Write(chip * 10 + 2f); w.Write(chip * 10 + 3f);
+                C(w, "Pins"); C(w, "");
+                if (chip == 2) return; // Inherits the first layout, not the previous part's override.
+                w.Write(0xf2u); w.Write(0f); w.Write(0f); w.Write(0f); w.Write(0f);
+                foreach (int pin in chip == 0 ? new[] { 9, 9, 3 } : new[] { 2, 9, 2 }) w.Write((ushort)pin);
+            });
             R(5, 20, w => { w.Write((byte)1); w.Write((byte)1); w.Write((byte)0); w.Write((ushort)1); w.Write((ushort)1); w.Write((ushort)1); w.Write((short)chip); w.Write((short)0); w.Write((uint)0); C(w, "S" + chip); });
         }
         if (full)
@@ -56,6 +66,10 @@ static class Probe
                 var array = data.Items.Where(i => i.BaseTestNumber == "400").OrderBy(i => i.TestNumber).ToArray();
                 Check(array.Length == 4 && array.Select(i => i.TestNumber).SequenceEqual(new[] { "400[1]", "400[2]", "400[3]", "400[4]" }) && array[0].Values[0].Value == 4.25 && array[3].Values[1].Value == 18.5, "MPR names and individual results keep separate numbered columns: " + mode);
                 Check(data.Records[2].Measurements[array[0].Id] == "" && data.Records[2].Measurements[array[1].Id] == "", "empty MPR applies only to its matching name/channels: " + mode);
+                var pins = data.Items.Where(i => i.BaseTestNumber == "401").ToDictionary(i => i.StdfChannel);
+                Check(pins.Count == 5 && pins[" PMR 9"].Values.Select(v => v.Value).SequenceEqual(new[] { 1d, 12d, 21d }) &&
+                    pins[" PMR 9 #2"].Values.Select(v => v.Value).SequenceEqual(new[] { 2d, 22d }) &&
+                    pins[" PMR 2 #2"].Values.Single().Value == 13, "PMR duplicates, part override and inherited layout: " + mode);
                 Check(data.Items.Count(i => i.Name == "Repeated") == 2 && data.Items.All(i => !i.Name.Contains("[重复") && !i.Name.Contains("[FTR")) && data.Items.Single(i => i.BaseTestNumber == "200").Name == "Functional", "repeated and functional tags are removed without merging measurements: " + mode);
                 Check(data.Items.Single(i => i.BaseTestNumber == "500").TestNumber == "500" && data.Items.Single(i => i.BaseTestNumber == "500").Name == (mode == StdfImportMode.Standard ? "Solo" : "Full TSR Solo"), "unique numbers and ordinary 93k TSR naming remain unchanged: " + mode);
                 var summaries = SummaryService.Build(data.Items, new[] { "1" }, true, new());

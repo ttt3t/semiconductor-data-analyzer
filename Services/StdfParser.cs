@@ -37,7 +37,7 @@ public static class StdfParser
         progress?.Invoke("正在读取 STDF 芯片与测量值…");
         stamp.Validate(file);
         var projection = yieldOnly ? new YieldReadProjection(catalog.Items, config, yieldRow) : null;
-        var store = yieldOnly ? null : new RawMeasurementStore();
+        var store = yieldOnly ? null : new RawMeasurementStore(stdf: true);
         try
         {
             var pass = new Pass(catalog, config, name, store, cancellationToken, projection);
@@ -48,22 +48,9 @@ public static class StdfParser
             if (pass.Records.Count + pass.Emitted == 0 && catalog.Items.Count == 0)
                 throw new InvalidDataException("STDF 没有可恢复的芯片记录或测项定义。\n" + string.Join("\n", catalog.Warnings.Messages));
             if (pass.Records.Count + pass.Emitted == 0) catalog.Warnings.Add("definitions-only", "只恢复了测项定义，没有可读芯片记录，暂无可统计的芯片数据。");
-            var orderedRecords = new List<CsvRecord>(pass.Records.Count);
-            bool inOrder = true;
-            for (int i = 1; i < pass.Records.Count; i++)
-                if (pass.Records[i].Order < pass.Records[i - 1].Order) { inOrder = false; break; }
-            if (inOrder)
-            {
-                for (int i = 0; i < pass.Records.Count; i++) orderedRecords.Add(pass.Records[i].Record);
-            }
-            else
-            {
-                pass.Records.Sort((a, b) => a.Order.CompareTo(b.Order));
-                for (int i = 0; i < pass.Records.Count; i++) orderedRecords.Add(pass.Records[i].Record);
-            }
             CsvParseResult result;
             using (ImportProgress.Stage(.8, 1, "建立数值列与芯片索引"))
-                result = projection != null ? projection.Complete(orderedRecords) : DatasetService.Build(catalog.Items, orderedRecords);
+                result = projection != null ? projection.Complete(pass.Records) : DatasetService.Build(catalog.Items, pass.Records, store);
             MeasurementDisplay.Configure(result.Items);
             result.StdfMetadata = catalog.Metadata.Complete();
             result.ImportWarning = catalog.Warnings.Messages.Length == 0 ? "" :
@@ -126,6 +113,7 @@ public static class StdfParser
         public readonly Dictionary<(byte Head, byte Site), int[]> NotApplicableColumns = new();
         public readonly Dictionary<FamilyKey, (Limits Limits, string Description)> Declarations = new();
         public readonly Dictionary<(TestKey Test, int Occurrence, Limits Limits, string Name), string> EmptyMprs = new();
+        public ILookup<(TestKey Test, int Occurrence, string Name), FamilyKey>? EmptyMprChannels;
         public readonly List<WaferScope> Wafers = new();
         public readonly HashSet<byte> Heads = new();
         public bool HasFunctional;
@@ -139,8 +127,9 @@ public static class StdfParser
         {
             // 93k writes both per-site TSRs and a final HEAD_NUM=255 / SITE_NUM=0
             // summary. Exact site metadata wins; never borrow a different site's name.
-            foreach (var key in new[] { test, test with { Site = 0 }, test with { Site = 255 },
-                test with { Head = 255 }, test with { Head = 255, Site = 0 }, test with { Head = 255, Site = 255 } })
+            ReadOnlySpan<TestKey> candidates = [test, test with { Site = 0 }, test with { Site = 255 },
+                test with { Head = 255 }, test with { Head = 255, Site = 0 }, test with { Head = 255, Site = 255 }];
+            foreach (var key in candidates)
             {
                 if (AmbiguousTsrNames.Contains(key)) return "";
                 if (ScopedTestNames.TryGetValue(key, out var name)) return name;
@@ -184,16 +173,18 @@ public static class StdfParser
             }
             // When the same TEST_NUM means different tests on different sites, keep
             // separate columns and mark the other site's rule as inapplicable.
+            var conflicts = combined.Values.GroupBy(f => f.Key.Test.Unscoped)
+                .Where(g => g.Select(f => f.Description).Distinct(StringComparer.Ordinal).Skip(1).Any()).ToArray();
+            if (conflicts.Length == 0) return;
+            var labels = Families.ToLookup(f => f.Key.Test, f => f.Value.Description);
             foreach (var site in Sites)
             {
                 var excluded = new List<int>();
-                foreach (var group in combined.Values.GroupBy(f => f.Key.Test.Unscoped))
+                foreach (var group in conflicts)
                 {
-                    if (group.Select(f => f.Description).Distinct(StringComparer.Ordinal).Take(2).Count() < 2) continue;
-                    var observed = Families.Where(f => f.Key.Test.Unscoped == group.Key &&
-                        f.Key.Test.Head == site.Head && f.Key.Test.Site == site.Site)
-                        .Select(f => f.Value.Description).ToHashSet(StringComparer.Ordinal);
-                    if (observed.Count == 0 && ResolveTsrName(group.Key with { Head = site.Head, Site = site.Site }) is { Length: > 0 } name)
+                    var scoped = group.Key with { Head = site.Head, Site = site.Site };
+                    var observed = labels[scoped].ToHashSet(StringComparer.Ordinal);
+                    if (observed.Count == 0 && ResolveTsrName(scoped) is { Length: > 0 } name)
                         observed.Add(name);
                     if (observed.Count == 0) continue;
                     excluded.AddRange(group.Where(f => !observed.Contains(f.Description)).SelectMany(f => f.Variants.Values).Select(i => i.ColumnIndex));
@@ -236,24 +227,45 @@ public static class StdfParser
 
         public void FinishNames()
         {
+            // A TSR or a declaration can appear for every test on every site. Look only
+            // at matching test numbers and keep the same insertion order as Families.
+            var byNumber = new Dictionary<TestKey, List<FamilyKey>>();
+            List<FamilyKey> Related(TestKey test)
+            {
+                var number = test.Unscoped;
+                if (!byNumber.TryGetValue(number, out var keys)) byNumber.Add(number, keys = new());
+                return keys;
+            }
+            if (EmptyMprs.Count != 0 || Declarations.Count != 0 || TestNames.Count != 0)
+                foreach (var key in Families.Keys) Related(key.Test).Add(key);
             foreach (var (empty, description) in EmptyMprs)
             {
-                var keys = Families.Keys.Where(k => k.Test == empty.Test && k.Occurrence == empty.Occurrence && k.Name == empty.Name).ToArray();
+                var candidates = Related(empty.Test);
+                var keys = candidates.Where(k => k.Test == empty.Test && k.Occurrence == empty.Occurrence && k.Name == empty.Name).ToArray();
                 if (keys.Length == 0 && Mode == StdfImportMode.Advantest93K)
                 {
                     string tsrName = ResolveTsrName(empty.Test);
-                    keys = Families.Keys.Where(k => k.Test.Unscoped == empty.Test.Unscoped && k.Occurrence == empty.Occurrence &&
+                    keys = candidates.Where(k => k.Occurrence == empty.Occurrence &&
                         (k.Name == empty.Name || tsrName.Length > 0 && ResolveTsrName(k.Test) == tsrName))
                         .Select(k => k with { Test = empty.Test, Name = empty.Name }).Distinct().ToArray();
                 }
                 if (keys.Length == 0) keys = new[] { new FamilyKey(empty.Test, " 无结果", empty.Occurrence, empty.Name) };
-                foreach (var key in keys) Item(key, empty.Limits, description, true, out _);
+                foreach (var key in keys)
+                {
+                    if (!Families.ContainsKey(key)) candidates.Add(key);
+                    Item(key, empty.Limits, description, true, out _);
+                }
             }
             foreach (var (key, declaration) in Declarations)
-                if (!Families.ContainsKey(key) && (Mode != StdfImportMode.Advantest93K ||
-                    !Families.Keys.Any(k => k.Test.Unscoped == key.Test.Unscoped && k.Channel == key.Channel && k.Occurrence == key.Occurrence && k.Name == key.Name)) &&
-                    (key.Channel != " 无结果" || !Families.Keys.Any(k => k.Test == key.Test && k.Name == key.Name)))
-                    Item(key, declaration.Limits, declaration.Description, true, out _);
+            {
+                if (Families.ContainsKey(key)) continue;
+                var candidates = Related(key.Test);
+                if (Mode == StdfImportMode.Advantest93K &&
+                    candidates.Any(k => k.Channel == key.Channel && k.Occurrence == key.Occurrence && k.Name == key.Name)) continue;
+                if (key.Channel == " 无结果" && candidates.Any(k => k.Test == key.Test && k.Name == key.Name)) continue;
+                Item(key, declaration.Limits, declaration.Description, true, out _);
+                candidates.Add(key);
+            }
             // TSR may explicitly identify tests that were never executed at all.
             if (Mode == StdfImportMode.Advantest93K)
             {
@@ -262,17 +274,21 @@ public static class StdfParser
                     {
                         var scoped = test with { Head = site.Head, Site = site.Site };
                         string name = ResolveTsrName(scoped);
-                        if (name.Length > 0 && !Families.Keys.Any(k => k.Test == scoped) &&
-                            !Families.Any(k => k.Key.Test.Unscoped == test && ResolveTsrName(k.Key.Test) == name))
-                            Item(new(scoped, test.Kind == 15 ? " 未测结果" : "", 1),
-                                test.Kind == 20 ? new(0, 0, "0=Pass; 1=Fail") : new(null, null, ""), name, true, out _);
+                        if (name.Length == 0) continue;
+                        var candidates = Related(scoped);
+                        if (candidates.Any(k => k.Test == scoped) || candidates.Any(k => ResolveTsrName(k.Test) == name)) continue;
+                        var key = new FamilyKey(scoped, test.Kind == 15 ? " 未测结果" : "", 1);
+                        Item(key, test.Kind == 20 ? new(0, 0, "0=Pass; 1=Fail") : new(null, null, ""), name, true, out _);
+                        candidates.Add(key);
                     }
                 ConsolidateSiteNames();
             }
             else foreach (var (test, name) in TestNames)
-                    if (!Families.Keys.Any(k => k.Test == test))
+                    if (!byNumber.ContainsKey(test))
                         Item(new(test, test.Kind == 15 ? " 未测结果" : "", 1),
                             test.Kind == 20 ? new(0, 0, "0=Pass; 1=Fail") : new(null, null, ""), name, true, out _);
+            if (EmptyMprs.Count != 0)
+                EmptyMprChannels = Families.Keys.Where(k => k.Test.Kind == 15).ToLookup(k => (k.Test, k.Occurrence, k.Name));
             foreach (var family in Families.Values.Distinct())
             {
                 string description = family.Description.Length > 0 ? family.Description :
@@ -300,14 +316,14 @@ public static class StdfParser
         public bool HasTests;
         public readonly Dictionary<(TestKey Test, string Name), int> Occurrences = new();
         public readonly byte[] States;
-        public readonly double[] Numbers;
+        public readonly float[] Numbers;
         public Dictionary<int, string>? InvalidTexts;
         public readonly HashSet<FamilyKey> Families = new();
 
         public Part(int itemCount)
         {
             States = itemCount > 0 ? new byte[itemCount] : Array.Empty<byte>();
-            Numbers = itemCount > 0 ? new double[itemCount] : Array.Empty<double>();
+            Numbers = itemCount > 0 ? new float[itemCount] : Array.Empty<float>();
         }
 
         public void Reset()
@@ -330,16 +346,18 @@ public static class StdfParser
         private readonly CancellationToken _token;
         private readonly MeasurementSchema? _schema;
         private readonly Dictionary<TestKey, Defaults> _defaults = new();
+        private readonly Dictionary<TestKey, (int Pins, string[] Labels)> _mprLabels = new();
         private readonly Dictionary<(byte Head, byte Site), Part> _parts = new();
         private readonly Stack<Part> _partPool = new();
         private readonly Dictionary<(byte Head, byte Site), byte> _siteGroups = new();
         private readonly Dictionary<(byte Head, byte Group), WaferScope> _wafers = new();
         private string _product = "", _program = "", _lot = "";
-        private long _order;
+        private long _order, _firstPending;
+        private readonly List<CsvRecord?> _pending = new();
         private int _waferIndex;
         private bool _mir, _mrr;
         private bool Discovering => _store == null && _projection == null;
-        public readonly List<(long Order, CsvRecord Record)> Records = new();
+        public readonly List<CsvRecord> Records = new();
         public int Emitted { get; private set; }
 
         public Pass(Catalog catalog, AnalyzerConfig config, string fileName, RawMeasurementStore? store, CancellationToken token,
@@ -411,17 +429,11 @@ public static class StdfParser
                     if (Discovering) _catalog.Warnings.Add(key, message);
                     else _catalog.Warnings.AddOnce(key, message);
                 }
-                if (_projection?.Streaming == true && Records.Count >= nextBatch)
+                if (_pending.Count >= nextBatch)
                 {
-                    // Emit only the completed PIR prefix. Other sites may still finish earlier chips.
-                    long pending = _parts.Count == 0 ? _order : _parts.Values.Min(p => p.Order);
-                    Records.Sort((a, b) => a.Order.CompareTo(b.Order));
-                    int completed = 0;
-                    while (completed < Records.Count && Records[completed].Order < pending)
-                        _projection.Emit(Records[completed++].Record);
-                    Emitted += completed;
-                    Records.RemoveRange(0, completed);
-                    nextBatch = Records.Count + 2048;
+                    // A still-active site may own an earlier PIR than all completed PRRs.
+                    FlushCompleted(_parts.Count == 0 ? _order : _parts.Values.Min(p => p.Order), _projection?.Streaming == true);
+                    nextBatch = _pending.Count + 2048;
                 }
             }
             foreach (var entry in _parts.ToArray())
@@ -430,6 +442,22 @@ public static class StdfParser
                 _parts.Remove(entry.Key);
                 RecoverPart(entry.Key.Head, entry.Key.Site, entry.Value);
             }
+            if (!Discovering) FlushCompleted(_order, false);
+        }
+
+        private void FlushCompleted(long end, bool emit)
+        {
+            int count = checked((int)(end - _firstPending));
+            for (int i = 0; i < count; i++)
+            {
+                if ((i & 1023) == 0) _token.ThrowIfCancellationRequested();
+                // An orphan PIR without measurements or a PRR leaves an empty slot.
+                if (_pending[i] is not { } record) continue;
+                if (emit) { _projection!.Emit(record); Emitted++; }
+                else Records.Add(record);
+            }
+            _pending.RemoveRange(0, count);
+            _firstPending = end;
         }
 
         private void Warn(string key, string message)
@@ -438,6 +466,7 @@ public static class StdfParser
         private Part StartPart(byte head, byte site)
         {
             _catalog.Heads.Add(head); _catalog.Sites.Add((head, site));
+            if (!Discovering) _pending.Add(null);
             return RentPart(_order++, Wafer(head, site), _product, _program, _lot);
         }
 
@@ -596,8 +625,8 @@ public static class StdfParser
                 StdfTestTime = part.Wafer.StartTime ?? _catalog.Metadata.LotStart ?? part.Wafer.FinishTime ?? _catalog.Metadata.LotFinish
             };
             if (_projection != null) _projection.CaptureStdf(record, part.States, part.Numbers, part.InvalidTexts);
-            else record.Measurements = _store!.AppendStdf(_schema!, part.States, part.Numbers, part.InvalidTexts, NotApplicableValue);
-            Records.Add((part.Order, record));
+            else record.Measurements = _store!.AppendStdf(_schema!, part.States, part.Numbers, part.InvalidTexts);
+            _pending[checked((int)(part.Order - _firstPending))] = record;
             ReleasePart(part);
         }
 
@@ -626,14 +655,10 @@ public static class StdfParser
                 Warn("test-no-pir", "测试结果缺少对应 PIR，按 Head / Site 建立芯片记录；仍使用后续 PRR 提供的身份和 BIN。");
                 _parts[(head, site)] = part = StartPart(head, site);
             }
-            var identity = (key, name);
-            int count = part.Occurrences.GetValueOrDefault(identity) + 1;
-            part.Occurrences[identity] = count;
-            return (part, count);
+            ref int count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                part.Occurrences, (key, name), out _);
+            return (part, ++count);
         }
-
-        private static string Inherit(string? text, string fallback) => string.IsNullOrEmpty(text) ? fallback : text == "\0" ? "" : text.Trim();
-        private Defaults Default(TestKey key) => _defaults.TryGetValue(key.Unscoped, out var value) ? value : new Defaults();
 
         private static double? Limit(float? value, byte? optional, int invalidBit, int noneBit, double? fallback)
         {
@@ -656,6 +681,7 @@ public static class StdfParser
 
         private static Defaults ReadLimits(ref StdfFields f, Defaults initial, bool mpr, int pins)
         {
+            if (f.Remaining == 0) return initial;
             byte? optional = f.OptionalU1();
             // RESULT and limits are already in base UNITS. *_SCAL are display-only.
             f.OptionalU1();
@@ -674,11 +700,11 @@ public static class StdfParser
                 }
                 var supplied = f.Indices(pins); if (supplied.Length > 0) indices = supplied;
             }
-            string unit = Inherit(f.OptionalCn(), initial.Unit);
-            string inputUnit = mpr ? Inherit(f.OptionalCn(), initial.InputUnit) : "";
+            string unit = f.InheritedCn(initial.Unit);
+            string inputUnit = mpr ? f.InheritedCn(initial.InputUnit) : "";
             f.OptionalSkipCn();
-            string lowFormat = Inherit(f.OptionalCn(), initial.LowerDisplay?.Format ?? "");
-            string highFormat = Inherit(f.OptionalCn(), initial.UpperDisplay?.Format ?? "");
+            string lowFormat = f.InheritedCn(initial.LowerDisplay?.Format ?? "");
+            string highFormat = f.InheritedCn(initial.UpperDisplay?.Format ?? "");
             f.OptionalR4(); f.OptionalR4();
             double? lower = Limit(low, optional, 4, 6, initial.Lower), upper = Limit(high, optional, 5, 7, initial.Upper);
             int lowerScale = optional.HasValue && (optional.Value & 0x10) == 0 && lowScale.HasValue
@@ -729,10 +755,12 @@ public static class StdfParser
             var key = _catalog.Test(10, number, head, site);
             float? result = f.OptionalR4();
             if (result == null && (flags & 0x12) == 0) Warn("ptr-no-result", "PTR 缺少 RESULT，保留测项并标为无效测量，不填零。");
-            string? text = f.OptionalCn(); f.OptionalSkipCn();
-            var initial = Default(key); var definition = ReadLimits(ref f, initial, false, 0);
-            definition.Description = Inherit(text, initial.Description);
-            _defaults.TryAdd(key.Unscoped, definition); // Overrides apply only to this record, never replace the defaults.
+            bool known = _defaults.TryGetValue(key.Unscoped, out var initial);
+            if (!known) initial = new Defaults();
+            string text = f.InheritedCn(initial.Description); f.OptionalSkipCn();
+            var definition = ReadLimits(ref f, initial, false, 0);
+            definition.Description = text;
+            if (!known) _defaults.Add(key.Unscoped, definition); // Overrides never replace the defaults.
             var execution = Execution(key, head, site, flags, parm, definition.Description);
             Value(execution.Part, new(key, "", execution.Occurrence, definition.Description), Bounds(definition, execution.Part == null ? (byte)0xc0 : parm), definition.Description, flags, parm, result);
         }
@@ -744,38 +772,59 @@ public static class StdfParser
             int pins = f.OptionalU2() ?? 0, count = f.OptionalU2() ?? 0;
             f.Skip((pins + 1) / 2);
             if (count * 4 > f.Remaining) throw new InvalidDataException("MPR RTN_RSLT 数组不完整。");
-            Span<float> results = count <= 64 ? stackalloc float[count] : new float[count];
-            for (int i = 0; i < count; i++) results[i] = f.R4();
-            string? text = f.OptionalCn(); f.OptionalSkipCn();
-            var initial = Default(key); var definition = ReadLimits(ref f, initial, true, pins);
-            definition.Description = Inherit(text, initial.Description);
-            _defaults.TryAdd(key.Unscoped, definition);
+            // Keep a cursor into the current record while reading its trailing fields.
+            var results = f;
+            f.Skip(count * sizeof(float));
+            bool known = _defaults.TryGetValue(key.Unscoped, out var initial);
+            if (!known) initial = new Defaults();
+            string text = f.InheritedCn(initial.Description); f.OptionalSkipCn();
+            bool defaultLayout = !known || f.Remaining == 0;
+            var definition = ReadLimits(ref f, initial, true, pins);
+            definition.Description = text;
+            if (!known) _defaults.Add(key.Unscoped, definition);
             var execution = Execution(key, head, site, flags, parm, definition.Description);
             var limits = Bounds(definition, execution.Part == null ? (byte)0xc0 : parm);
             if (count == 0 && execution.Part != null)
             {
                 if (Discovering) _catalog.EmptyMprs.TryAdd((key, execution.Occurrence, limits, definition.Description), definition.Description);
                 else
-                    foreach (var family in _catalog.Families.Keys.Where(k => k.Test == key && k.Occurrence == execution.Occurrence && k.Name == definition.Description))
+                    foreach (var family in _catalog.EmptyMprChannels![(key, execution.Occurrence, definition.Description)])
                         Value(execution.Part, family, limits, definition.Description, flags, parm, null);
                 return;
             }
+            // Optional PMR and sweep fields can override the first definition on any
+            // part. Reuse labels only for the original or inherited layout and shape.
+            if (defaultLayout && count > 0 && _mprLabels.TryGetValue(key.Unscoped, out var saved) &&
+                saved.Pins == pins && saved.Labels.Length == count)
+            {
+                foreach (string label in saved.Labels)
+                    Value(execution.Part, new(key, label, execution.Occurrence, definition.Description), limits,
+                        definition.Description, flags, parm, results.R4());
+                return;
+            }
+            var labels = defaultLayout && count > 0 ? new string[count] : null;
             bool usePins = count > 0 && pins == count && definition.Pins.Length == pins;
             Dictionary<ushort, int>? pinCounts = usePins ? new Dictionary<ushort, int>(pins) : null;
             for (int i = 0; i < Math.Max(1, count); i++)
             {
-                string channel = $" 结果 {i + 1}";
+                string channel;
                 if (usePins)
                 {
                     ushort pin = definition.Pins[i]; int repeat = pinCounts!.GetValueOrDefault(pin) + 1; pinCounts![pin] = repeat;
                     channel = $" PMR {pin}" + (repeat > 1 ? $" #{repeat}" : "");
                 }
                 else if (count == 0) channel = " 无结果";
-                else if (definition.StartInput is double start && definition.IncrementInput is double increment)
-                    channel += " @ " + (start + i * increment).ToString("R", CultureInfo.InvariantCulture) + " " + definition.InputUnit;
+                else
+                {
+                    channel = $" 结果 {i + 1}";
+                    if (definition.StartInput is double start && definition.IncrementInput is double increment)
+                        channel += " @ " + (start + i * increment).ToString("R", CultureInfo.InvariantCulture) + " " + definition.InputUnit;
+                }
+                if (labels != null) labels[i] = channel;
                 Value(execution.Part, new(key, channel, execution.Occurrence, definition.Description), limits, definition.Description, flags, parm,
-                    count == 0 ? null : results[i]);
+                    count == 0 ? null : results.R4());
             }
+            if (labels != null) _mprLabels[key.Unscoped] = (pins, labels);
         }
 
         private void Ftr(ref StdfFields f)
@@ -787,11 +836,11 @@ public static class StdfParser
             if (returns > 0) { f.Skip(returns * 2); f.Skip((returns + 1) / 2); }
             if (programs > 0) { f.Skip(programs * 2); f.Skip((programs + 1) / 2); }
             f.OptionalBits();
-            string? vector = f.OptionalCn(); f.OptionalSkipCn(); f.OptionalSkipCn(); string? text = f.OptionalCn();
+            bool known = _defaults.TryGetValue(key.Unscoped, out var initial);
+            string vector = f.InheritedCn(known ? initial.Description : "");
+            f.OptionalSkipCn(); f.OptionalSkipCn(); string description = f.InheritedCn(vector);
             f.OptionalSkipCn(); f.OptionalSkipCn(); f.OptionalSkipCn(); f.OptionalU1(); f.OptionalBits();
-            var initial = Default(key);
-            string description = Inherit(text, Inherit(vector, initial.Description));
-            _defaults.TryAdd(key.Unscoped, new Defaults { Description = description });
+            if (!known) _defaults.Add(key.Unscoped, new Defaults { Description = description });
             var execution = Execution(key, head, site, flags, name: description);
             _catalog.HasFunctional = true;
             Value(execution.Part, new(key, "", execution.Occurrence, description), new Limits(0, 0, "0=Pass; 1=Fail"),

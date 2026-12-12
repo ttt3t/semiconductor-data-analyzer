@@ -3,8 +3,14 @@ using System.IO;
 
 namespace SemiconductorCsvAnalyzer.Services;
 
+internal interface ITemperaturePositions
+{
+    IEnumerable<(string FileId, int Row)> Positions(int step);
+}
+
 // Only the position of a chip and its preview filter stay in RAM. All groups share one session file.
-internal sealed class SsdChips(BinaryWriter output, int steps) : IReadOnlyCollection<TemperatureChip>
+internal sealed class SsdChips(BinaryWriter output, int steps, string[] fileIds) :
+    IReadOnlyCollection<TemperatureChip>, ITemperaturePositions
 {
     private readonly record struct Entry(long Order, long Offset, int Length, int Partition, string Wafer);
     private readonly List<Entry> _rows = new();
@@ -12,28 +18,34 @@ internal sealed class SsdChips(BinaryWriter output, int steps) : IReadOnlyCollec
     public int Count => _rows.Count;
     internal IEnumerable<string> Wafers => _wafers.Keys;
 
-    internal void Add(TemperatureChip chip, long order, int partition)
+    internal void Add(string lot, string wafer, TemperatureReading?[] readings, long order, int partition,
+        Dictionary<string, int> fileNumbers)
     {
         long start = output.BaseStream.Position;
-        output.Write(chip.Lot);
-        foreach (var r in chip.Readings)
+        // The fixed-size prefix lets a single-step extraction skip all per-temperature text.
+        foreach (var reading in readings)
         {
-            output.Write(r != null);
-            if (r == null) continue;
-            output.Write(r.FileId);
-            output.Write((byte)r.Disposition);
-            new SsdIdentity(r.Row, r.Wafer, r.Serial, r.Site, r.Uuid, r.X, r.Y, r.HBin, r.SBin, r.TestTime).Write(output);
+            output.Write(reading == null ? -1 : fileNumbers[reading.FileId]);
+            output.Write(reading?.Row ?? -1);
         }
-        _wafers[chip.Wafer] = _wafers.GetValueOrDefault(chip.Wafer) + 1;
-        _rows.Add(new(order, start, checked((int)(output.BaseStream.Position - start)), partition, chip.Wafer));
+        output.Write(lot);
+        foreach (var r in readings)
+        {
+            if (r == null) continue;
+            output.Write((byte)r.Disposition);
+            new SsdIdentity(r.Row, r.Wafer, r.Serial, r.Site, r.Uuid, r.X, r.Y, r.HBin, r.SBin, r.TestTime).WriteFields(output);
+        }
+        _wafers[wafer] = _wafers.GetValueOrDefault(wafer) + 1;
+        _rows.Add(new(order, start, checked((int)(output.BaseStream.Position - start)), partition, wafer));
     }
 
     internal void Finish() => _rows.Sort((a, b) => a.Order.CompareTo(b.Order));
     internal IReadOnlyCollection<TemperatureChip> ForWafer(string wafer) => new Filter(this, wafer, _wafers.GetValueOrDefault(wafer));
 
-    private sealed class Filter(SsdChips all, string wafer, int count) : IReadOnlyCollection<TemperatureChip>
+    private sealed class Filter(SsdChips all, string wafer, int count) : IReadOnlyCollection<TemperatureChip>, ITemperaturePositions
     {
         public int Count => count;
+        public IEnumerable<(string FileId, int Row)> Positions(int step) => all.ReadPositions(step, wafer);
         public IEnumerator<TemperatureChip> GetEnumerator() => all.Read(wafer).GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
@@ -41,7 +53,39 @@ internal sealed class SsdChips(BinaryWriter output, int steps) : IReadOnlyCollec
     public IEnumerator<TemperatureChip> GetEnumerator() => Read(null).GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
+    public IEnumerable<(string FileId, int Row)> Positions(int step) => ReadPositions(step, null);
+
+    private IEnumerable<(string FileId, int Row)> ReadPositions(int step, string? wafer)
+    {
+        foreach (var (_, input) in ReadEntries(wafer))
+        {
+            input.BaseStream.Position = step * 2 * sizeof(int);
+            int file = input.ReadInt32();
+            if (file >= 0) yield return (fileIds[file], input.ReadInt32());
+        }
+    }
+
     private IEnumerable<TemperatureChip> Read(string? wafer)
+    {
+        var locations = new (int File, int Row)[steps];
+        foreach (var (name, input) in ReadEntries(wafer))
+        {
+            for (int i = 0; i < steps; i++) locations[i] = (input.ReadInt32(), input.ReadInt32());
+            string lot = input.ReadString();
+            var readings = new TemperatureReading?[steps];
+            for (int i = 0; i < steps; i++)
+            {
+                var (file, row) = locations[i];
+                if (file < 0) continue;
+                var disposition = (OriginalDisposition)input.ReadByte();
+                var t = SsdIdentity.ReadFields(input, row);
+                readings[i] = new(t.HBin, t.SBin, disposition, t.Time, fileIds[file], row, t.Serial, t.Site, t.Wafer, t.X, t.Y, t.Uuid);
+            }
+            yield return new(lot, name, readings);
+        }
+    }
+
+    private IEnumerable<(string Wafer, BinaryReader Reader)> ReadEntries(string? wafer)
     {
         var file = (FileStream)output.BaseStream;
         // The restored display order interleaves partitions. Within each partition offsets
@@ -69,17 +113,7 @@ internal sealed class SsdChips(BinaryWriter output, int steps) : IReadOnlyCollec
             }
             Buffer.BlockCopy(page.Bytes, (int)(entry.Offset - page.Offset), buffer.GetBuffer(), 0, entry.Length);
             buffer.Position = 0;
-            string lot = r.ReadString();
-            var readings = new TemperatureReading?[steps];
-            for (int i = 0; i < steps; i++)
-            {
-                if (!r.ReadBoolean()) continue;
-                string fileId = r.ReadString();
-                var disposition = (OriginalDisposition)r.ReadByte();
-                var t = SsdIdentity.Read(r);
-                readings[i] = new(t.HBin, t.SBin, disposition, t.Time, fileId, t.Row, t.Serial, t.Site, t.Wafer, t.X, t.Y, t.Uuid);
-            }
-            yield return new(lot, entry.Wafer, readings);
+            yield return (entry.Wafer, r);
         }
     }
 }

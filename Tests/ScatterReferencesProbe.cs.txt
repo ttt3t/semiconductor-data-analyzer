@@ -210,7 +210,12 @@ static class Probe
             Check(Math.Abs(activePlot.Mean!.Value - summary.Mean) < 1e-10 && Math.Abs(activePlot.Sigma!.Value - summary.Sigma) < 1e-10, "scatter references match selected Site and wafer statistics");
             activePlot.UseLimitRange = false; Save(activePlot, "main-selected-site.png");
             // The main window's clipboard command must carry the configured lines unchanged.
-            Call(main, "CopyScatter_Click", main, new RoutedEventArgs()); using (var png = (MemoryStream)Clipboard.GetData("PNG")) Check(Same(Decode(png), ChartImage.Capture(activePlot, ChartImage.SizeOf(activePlot))), "copied PNG includes the configured references");
+            if (!args.Contains("--skip-clipboard"))
+            {
+                Call(main, "CopyScatter_Click", main, new RoutedEventArgs());
+                using var png = (MemoryStream)Clipboard.GetData("PNG");
+                Check(Same(Decode(png), ChartImage.Capture(activePlot, ChartImage.SizeOf(activePlot))), "copied PNG includes the configured references");
+            }
 
             var histogramStack = (CheckBox)main.FindName("ChkHistogramStack");
             var scatterStack = (CheckBox)main.FindName("ChkScatterStack");
@@ -251,6 +256,20 @@ static class Probe
             Call(scatterCamera, "Reset", activePlot);
             Pump();
             Check(Same(defaultHistogram, ChartImage.Capture(hist, ChartImage.SizeOf(hist))) && Same(defaultScatter, ChartImage.Capture(activePlot, ChartImage.SizeOf(activePlot))), "resetting the cameras restores the default perspective");
+            Call(main, "SetPlotView", "Histogram");
+            grid.SelectedItem = second;
+            Ready(main);
+            Check(Field(main, "_displayedScatter") == null && ((Array)Field(hist, "_overlay")!).Length == 2,
+                "switching items in histogram-only mode clears stale scatter and keeps both histogram layers");
+            Call(main, "SetPlotView", "Scatter");
+            grid.SelectedItem = summary;
+            Ready(main);
+            Check(Field(main, "_displayedBins") == null && ((Array)Field(activePlot, "_overlay")!).Length == 2,
+                "switching items in scatter-only mode clears stale bins and keeps both scatter layers");
+            Call(main, "SetPlotView", "Both");
+            Ready(main);
+            Check(((Array)Field(hist, "_overlay")!).Length == 2 && ((Array)Field(activePlot, "_overlay")!).Length == 2,
+                "returning to both views restores all comparison layers");
             histogramStack.IsChecked = false;
             Ready(main);
             Check(((Array)Field(hist, "_overlay")!).Length == 0 && ((Array)Field(activePlot, "_overlay")!).Length == 2, "turning off histogram stacking leaves the scatter comparison intact");

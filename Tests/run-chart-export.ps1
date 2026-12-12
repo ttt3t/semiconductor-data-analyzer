@@ -1,4 +1,4 @@
-param([string]$Assembly, [switch]$HistogramOnly)
+param([string]$Assembly, [switch]$HistogramOnly, [switch]$SkipClipboard)
 $ErrorActionPreference = 'Stop'
 $taskAssembly = (Resolve-Path -LiteralPath $Assembly).Path
 $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../bin/ChartExportProbe'))
@@ -11,5 +11,6 @@ $taskProject = @"
 [IO.File]::WriteAllText((Join-Path $taskRoot 'Probe.csproj'), $taskProject)
 $taskArguments = @((Join-Path $taskRoot 'results'))
 if ($HistogramOnly) { $taskArguments += '--histogram' }
+elseif ($SkipClipboard) { $taskArguments += '--skip-clipboard' }
 dotnet run --project (Join-Path $taskRoot 'Probe.csproj') -c Release -- @taskArguments
 if ($LASTEXITCODE -ne 0) { throw 'Chart export regression checks failed.' }

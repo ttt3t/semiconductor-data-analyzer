@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections;
 using System.Runtime.InteropServices;
 using SemiconductorCsvAnalyzer.Models;
@@ -24,6 +25,8 @@ public static class SummaryService
             MaxDegreeOfParallelism = onDisk ? AnalysisOperation.Storage.Workers(items.Max(item => item.Values.Count)) : -1
         };
         int completedItems = 0;
+        var dense = items.FirstOrDefault(i => i.Values.DenseRows != null)?.Values;
+        var sharedRows = dense?.DenseRows;
 
         if (combineSites && combineWafers)
         {
@@ -36,11 +39,27 @@ public static class SummaryService
                 };
             }
             var combinedResults = new TestItemSummary[itemCount];
+            StatisticsService.SiteIndex? siteIndex = null;
+            if (sharedRows != null)
+            {
+                // Preserve the order of first site occurrence for identical floating-point sums.
+                var codes = new Dictionary<string, int>(StringComparer.Ordinal);
+                int[] map = new int[sharedRows.Count];
+                for (int row = 0; row < map.Length; row++)
+                {
+                    if ((row & 4095) == 0) AnalysisOperation.CheckCancellation();
+                    string name = SiteKey(sharedRows[row].Site);
+                    if (!codes.TryGetValue(name, out int code)) codes.Add(name, code = codes.Count);
+                    map[row] = code;
+                }
+                siteIndex = new(map, codes.Count);
+            }
             // Test Item rows belong to the loaded view. Scrolling and sorting only use these in-memory values.
             Parallel.For(0, itemCount, options, i =>
             {
                 var item = items[i];
-                combinedResults[i] = Create(item, TestItemSummary.CombinedSite, null, item.Values, item.Errors.Count, config);
+                combinedResults[i] = Create(item, TestItemSummary.CombinedSite, null, item.Values, item.Errors.Count, config,
+                    item.Values.DenseRows == sharedRows ? siteIndex : null);
                 if (reportProgress) ImportProgress.Report((double)Interlocked.Increment(ref completedItems) / itemCount);
             });
             return new List<TestItemSummary>(combinedResults);
@@ -53,8 +72,6 @@ public static class SummaryService
 
         var expandedResults = new TestItemSummary?[checked(itemCount * groupsPerItem)];
 
-        var dense = onDisk ? items.FirstOrDefault(i => i.Values.DenseRows != null)?.Values : null;
-        var sharedRows = dense?.DenseRows;
         var sharedGroups = dense == null ? null : IndexGroups(dense);
 
         Dictionary<(string? Wafer, string Site), List<int>> IndexGroups(TestValueColumn values)
@@ -86,17 +103,26 @@ public static class SummaryService
                 ref int count = ref CollectionsMarshal.GetValueRefOrAddDefault(errors, key, out _);
                 count++;
             }
-            int offset = itemIndex * groupsPerItem;
-            foreach (string? wafer in waferGroups)
-                foreach (string site in siteGroups)
-                {
-                    var key = (wafer, site);
-                    if (groups.TryGetValue(key, out var indices) || errors.ContainsKey(key))
-                        expandedResults[offset] = Create(item, site, wafer,
-                            indices == null ? Array.Empty<TestValue>() : new IndexedTestValues(values, indices),
-                            errors.GetValueOrDefault(key), config);
-                    offset++;
-                }
+            // Site and wafer rows may be interleaved. Read each SSD column once, then
+            // gather each group's samples in the original order from a worker-local buffer.
+            using var scan = new SsdColumns.Scan(values.OnSsd);
+            double[]? column = values.OnSsd && values.Count != 0 ? ArrayPool<double>.Shared.Rent(values.Count) : null;
+            try
+            {
+                if (column != null) values.CopyValuesTo(column);
+                int offset = itemIndex * groupsPerItem;
+                foreach (string? wafer in waferGroups)
+                    foreach (string site in siteGroups)
+                    {
+                        var key = (wafer, site);
+                        if (groups.TryGetValue(key, out var indices) || errors.ContainsKey(key))
+                            expandedResults[offset] = Create(item, site, wafer,
+                                indices == null ? Array.Empty<TestValue>() : new IndexedTestValues(values, indices),
+                                errors.GetValueOrDefault(key), config, column: column);
+                        offset++;
+                    }
+            }
+            finally { if (column != null) ArrayPool<double>.Shared.Return(column); }
             if (reportProgress) ImportProgress.Report((double)Interlocked.Increment(ref completedItems) / itemCount);
         }
 
@@ -199,11 +225,11 @@ public static class SummaryService
     private static string SiteKey(string site) => string.IsNullOrWhiteSpace(site) ? "(空)" : site;
 
     private static TestItemSummary Create(TestItemData item, string site, string? wafer, IReadOnlyList<TestValue> values, int errors,
-        AnalyzerConfig config)
+        AnalyzerConfig config, StatisticsService.SiteIndex? siteIndex = null, ReadOnlySpan<double> column = default)
     {
         using var scan = new SsdColumns.Scan(item.Values.OnSsd);
         var metrics = StatisticsService.CalculateSummaryMetrics(values, item.LowLimit, item.HighLimit,
-            config.RemoveOutliers, config.OutlierSigma, site == TestItemSummary.CombinedSite);
+            config.RemoveOutliers, config.OutlierSigma, site == TestItemSummary.CombinedSite, siteIndex, column);
         var stats = metrics.Stats;
         long.TryParse(item.BaseTestNumber, out long testNumber);
         double factor = item.DisplayFactor;

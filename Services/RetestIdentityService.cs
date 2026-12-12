@@ -22,15 +22,6 @@ public static class RetestIdentityService
         record.UuidEncoding = CurrentEncoding;
     }
 
-    internal static string? FtKey(CsvRecord record)
-    {
-        if (record.UseFtSerialIdentity)
-        {
-            string sn = record.ChipSerialNumber.Trim();
-            return sn.Length == 0 ? null : "SN:" + sn;
-        }
-        return string.IsNullOrWhiteSpace(record.RetestUuid) ? null : "UUID:" + record.RetestUuid;
-    }
     public static List<string> ParseTestNumbers(string text)
     {
         var result = new List<string>();
@@ -164,7 +155,7 @@ public static class RetestIdentityService
         // Numeric columns and disk-backed raw measurements stay shared and immutable.
         var result = new CsvParseResult
         {
-            Items = data.Items, Records = records, Devices = DatasetService.BuildDevices(records),
+            Items = data.Items, Records = records, DeviceRows = DatasetService.BuildDeviceRows(records),
             SourceDescription = data.SourceDescription, SerialNumberNotice = data.SerialNumberNotice,
             ImportWarning = data.ImportWarning,
             StdfMetadata = data.StdfMetadata,

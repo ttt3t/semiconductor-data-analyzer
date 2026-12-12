@@ -94,6 +94,28 @@ static class Probe
             ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, ScatterRaster.Mark);
             Check(pixels[60 * w + 30] == ScatterRaster.Mark, "points cover connectors and blue marking overrides red/green at overlaps");
 
+            // Dense columns must match stamping every measurement, including depth and priority.
+            var crowded = ScatterSeries.Build(Enumerable.Range(0, 90000).Select(i =>
+                new TestValue { Value = i % 241 == 0 ? 91 : i % 53 == 0 ? -3.5 : random.Next(12, 58) + .5 }).ToArray(), 15, 49);
+            var marked = crowded.Points.Select(p => p.Index % 577 == 0).ToArray();
+            foreach (double dpi in new[] { 1d, 1.5, 2.5 })
+            foreach (double scale in new[] { .0015, .00625, .1 })
+            {
+                var offsets = ScatterRaster.CrossOffsets(dpi, out int radius);
+                var reference = new uint[w * h]; var mask = new byte[w * h];
+                var drawn = new uint[w * h]; var counts = new byte[w * h];
+                double from = 2500, to = from + w / scale;
+                foreach (var point in crowded.Points)
+                {
+                    int x = (int)Math.Round(Math.FusedMultiplyAdd(point.Index, scale, -from * scale));
+                    int y = (int)Math.Round(point.Value);
+                    uint ink = marked[point.SourceIndex] ? ScatterRaster.Mark : point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass;
+                    ScatterRaster.StampCross(reference, w, h, x, y, radius, offsets, ink, mask);
+                }
+                ScatterRaster.DrawPoints(drawn, counts, w, h, crowded, from, to, scale, -from * scale, 1, 0, radius, offsets, marked, null);
+                Check(drawn.SequenceEqual(reference) && counts.SequenceEqual(mask), $"all centres, marks and density match individual stamps at {dpi} DPI, scale {scale}");
+            }
+
             // Export the actual production pixels for a visual check independent of WPF availability.
             string folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
             foreach (int count in new[] { 60, 6000 })
@@ -134,12 +156,7 @@ static class Probe
                 {
                     Array.Clear(buffer); Array.Clear(occupancy);
                     if (connections) Connections(buffer, bw, bh, data, sx, -sx);
-                    foreach (var p in data.Points)
-                    {
-                        int x = (int)Math.Round(Math.FusedMultiplyAdd(p.Index, sx, -sx));
-                        int y = (int)Math.Round(p.Value);
-                        ScatterRaster.StampCross(buffer, bw, bh, x, y, r, cross, p.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass, occupancy);
-                    }
+                    ScatterRaster.DrawPoints(buffer, occupancy, bw, bh, data, 1, count, sx, -sx, 1, 0, r, cross, [], null);
                 }
                 for (int i = 0; i < 10; i++) Frame(true);
                 var durations = new double[30];

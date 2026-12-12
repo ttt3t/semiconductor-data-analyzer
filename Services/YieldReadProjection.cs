@@ -49,7 +49,7 @@ internal sealed class YieldReadProjection
         _emit!(record);
     }
 
-    internal void CaptureStdf(CsvRecord record, byte[] states, double[] numbers, Dictionary<int, string>? invalid)
+    internal void CaptureStdf(CsvRecord record, byte[] states, float[] numbers, Dictionary<int, string>? invalid)
     {
         record.HasNonblankMeasurements = states.Any(state =>
             state is RawMeasurementStore.StateNumeric or RawMeasurementStore.StateNotApplicable or RawMeasurementStore.StateText);
@@ -58,7 +58,7 @@ internal sealed class YieldReadProjection
             if (states[column] == RawMeasurementStore.StateAbsent) continue;
             string value = states[column] switch
             {
-                RawMeasurementStore.StateNumeric => numbers[column].ToString("R", CultureInfo.InvariantCulture),
+                RawMeasurementStore.StateNumeric => ((double)numbers[column]).ToString("R", CultureInfo.InvariantCulture),
                 RawMeasurementStore.StateNotApplicable => StdfParser.NotApplicableValue,
                 RawMeasurementStore.StateText => invalid![column],
                 _ => ""

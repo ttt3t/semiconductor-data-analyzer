@@ -13,19 +13,28 @@ public static class RetestPreference
         bool prefer = config.PreferGoodRetest && mode == RetestMode.Last;
         var classifier = prefer ? new HBinClassifier(config) : null;
         bool Good(CsvRecord r) => classifier != null && HBinClassifier.IsGood(classifier.Classify(r.HBin), config.GoodRetestIncludePartialPass);
-        var chosen = new Dictionary<(string, int?, int?, string), CsvRecord>();
-        foreach (var row in records)
+        var chosen = new Dictionary<DatasetService.ChipIdentity, int>(records.Count);
+        var include = new bool[records.Count];
+        for (int index = 0; index < records.Count; index++)
         {
             AnalysisOperation.CheckCancellation();
-            var key = DatasetService.ChipKey(row);
-            if (!chosen.TryGetValue(key, out var previous) || Replace(Good(previous), Good(row), prefer, mode)) chosen[key] = row;
+            var row = records[index];
+            ref int previous = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                chosen, DatasetService.ChipKey(row), out bool exists);
+            if (exists)
+            {
+                if (!Replace(Good(records[previous]), Good(row), prefer, mode)) continue;
+                include[previous] = false;
+            }
+            previous = index;
+            include[index] = true;
         }
         // Preserve acquisition order and original identities; no raw measurements are copied or rewritten.
         var selected = new List<CsvRecord>(chosen.Count);
-        foreach (var row in records)
+        for (int i = 0; i < records.Count; i++)
         {
-            AnalysisOperation.CheckCancellation();
-            if (ReferenceEquals(chosen[DatasetService.ChipKey(row)], row)) selected.Add(row);
+            if ((i & 1023) == 0) AnalysisOperation.CheckCancellation();
+            if (include[i]) selected.Add(records[i]);
         }
         return selected;
     }

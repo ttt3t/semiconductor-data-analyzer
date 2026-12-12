@@ -10,25 +10,22 @@ namespace SemiconductorCsvAnalyzer;
 public partial class MainWindow
 {
     private int _runIndex = -1;
-    private RunLookup _runLookup = new(0, 0);
+    private RunLookup _runLookup = new([], 0);
     private RunSelectionMode _runSelectionMode;
 
-    // Raw records already contain the keys. In SSD mode retain only two 32-bit links per row
-    // instead of duplicating serials and (lot, wafer, X, Y) keys in the Run dictionaries.
-    private sealed class RunIndex<TKey>(IReadOnlyList<CsvRecord>? records, Func<CsvRecord, TKey> keyOf, bool first, int capacity = 0)
+    // Raw records already contain the keys. Each populated index needs two 32-bit links
+    // per row. A file without XY coordinates never allocates the second index.
+    private sealed class RunIndex<TKey>(IReadOnlyList<CsvRecord> records, Func<CsvRecord, TKey> keyOf, bool first)
         where TKey : notnull
     {
-        private readonly Dictionary<TKey, int>? _lookup = records == null ? new(capacity) : null;
-        private readonly int[] _heads = records == null ? [] : new int[Math.Max(records.Count, 1)];
-        private readonly int[] _next = records == null ? [] : new int[records.Count];
+        private int[] _heads = [], _next = [];
 
         internal void Add(TKey key, int row)
         {
-            if (_lookup != null)
+            if (_heads.Length == 0)
             {
-                if (first) _lookup.TryAdd(key, row);
-                else _lookup[key] = row;
-                return;
+                _heads = new int[records.Count];
+                _next = new int[records.Count];
             }
             int bucket = (int)((uint)key.GetHashCode() % _heads.Length);
             _next[row] = _heads[bucket];
@@ -37,11 +34,11 @@ public partial class MainWindow
 
         internal bool TryGetValue(TKey key, out int row)
         {
-            if (_lookup != null) return _lookup.TryGetValue(key, out row);
             row = -1;
+            if (_heads.Length == 0) return false;
             for (int i = _heads[(uint)key.GetHashCode() % _heads.Length] - 1; i >= 0; i = _next[i] - 1)
             {
-                if (!EqualityComparer<TKey>.Default.Equals(keyOf(records![i]), key)) continue;
+                if (!EqualityComparer<TKey>.Default.Equals(keyOf(records[i]), key)) continue;
                 row = i;
                 if (!first) break;
             }
@@ -51,22 +48,21 @@ public partial class MainWindow
         internal int this[TKey key] => TryGetValue(key, out int row) ? row : throw new KeyNotFoundException();
     }
 
-    private sealed class RunLookup(int records, int items, IReadOnlyList<CsvRecord>? source = null)
+    private sealed class RunLookup(IReadOnlyList<CsvRecord> source, int items)
     {
-        public readonly RunIndex<string> BySerial = new(source, r => r.SerialNumber.Trim(), true, records);
+        public readonly RunIndex<string> BySerial = new(source, r => r.SerialNumber.Trim(), true);
         public readonly Dictionary<string, TestItemData> Items = new(items, StringComparer.Ordinal);
         public readonly RunIndex<(string Lot, string Wafer, int X, int Y)> ByCoordinates = new(source, RunCoordinateKey, false);
         public readonly Dictionary<(string Lot, string Wafer), List<int>> RowsByWafer = new();
         public readonly List<(string Lot, string Wafer)> Wafers = new();
-        public readonly int[] Positions = new int[records];
+        public readonly int[] Positions = new int[source.Count];
         public readonly HashSet<RawMeasurementStore> Stores = new();
         public string[] SBins { get; private set; } = Array.Empty<string>();
         public SampleLocation[] Locations { get; private set; } = Array.Empty<SampleLocation>();
 
         public static RunLookup Build(CsvParseResult data)
         {
-            var lookup = new RunLookup(data.Records.Count, data.Items.Count,
-                data.Items.FirstOrDefault()?.Values.OnSsd == true ? data.Records : null);
+            var lookup = new RunLookup(data.Records, data.Items.Count);
             var rawSBins = new HashSet<string>(StringComparer.Ordinal);
             var locations = new HashSet<SampleLocation>();
             for (int row = 0; row < data.Records.Count; row++)
@@ -247,8 +243,7 @@ public partial class MainWindow
             {
                 if (source.Values.OnSsd)
                 {
-                    if (record.Measurements.TryGetText(source.Id, out var text) && DatasetService.TryValue(text, out double raw))
-                        value = raw * summary.Data.DisplayFactor;
+                    value = record.Measurements.ReadNumber(source.Id, readRow: true) * summary.Data.DisplayFactor;
                 }
                 else
                 {

@@ -7,7 +7,7 @@ using SemiconductorCsvAnalyzer.Services;
 
 namespace SemiconductorCsvAnalyzer.Models;
 
-/// <summary>Exact raw UTF-16 text or binary IEEE-754 double on disk; only one immutable row is cached per file.</summary>
+/// <summary>Exact CSV text or native STDF R4 with a separate stream for invalid result descriptions.</summary>
 internal sealed class RawMeasurementStore : IDisposable
 {
     internal const byte StateAbsent = 0;
@@ -16,11 +16,11 @@ internal sealed class RawMeasurementStore : IDisposable
     internal const byte StateEmpty = 3;
     internal const byte StateText = 4;
 
-    private const int NumericFlag = 0x4000_0000;
-    private const int OffsetMask = 0x3FFF_FFFF;
-    private const int DoubleCharSpan = sizeof(double) / sizeof(char);
-
-    private readonly FileStream _file;
+    private FileStream _file;
+    private FileStream? _stdfRows;
+    private SsdColumns? _stdfColumns;
+    internal SsdColumns? StdfColumns => _stdfColumns;
+    private int _rowCount;
     private readonly object _gate = new();
     private RawRow? _cached;
     private bool _sealed;
@@ -50,7 +50,13 @@ internal sealed class RawMeasurementStore : IDisposable
         }
     }
 
-    public RawMeasurementStore()
+    internal void UseSnapshot(string path)
+    {
+        _file.Dispose();
+        _file = SsdStorage.Open(path);
+    }
+
+    public RawMeasurementStore(bool stdf = false)
     {
         // A private snapshot remains valid if the source CSV is moved or overwritten.
         // DeleteOnClose also cleans up on process exit, including abnormal exits.
@@ -58,6 +64,9 @@ internal sealed class RawMeasurementStore : IDisposable
         string path = Path.Combine(Path.GetTempPath(), "CsvAnalyzer-" + Guid.NewGuid().ToString("N") + ".rawcache");
         _file = storage.Enabled ? storage.Temporary("raw") : new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read,
             65536, FileOptions.DeleteOnClose | FileOptions.RandomAccess);
+        if (stdf)
+            _stdfRows = storage.Enabled ? storage.Temporary("stdf") : new FileStream(path + ".r4", FileMode.CreateNew,
+                FileAccess.ReadWrite, FileShare.Read, 65536, FileOptions.DeleteOnClose | FileOptions.RandomAccess);
         _operationOwned = AnalysisOperation.Track(this);
     }
 
@@ -99,105 +108,135 @@ internal sealed class RawMeasurementStore : IDisposable
     }
 
     public MeasurementCollection AppendStdf(MeasurementSchema schema, ReadOnlySpan<byte> states,
-        ReadOnlySpan<double> numbers, Dictionary<int, string>? invalidTexts, string notApplicableText)
+        Span<float> numbers, Dictionary<int, string>? invalidTexts)
     {
         if (_sealed) throw new InvalidOperationException("原文快照已完成写入。");
-        int fieldCount = schema.Keys.Length;
-        if (fieldCount != states.Length || fieldCount != numbers.Length)
+        if (schema.Keys.Length != states.Length || states.Length != numbers.Length)
             throw new ArgumentException("测量值数量与测试项定义不一致。");
-        int headerBytes = checked(fieldCount * sizeof(int));
-        int length = headerBytes;
-        bool hasAbsent = false;
-        for (int i = 0; i < fieldCount; i++)
+
+        // Only finite results become numbers in StdfParser. Use the other encodings
+        // for the three nonnumeric cases. The presence mask distinguishes absent from blank.
+        int count = states.Length;
+        byte[]? presence = null;
+        for (int i = 0; i < states.Length; i++)
         {
-            byte state = states[i];
-            if (state == StateAbsent) hasAbsent = true;
-            else if (state == StateNumeric) length = checked(length + sizeof(double));
-            else if (state == StateNotApplicable) length = checked(length + notApplicableText.Length * sizeof(char));
-            else if (state == StateText) length = checked(length + invalidTexts![i].Length * sizeof(char));
-        }
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, length));
-        byte[]? presence = hasAbsent ? new byte[(fieldCount + 7) / 8] : null;
-        int count = 0, end = 0;
-        try
-        {
-            for (int i = 0; i < fieldCount; i++)
+            switch (states[i])
             {
-                byte state = states[i];
-                if (state == StateAbsent)
-                {
-                    BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(i * sizeof(int)), -checked(end + 1));
-                    continue;
-                }
-                count++;
-                if (presence != null) presence[i >> 3] |= (byte)(1 << (i & 7));
-                if (state == StateNumeric)
-                {
-                    BinaryPrimitives.WriteDoubleLittleEndian(
-                        buffer.AsSpan(headerBytes + end * sizeof(char), sizeof(double)), numbers[i]);
-                    end = checked(end + DoubleCharSpan);
-                    BinaryPrimitives.WriteInt32LittleEndian(
-                        buffer.AsSpan(i * sizeof(int)), NumericFlag | checked(end + 1));
-                }
-                else
-                {
-                    ReadOnlySpan<char> text = state == StateNotApplicable ? notApplicableText.AsSpan()
-                        : state == StateText ? invalidTexts![i].AsSpan() : ReadOnlySpan<char>.Empty;
-                    if (!text.IsEmpty)
+                case StateNumeric: continue;
+                case StateAbsent:
+                    if (presence == null)
                     {
-                        MemoryMarshal.AsBytes(text).CopyTo(buffer.AsSpan(headerBytes + end * sizeof(char)));
-                        end = checked(end + text.Length);
+                        presence = new byte[(states.Length + 7) / 8];
+                        Array.Fill(presence, byte.MaxValue);
                     }
-                    BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(i * sizeof(int)), checked(end + 1));
-                }
+                    presence[i >> 3] &= (byte)~(1 << (i & 7));
+                    count--;
+                    numbers[i] = float.NaN;
+                    break;
+                case StateEmpty: numbers[i] = float.NaN; break;
+                case StateNotApplicable: numbers[i] = float.PositiveInfinity; break;
+                case StateText: numbers[i] = float.NegativeInfinity; break;
             }
-            long offset = _file.Position;
-            _file.Write(buffer.AsSpan(0, length));
-            return MeasurementCollection.OnDisk(schema, this, offset, length, presence, count);
         }
-        finally { ArrayPool<byte>.Shared.Return(buffer); }
+        _stdfRows!.Write(MemoryMarshal.AsBytes(numbers));
+        long offset = _file.Position;
+        int length = 0;
+        if (invalidTexts is { Count: > 0 })
+        {
+            // Only invalid measurements need text. Index their exact UTF-16 strings by source column.
+            int n = invalidTexts.Count;
+            int header = checked((1 + 2 * n) * sizeof(int));
+            length = header;
+            foreach (var value in invalidTexts.Values) length = checked(length + value.Length * sizeof(char));
+            var buffer = ArrayPool<byte>.Shared.Rent(length);
+            try
+            {
+                var index = MemoryMarshal.Cast<byte, int>(buffer.AsSpan(0, header));
+                index[0] = n;
+                int slot = 0, end = 0;
+                for (int col = 0; col < states.Length; col++)
+                {
+                    if (states[col] != StateText) continue;
+                    string value = invalidTexts[col];
+                    MemoryMarshal.AsBytes(value.AsSpan()).CopyTo(buffer.AsSpan(header + end * sizeof(char)));
+                    index[1 + slot] = col;
+                    index[1 + n + slot] = end += value.Length;
+                    slot++;
+                }
+                _file.Write(buffer, 0, length);
+            }
+            finally { ArrayPool<byte>.Shared.Return(buffer); }
+        }
+        return MeasurementCollection.OnDisk(schema, this, offset, length, presence, count, _rowCount++);
     }
 
-    public void Seal() { _file.Flush(); _file.Position = 0; _sealed = true; }
+    public void Seal()
+    {
+        _file.Flush(); _file.Position = 0;
+        if (_stdfRows != null) { _stdfRows.Flush(); _stdfRows.Position = 0; }
+        _sealed = true;
+    }
 
-    public RawRow Read(long offset, int length, int fields)
+    // Called before the source is published. Interactive columns and raw exports now
+    // use the same R4 matrix. Do not retain a second copy in the working directory.
+    internal void UseStdfColumns(SsdColumns columns)
+    {
+        _stdfColumns = columns;
+        _cached = null;
+        _stdfRows?.Dispose();
+        _stdfRows = null;
+    }
+
+    public RawRow Read(long offset, int length, int fields, int stdfRow)
     {
         lock (_gate)
         {
             if (!_sealed) throw new InvalidOperationException("原文快照尚未完成写入。");
-            if (_cached != null && _cached.Offset == offset) return _cached;
-            byte[] bytes = new byte[length];
-            ReadBytesLocked(offset, bytes.AsSpan(0, length));
-            return _cached = new RawRow(offset, bytes, fields);
+            long key = stdfRow >= 0 ? stdfRow : offset;
+            if (_cached?.Offset == key) return _cached;
+            int size = stdfRow >= 0 ? checked(length + fields * sizeof(float)) : length;
+            byte[] bytes = new byte[size];
+            ReadBytesLocked(offset, bytes, fields, stdfRow);
+            return _cached = new RawRow(key, bytes, fields, stdfRow >= 0);
         }
     }
 
-    public RawRow Read(long offset, int length, int fields, ref byte[]? reusableBuffer)
+    public RawRow Read(long offset, int length, int fields, int stdfRow, ref byte[]? reusableBuffer)
     {
         lock (_gate)
         {
             if (!_sealed) throw new InvalidOperationException("原文快照尚未完成写入。");
-            if (_cached != null && _cached.Offset == offset) return _cached;
-            if (reusableBuffer == null || reusableBuffer.Length < length)
+            long key = stdfRow >= 0 ? stdfRow : offset;
+            if (_cached?.Offset == key) return _cached;
+            int size = stdfRow >= 0 ? checked(length + fields * sizeof(float)) : length;
+            if (reusableBuffer == null || reusableBuffer.Length < size)
             {
                 if (reusableBuffer != null) ArrayPool<byte>.Shared.Return(reusableBuffer);
-                reusableBuffer = ArrayPool<byte>.Shared.Rent(Math.Max(65536, length));
+                reusableBuffer = ArrayPool<byte>.Shared.Rent(Math.Max(65536, size));
             }
-            ReadBytesLocked(offset, reusableBuffer.AsSpan(0, length));
-            return new RawRow(offset, reusableBuffer, fields);
+            ReadBytesLocked(offset, reusableBuffer.AsSpan(0, size), fields, stdfRow);
+            return new RawRow(key, reusableBuffer, fields, stdfRow >= 0);
         }
     }
 
-    private void ReadBytesLocked(long offset, Span<byte> destination)
+    private void ReadBytesLocked(long offset, Span<byte> destination, int fields, int stdfRow)
     {
-        if (_file.Position != offset) _file.Position = offset;
-        int read = 0;
-        while (read < destination.Length)
+        if (stdfRow >= 0)
         {
-            int n = _file.Read(destination[read..]);
-            if (n == 0) throw new EndOfStreamException("原文快照不完整。");
-            read += n;
+            var numbers = destination[..(fields * sizeof(float))];
+            if (_stdfColumns != null)
+                _stdfColumns.CopyStdfRow(stdfRow, MemoryMarshal.Cast<byte, float>(numbers));
+            else
+            {
+                long position = (long)stdfRow * numbers.Length;
+                if (_stdfRows!.Position != position) _stdfRows.Position = position;
+                _stdfRows.ReadExactly(numbers);
+            }
+            destination = destination[numbers.Length..];
         }
+        if (destination.IsEmpty) return;
+        if (_file.Position != offset) _file.Position = offset;
+        _file.ReadExactly(destination);
     }
 
     internal void Acquire()
@@ -211,7 +250,7 @@ internal sealed class RawMeasurementStore : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            _disposed = true; _cached = null; _file.Dispose();
+            _disposed = true; _cached = null; _stdfRows?.Dispose(); _file.Dispose();
             foreach (var reference in _columns)
                 if (reference.TryGetTarget(out var columns)) columns.Release();
         }
@@ -223,33 +262,23 @@ internal sealed class RawMeasurementStore : IDisposable
         private readonly byte[] _bytes;
         private readonly int _fields;
         private readonly double[]? _unitFactors;
-        public RawRow(long offset, byte[] bytes, int fields, double[]? unitFactors = null)
-        { Offset = offset; _bytes = bytes; _fields = fields; _unitFactors = unitFactors; }
-        internal RawRow WithUnitFactors(double[]? factors) => factors == null ? this : new(Offset, _bytes, _fields, factors);
-        private int RawHeader(int index) => BinaryPrimitives.ReadInt32LittleEndian(_bytes.AsSpan(index * sizeof(int)));
-        private int End(int index)
-        {
-            int raw = RawHeader(index);
-            return (raw < 0 ? -raw : (raw & OffsetMask)) - 1;
-        }
+        private readonly bool _stdf;
+        public RawRow(long offset, byte[] bytes, int fields, bool stdf, double[]? unitFactors = null)
+        { Offset = offset; _bytes = bytes; _fields = fields; _stdf = stdf; _unitFactors = unitFactors; }
+        internal RawRow WithUnitFactors(double[]? factors) => factors == null ? this : new(Offset, _bytes, _fields, _stdf, factors);
+        internal ReadOnlySpan<float> StdfNumbers => MemoryMarshal.Cast<byte, float>(_bytes.AsSpan(0, _fields * sizeof(float)));
+        private int End(int index) => Math.Abs(BinaryPrimitives.ReadInt32LittleEndian(_bytes.AsSpan(index * sizeof(int)))) - 1;
         public bool IsNumeric(int index)
         {
             if (_unitFactors is { } factors && factors[index] != 1)
                 return TryOriginalNumber(index, out double number) && double.IsFinite(number * factors[index]);
-            int raw = RawHeader(index);
-            return raw > 0 && (raw & NumericFlag) != 0;
+            return _stdf && float.IsFinite(StdfNumbers[index]);
         }
         public double ReadNumeric(int index)
         {
             if (_unitFactors is { } factors && factors[index] != 1)
                 return TryOriginalNumber(index, out double number) ? number * factors[index] : double.NaN;
-            return OriginalNumeric(index);
-        }
-        private double OriginalNumeric(int index)
-        {
-            int start = index == 0 ? 0 : End(index - 1);
-            return BinaryPrimitives.ReadDoubleLittleEndian(
-                _bytes.AsSpan(_fields * sizeof(int) + start * sizeof(char), sizeof(double)));
+            return StdfNumbers[index];
         }
         public ReadOnlySpan<char> RawTextSpan(int index)
         {
@@ -259,21 +288,29 @@ internal sealed class RawMeasurementStore : IDisposable
         }
         private bool TryOriginalNumber(int index, out double number)
         {
-            int header = RawHeader(index);
-            if (header > 0 && (header & NumericFlag) != 0) { number = OriginalNumeric(index); return double.IsFinite(number); }
-            return DatasetService.TryValue(OriginalTextSpan(index), out number);
+            if (!_stdf) return DatasetService.TryValue(OriginalTextSpan(index), out number);
+            number = StdfNumbers[index];
+            return double.IsFinite(number);
         }
         private ReadOnlySpan<char> OriginalTextSpan(int index)
         {
+            if (_stdf)
+            {
+                float value = StdfNumbers[index];
+                if (!float.IsNegativeInfinity(value)) return StdfText(value);
+                var extra = _bytes.AsSpan(_fields * sizeof(float));
+                var header = MemoryMarshal.Cast<byte, int>(extra);
+                int n = header[0];
+                int slot = header.Slice(1, n).BinarySearch(index);
+                int begin = slot == 0 ? 0 : header[n + slot];
+                int end = header[n + slot + 1];
+                return MemoryMarshal.Cast<byte, char>(extra[((1 + 2 * n) * sizeof(int))..]).Slice(begin, end - begin);
+            }
             int start = index == 0 ? 0 : End(index - 1);
             return MemoryMarshal.Cast<byte, char>(_bytes.AsSpan(_fields * sizeof(int) + start * sizeof(char),
                 (End(index) - start) * sizeof(char)));
         }
-        public ReadOnlySpan<char> Text(int index)
-        {
-            if (IsNumeric(index))
-                return ReadNumeric(index).ToString("R", CultureInfo.InvariantCulture).AsSpan();
-            return RawTextSpan(index);
-        }
+        internal static ReadOnlySpan<char> StdfText(double value) => double.IsNaN(value) ? default :
+            double.IsPositiveInfinity(value) ? StdfParser.NotApplicableValue : value.ToString("R", CultureInfo.InvariantCulture);
     }
 }

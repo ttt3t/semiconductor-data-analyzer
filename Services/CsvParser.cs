@@ -14,7 +14,29 @@ public sealed partial class CsvParseResult
     public StdfFileMetadata? StdfMetadata { get; set; }
     internal IReadOnlyDictionary<string, StdfWaferIdentity> StdfWaferOrigins { get; set; } = StdfWaferMerge.Empty;
     public List<TestItemData> Items { get; set; } = new();
-    public List<DeviceInfo> Devices { get; set; } = new();
+    // Summary and Run need only the number of unique devices. Keep references to
+    // the winning rows in acquisition order until a caller needs the public list.
+    private CsvRecord[] _deviceRows = [];
+    private List<DeviceInfo>? _devices;
+    internal CsvRecord[] DeviceRows
+    {
+        get => _deviceRows;
+        set { _deviceRows = value; _devices = null; }
+    }
+    internal int DeviceCount => _devices?.Count ?? _deviceRows.Length;
+    internal bool MultipleDeviceWafers => _devices != null
+        ? _devices.Any(d => d.WaferId != _devices[0].WaferId)
+        : _deviceRows.Any(d => d.WaferId != _deviceRows[0].WaferId);
+    internal IEnumerable<DeviceInfo> DeviceProjection => _devices ?? _deviceRows.Select(r => new DeviceInfo
+    {
+        Lot = r.Lot.Trim(), WaferId = r.WaferId, SerialNumber = r.SerialNumber, X = r.X, Y = r.Y,
+        Site = r.Site, Result = r.Result, SBin = r.SBin, HBin = r.HBin
+    });
+    public List<DeviceInfo> Devices
+    {
+        get => _devices ??= DeviceProjection.ToList();
+        set { _devices = value; _deviceRows = []; }
+    }
     public List<CsvRecord> Records { get; set; } = new();
     private List<CsvRecord>? _wafersSource;
     private int _wafersRecordCount = -1;
@@ -282,7 +304,7 @@ public static class CsvParser
             using (ImportProgress.Stage(.65, 1, "建立数值列与芯片索引"))
                 parsed = projection != null ? projection.Complete(records) : DatasetService.Build(items, records);
             if (skippedHeaders > 0) parsed.SourceDescription = $"已跳过 {skippedHeaders} 行重复表头";
-            progress?.Invoke($"解析完成，共 {items.Count} 个测试项，{parsed.Devices.Count} 颗唯一芯片");
+            progress?.Invoke($"解析完成，共 {items.Count} 个测试项，{parsed.DeviceCount} 颗唯一芯片");
             return parsed;
         }
         catch { rawStore?.Dispose(); throw; }
