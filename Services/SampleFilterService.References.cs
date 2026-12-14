@@ -43,7 +43,7 @@ public static partial class SampleFilterService
     private static ResolvedRange Resolve(TestItemData? item, SampleRange rule, IReadOnlyList<CsvRecord> records)
     {
         if (item == null) throw new InvalidDataException("筛选项已不存在，请重新打开数据筛选。");
-        InvalidDataException Error(string message) => new(item.DisplayName + "：" + message);
+        InvalidDataException Error(string message) => new(item.AnalysisLabel + "：" + message);
         bool Invalid(double? value) => value.HasValue && !double.IsFinite(value.Value);
         if (rule.Deviation is not { } deviation)
         {
@@ -161,7 +161,8 @@ public static partial class SampleFilterService
         IReadOnlyList<CsvRecord> selected = rules.Any(rule => rule.Deviation is { } options &&
             (options.Calculation == SampleCalculation.StandardDeviation ||
             options.Baseline is SampleBaseline.Mean or SampleBaseline.Median or SampleBaseline.WaferMean))
-            ? DatasetService.SelectRetestRecords(data.Records, mode, config) : Array.Empty<CsvRecord>();
+            ? data.Temperatures != null ? data.Records : DatasetService.SelectRetestRecords(data.Records, mode, config)
+            : Array.Empty<CsvRecord>();
         var previews = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var rule in rules)
         {
@@ -170,7 +171,9 @@ public static partial class SampleFilterService
             try
             {
                 var resolved = Resolve(item, rule, selected);
-                if (resolved.ForRecord(currentRun) is not { } interval)
+                var reading = currentRun != null && data.Temperatures != null
+                    ? data.Temperatures.Readings(currentRun)[item!.StepIndex] : currentRun;
+                if (resolved.ForRecord(reading) is not { } interval)
                 {
                     previews[rule.ItemId] = "当前 Run 所在晶圆无基准";
                     continue;
@@ -187,8 +190,8 @@ public static partial class SampleFilterService
                 if (rule.Outside && interval.Minimum.HasValue && interval.Maximum.HasValue) range = "范围外 " + range;
                 if (interval.Reference is double center) range += " · 基准 " + Number(center);
                 if (interval.Sigma is double sigma) range += " · σ " + Number(sigma);
-                if (resolved.ByWafer != null && currentRun != null)
-                    range += " · " + string.Join(" / ", new[] { currentRun.Lot.Trim(), currentRun.WaferId }.Where(s => s.Length > 0));
+                if (resolved.ByWafer != null && reading != null)
+                    range += " · " + string.Join(" / ", new[] { reading.Lot.Trim(), reading.WaferId }.Where(s => s.Length > 0));
                 previews[rule.ItemId] = range;
             }
             catch (InvalidDataException ex) { previews[rule.ItemId] = ex.Message; }

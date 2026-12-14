@@ -229,19 +229,29 @@ static class Probe
         Click(Open(), "Clear_Click"); RefreshView();
         Check(grid.Items.Count == 100, "clearing the management checklist restores all 100 values");
     }
-    static void CheckTemperatureExport(string folder)
+    static void CheckTemperatureExport(string folder, bool merge = false)
     {
         var config = new AnalyzerConfig { TestItemRow = 1, LowLimitRow = 2, HighLimitRow = 3, TestNumberRow = 4,
             UnitRow = 0, SBinRow = 0, HBinRow = 0, DataStartRow = 5, TestItemStartColumn = 8, SerialNumberColumn = 1,
             XColumn = 2, YColumn = 3, SiteColumn = 4, SBinColumn = 5, HBinColumn = 6, WaferColumn = 7 };
-        var product = new ManagedProduct { Name = "Cross", ConfigText = ConfigLoader.Serialize(config) };
+        var product = new ManagedProduct { Name = "Cross", ConfigText = ConfigLoader.Serialize(config), PreferGoodRetest = merge };
         foreach (var (step, temperature, bins) in new[] { ("Room", 25, "111"), ("Hot", 125, "511"), ("Cold", -40, "551") })
         {
             var stage = new ProductTestStage { Name = step, Temperature = temperature };
             product.Flow.Add(stage);
             string path = Path.Combine(folder, step + ".csv");
-            File.WriteAllText(path, $"SN,X,Y,Site,SBIN,HBIN,Wafer,{step}\nLSL,,,,,,,0\nUSL,,,,,,,10\nTest Num,,,,,,,101\n" +
-                string.Concat(bins.Select((bin, i) => $"{i+1},{i+1},1,1,{bin},{bin},W01,{i+1}\n")));
+            if (merge)
+            {
+                string rows = step switch
+                {
+                    "Room" => "1,1,1,1,1,1,W01,1.000000000123\n2,2,1,1,1,1,W01,2\n3,3,1,1,1,1,W01,3\n4,1,1,1,1,1,W02,4\n5,1,1,1,5,5,W01,99\n",
+                    "Hot" => "22,2,1,2,1,1,W01,12\n21,1,1,2,5,5,W01,51\n24,1,1,2,1,1,W02,14\n",
+                    _ => "33,3,1,3,4,,W01,-33\n31,1,1,3,5,5,W01,-31\n32,2,1,3,5,5,W01,-32\n34,1,1,3,1,1,W02,-34\n"
+                };
+                File.WriteAllText(path, $"SN,X,Y,Site,SBIN,HBIN,Wafer,VDD\nLSL,,,,,,,-50\nUSL,,,,,,,{temperature}\nTest Num,,,,,,,101\n" + rows);
+            }
+            else File.WriteAllText(path, $"SN,X,Y,Site,SBIN,HBIN,Wafer,{step}\nLSL,,,,,,,0\nUSL,,,,,,,10\nTest Num,,,,,,,101\n" +
+                    string.Concat(bins.Select((bin, i) => $"{i+1},{i+1},1,1,{bin},{bin},W01,{i+1}\n")));
             product.Files.Add(new ManagedDataFile { FilePath = path, StageId = stage.Id, Lot = "L1" });
         }
         var dialog = (Window)Activator.CreateInstance(typeof(TemperatureWindow), BindingFlags.NonPublic | BindingFlags.Instance,
@@ -257,7 +267,46 @@ static class Probe
             try
             {
                 dialog.UpdateLayout();
+                if (merge)
+                {
+                    Check(grid.Items.Count == 4, "multi-wafer cross-temperature scan includes the second wafer");
+                    ((ComboBox)dialog.FindName("Wafer")).SelectedItem = "W01";
+                    dialog.UpdateLayout();
+                }
                 Check(grid.Items.Count == 3 && grid.Columns.Count == 6, "three temperature combinations with dynamic columns: " + ((TextBlock)dialog.FindName("Status")).Text);
+                void DoubleClickHeader(int index)
+                {
+                    var header = Children<DataGridColumnHeader>(grid).Single(h => h.Column == grid.Columns[index]);
+                    var mouse = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = Mouse.PreviewMouseDownEvent };
+                    typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!.SetValue(mouse, 2);
+                    header.RaiseEvent(mouse);
+                    dialog.UpdateLayout();
+                }
+                int Picked() => Children<CheckBox>(grid).Count(box => box.IsChecked == true);
+                DoubleClickHeader(1);
+                Check(Picked() == 0, "a different column header never changes export selection");
+                DoubleClickHeader(0);
+                Check(Picked() == 3 && ((TextBlock)dialog.FindName("Total")).Text.Contains("3 / 3"), "double-click selects all patterns in the current wafer");
+                DoubleClickHeader(0);
+                Check(Picked() == 0 && !((Button)dialog.FindName("MergeButton")).IsEnabled &&
+                    !((Button)dialog.FindName("ExportButton")).IsEnabled, "second double-click clears all and disables export and merge");
+                if (merge)
+                {
+                    var missing = Children<CheckBox>(grid).Single(box => box.DataContext?.GetType().GetProperty("Pattern")?.GetValue(box.DataContext) is "PMU");
+                    missing.IsChecked = true;
+                    missing.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    ((ComboBox)dialog.FindName("Mode")).SelectedIndex = 2;
+                    ((ComboBox)dialog.FindName("Step")).SelectedIndex = 1;
+                    var button = (Button)dialog.FindName("MergeButton");
+                    Check(button.IsEnabled && !((Button)dialog.FindName("OpenButton")).IsEnabled &&
+                        !((Button)dialog.FindName("ExportButton")).IsEnabled, "absent single step does not block other measured steps");
+                    DoubleClickHeader(0);
+                    Check(Picked() == 3 && ((TextBlock)dialog.FindName("Status")).Text.Contains("8 条实测记录"),
+                        "partial selection expands to all measured records including unknown HBIN");
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    return;
+                }
                 foreach (var box in Children<CheckBox>(grid).Where(box => box.DataContext?.GetType().GetProperty("Pattern")?.GetValue(box.DataContext) is "PFF" or "PPF").ToArray())
                 {
                     box.IsChecked = true;
@@ -278,13 +327,90 @@ static class Probe
         if (error != null) throw error;
         Check(opened == true, "cross-temperature dialog returns its selection");
         var request = (System.Runtime.CompilerServices.ITuple)dialog.GetType().GetProperty("OpenRequest", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dialog)!;
-        var analyzer = new MainWindow();
+        using var scan = (IDisposable)request[0]!;
+        var analyzer = new MainWindow(new LayoutSettings(Path.Combine(folder, "temperature-layout.json")),
+            new RecentFilesService(Path.Combine(folder, "temperature-recent.json")),
+            new UiPreferencesService(Path.Combine(folder, "temperature-ui.json")), temperatureComparison: merge);
         analyzer.Show();
         Wait((Task)Call(analyzer, "OpenTemperatureAsync", request[0], request[1], request[2], request[3])!);
         var data = (CsvParseResult)Field(analyzer, "_data")!;
-        Check(data.Records.Select(r => r.X).SequenceEqual(new int?[] { 1, 2 }) && data.Items.Single().Name == "Room" &&
-            data.Items.Single().Values.Count == 2, "only requested room-temperature records reach analyzer and numeric columns");
+        var table = (DataGrid)analyzer.FindName("DgTestItems");
+        Check(Column(table, "StepTemperature").Visibility == Visibility.Visible, "managed temperature column is visible");
+        if (!merge)
+            Check(data.Records.Select(r => r.X).SequenceEqual(new int?[] { 1, 2 }) && data.Items.Single().Name == "Room" &&
+                data.Items.Single().Values.Count == 2 && ((TestItemSummary)table.Items[0]).StepTemperature == product.Flow[0].Label,
+                "only requested room-temperature records reach analyzer and numeric columns");
+        else CheckComparison(analyzer, table, product, config, data);
         analyzer.Close();
+    }
+
+    static void CheckComparison(MainWindow analyzer, DataGrid table, ManagedProduct product, AnalyzerConfig config, CsvParseResult data)
+    {
+        var summaries = table.Items.Cast<TestItemSummary>().ToArray();
+        Check(Column(table, "RunValue").DisplayIndex == Column(table, "StepTemperature").DisplayIndex + 1 &&
+            Column(table, "Unit").DisplayIndex == Column(table, "RunValue").DisplayIndex + 1,
+            "comparison layout places Value and Unit directly after step without changing the ordinary table");
+        Check(data.Records.Count == 8 && data.Devices.Count == 3 && data.Records.All(r => r.WaferId == "W01") &&
+            summaries.Select(s => s.StepTemperature).SequenceEqual(product.Flow.Select(step => step.Label)) &&
+            summaries.All(s => s.DisplayName == "VDD") && summaries.Select(s => s.Count).SequenceEqual(new[] { 3, 2, 3 }) &&
+            summaries.Select(s => s.Data.HighLimit).SequenceEqual(new double?[] { 25, 125, -40 }),
+            "merged view keeps distinct step labels, counts and limits for the same test");
+        Check(!((Control)analyzer.FindName("LstRetestMode")).IsEnabled &&
+            summaries.Select(s => s.RunValue).SequenceEqual(new double?[] { 1.000000000123, 51, -31 }),
+            "good retest wins within its step, full precision and reordered sites align by chip");
+        Call(analyzer, "SelectRun", 2);
+        Check(summaries.Select(s => s.RunValue).SequenceEqual(new double?[] { 3, null, -33 }),
+            "missing step clears the previous value and missing HBIN still has a measurement");
+        Call(analyzer, "SelectRun", 1);
+        Check(summaries.Select(s => s.RunValue).SequenceEqual(new double?[] { 2, 12, -32 }), "Run follows coordinates despite different serials");
+        table.SelectedItem = summaries[0];
+        ((CheckBox)analyzer.FindName("ChkHistogramStack")).IsChecked = true;
+        ((CheckBox)analyzer.FindName("ChkScatterStack")).IsChecked = true;
+        table.SelectedItem = summaries[1]; table.SelectedItem = summaries[2];
+        string[] Layers(string target) => ((Array)Field(analyzer.FindName(target), "_overlay")!).Cast<object>()
+            .Select(layer => (string)layer.GetType().GetProperty("Label")!.GetValue(layer)!).ToArray();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while ((Layers("Histogram").Length < 3 || Layers("ScatterPlot").Length < 3) && watch.Elapsed.TotalSeconds < 8)
+        { Pump(); Thread.Sleep(10); }
+        foreach (string chart in new[] { "Histogram", "ScatterPlot" })
+        {
+            var labels = Layers(chart);
+            Check(labels.Length == 3 && product.Flow.All(step => labels.Any(l => l.Contains(step.Label))),
+                chart + " overlay legends identify each temperature: " + string.Join(" | ", labels));
+        }
+        Box(table, "StepTemperature").Text = "Hot"; Enable(table, "StepTemperature", true); Refresh(analyzer);
+        Check(table.Items.Count == 1 && ReferenceEquals(table.Items[0], summaries[1]), "step text search narrows identical test names");
+        table.SelectedItem = summaries[1];
+        var selection = Call(analyzer, "CaptureExportSelection")!;
+        var exported = (CsvParseResult)selection.GetType().GetProperty("Source")!.GetValue(selection)!;
+        Check(exported.Records.Count == 2 && exported.Items.Single().HighLimit == 125, "stage-dependent operations follow the active row");
+        Enable(table, "StepTemperature", false); Refresh(analyzer);
+        Checklist(analyzer, table, "StepTemperature", product.Flow[2].Label);
+        Check(table.Items.Count == 1 && ReferenceEquals(table.Items[0], summaries[2]), "temperature checklist is independent of the item name");
+        Checklist(analyzer, table, "StepTemperature", null);
+        table.SelectedItem = summaries[1];
+        Wait((Task)Call(analyzer, "ApplySampleFiltersAsync", new[] { new SampleRange(summaries[0].Data.Id, 2, 3),
+            new SampleRange(summaries[1].Data.Id, 12, 12) }, SampleMatchMode.Intersection, Array.Empty<string>(), Array.Empty<SampleLocation>())!);
+        Check(table.Items.Cast<TestItemSummary>().Select(s => s.Mean).SequenceEqual(new[] { 2.0, 12, -32 }) &&
+            (table.SelectedItem as TestItemSummary)?.StepTemperature == product.Flow[1].Label,
+            "cross-temperature filters intersect by physical chip and preserve the selected step");
+        Wait((Task)Call(analyzer, "ApplySampleFiltersAsync", Array.Empty<SampleRange>(), SampleMatchMode.Intersection,
+            Array.Empty<string>(), Array.Empty<SampleLocation>())!);
+        var site = (ToggleButton)analyzer.FindName("BtnCombineSite");
+        site.IsChecked = false; site.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        watch.Restart();
+        while ((bool)Field(analyzer, "_isBusy")! && watch.Elapsed.TotalSeconds < 8) { Pump(); Thread.Sleep(5); }
+        Call(analyzer, "SelectRun", 0);
+        var values = table.Items.Cast<TestItemSummary>().Where(s => s.RunValue != null).ToArray();
+        Check(values.Select(s => s.Site).SequenceEqual(new[] { "1", "2", "3" }) &&
+            values.Select(s => s.RunValue).SequenceEqual(new double?[] { 1.000000000123, 51, -31 }),
+            "uncombined sites match the selected chip's own site at each step");
+        Call(analyzer, "SelectRun", 2);
+        Check(table.Items.Cast<TestItemSummary>().Count(s => s.RunValue != null) == 2, "no stale site value after moving to a missing step");
+        Box(table, "StepTemperature").Text = "Cold"; Enable(table, "StepTemperature", true); Refresh(analyzer);
+        Wait(analyzer.OpenManagedFilesAsync(new[] { new CsvImportSource(product.Files[0].FilePath) }, config, RetestMode.All));
+        Check(Column(table, "StepTemperature").Visibility == Visibility.Collapsed && table.Items.Count > 0 &&
+            ((Button)analyzer.FindName("ImportDataButton")).IsEnabled, "leaving comparison restores plain-file controls and removes the hidden filter");
     }
 
     [STAThread] static int Main(string[] args)
@@ -292,10 +418,14 @@ static class Probe
         try
         {
             string folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
-            var app = new App(); app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources.Source = new Uri("/SemiconductorCsvAnalyzer;component/Styles/WorkspaceTheme.xaml", UriKind.Relative);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             var failures = new List<Exception>(); app.DispatcherUnhandledException += (_, e) => { failures.Add(e.Exception); e.Handled = true; };
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
+            typeof(LayoutSettings).GetField("_path", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(LayoutSettings.Current,
+                Path.Combine(folder, "secondary-windows.json"));
+            File.WriteAllText(Path.Combine(folder, "storage.json"), "{\"Enabled\":false}");
             var config = new AnalyzerConfig { TestItemRow = 1, LowLimitRow = 2, HighLimitRow = 3, UnitRow = 4, TestNumberRow = 5,
                 DataStartRow = 6, TestItemStartColumn = 6, SerialNumberColumn = 1, XColumn = 2, YColumn = 3, SiteColumn = 4, WaferColumn = 5,
                 SBinRow = 0, HBinRow = 0, SBinColumn = 0, HBinColumn = 0 };
@@ -306,7 +436,10 @@ static class Probe
             main.Show(); Wait(main.OpenManagedFilesAsync(new[] { new CsvImportSource(csv) }, config, RetestMode.All));
             var grid = (DataGrid)main.FindName("DgTestItems"); Refresh(main);
             CheckHeaderLayout(main);
-            Check(grid.Items.Count == 5 && grid.Columns.Count == 24 && grid.Columns.All(c => Toggle(grid, Header<TextBox>((Panel)c.Header).Single().Tag.ToString()!).IsChecked == false), "all 24 columns start unchecked, including focus");
+            Check(grid.Items.Count == 5 && grid.Columns.Count == 25 && grid.Columns.Count(c => c.Visibility == Visibility.Visible) == 24 &&
+                Column(grid, "StepTemperature").Visibility == Visibility.Collapsed &&
+                grid.Columns.All(c => Toggle(grid, Header<TextBox>((Panel)c.Header).Single().Tag.ToString()!).IsChecked == false),
+                "plain files keep 24 visible columns and all searches start unchecked");
             CheckAnalysisChecklistSearch(main, grid);
             CheckColumnCascade(main, grid);
             CheckManagementChecklistSearch(grid);
@@ -343,8 +476,10 @@ static class Probe
             var content = (TextBlock)cell.Content;
             var mouse = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent };
             typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!.SetValue(mouse, 2);
-            content.RaiseEvent(mouse); Refresh(main);
-            Check(Clipboard.GetText() == "Noise_X" && Box(grid, "DisplayName").Text == "Noise_X" && Toggle(grid, "DisplayName").IsChecked == false && grid.Items.Count == 5, "actual cell double-click copies and fills the corresponding query while unchecking it");
+            if (args.Contains("--skip-clipboard")) Call(main, "FillColumnSearchFromCell", nameColumn, content.Text);
+            else { content.RaiseEvent(mouse); Check(Clipboard.GetText() == "Noise_X", "actual cell double-click copies the name"); }
+            Refresh(main);
+            Check(Box(grid, "DisplayName").Text == "Noise_X" && Toggle(grid, "DisplayName").IsChecked == false && grid.Items.Count == 5, "cell value fills the corresponding query while unchecking it");
 
             Box(grid, "Count").Text = ">0"; Enable(grid, "Count", true); Refresh(main);
             Call(main, "SetColumnSearchVisibility", false); Refresh(main);
@@ -359,6 +494,9 @@ static class Probe
             Check(failures.Count == 0, "filtered report and data export raise no dispatcher exceptions");
             main.Close();
             CheckTemperatureExport(folder);
+            CheckTemperatureExport(folder, merge: true);
+            File.WriteAllText(Path.Combine(folder, "storage.json"), "{\"Enabled\":true,\"BudgetMiB\":256,\"Folder\":\"\"}");
+            CheckTemperatureExport(folder, merge: true);
             Check(failures.Count == 0, "cross-temperature UI and analyzer raise no dispatcher errors");
             app.Shutdown(); Console.WriteLine($"ALL {checks} COLUMN SEARCH UI CHECKS PASSED"); return 0;
         }

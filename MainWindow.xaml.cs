@@ -71,7 +71,8 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(null) { }
 
-    public MainWindow(LayoutSettings? layoutSettings, RecentFilesService? recentFiles = null, UiPreferencesService? uiPreferences = null)
+    public MainWindow(LayoutSettings? layoutSettings, RecentFilesService? recentFiles = null,
+        UiPreferencesService? uiPreferences = null, bool temperatureComparison = false)
     {
         _recentFiles = recentFiles ?? RecentFilesService.Current;
         _uiPreferences = uiPreferences ?? UiPreferencesService.Current;
@@ -111,18 +112,24 @@ public partial class MainWindow : Window
         DgTestItems.ScrollActivityChanged += OnListScrollActivityChanged;
 
         var settings = layoutSettings ?? LayoutSettings.Current;
-        var layout = new WindowLayoutPersistence(this, "Main", settings);
+        string layoutKey = temperatureComparison ? "TemperatureAnalysis" : "Main";
+        var layout = new WindowLayoutPersistence(this, layoutKey, settings);
         layout.TrackTable("TestItems", DgTestItems);
-        if (settings.Get("Main")?.Tables?.GetValueOrDefault("TestItems")?.Columns?
-            .Any(c => c.Key == nameof(TestItemSummary.RunValue)) != true &&
-            DgTestItems.Columns.First(c => c.SortMemberPath == "Mean").DisplayIndex is >= 0 and var meanIndex)
-            RunValueColumn.DisplayIndex = meanIndex + 1;
-        if (settings.Get("Main")?.Tables?.GetValueOrDefault("TestItems")?.Columns?
-            .Any(c => c.Key == "Data.Focus.IsFocused") != true) FocusColumn.DisplayIndex = 0;
-        if (settings.Get("Main")?.Tables?.GetValueOrDefault("TestItems")?.Columns?
-            .Any(c => c.Key == nameof(TestItemSummary.Wafer)) != true)
+        var savedColumns = settings.Get(layoutKey)?.Tables?.GetValueOrDefault("TestItems")?.Columns;
+        if (savedColumns?.Any(c => c.Key == "Data.Focus.IsFocused") != true) FocusColumn.DisplayIndex = 0;
+        if (savedColumns?.Any(c => c.Key == nameof(TestItemSummary.Wafer)) != true)
             DgTestItems.Columns.First(c => c.SortMemberPath == "Wafer").DisplayIndex =
                 DgTestItems.Columns.First(c => c.SortMemberPath == "SiteSort").DisplayIndex + 1;
+        if (savedColumns?.Any(c => c.Key == nameof(TestItemSummary.StepTemperature)) != true)
+            StepTemperatureColumn.DisplayIndex = DgTestItems.Columns.First(c => c.SortMemberPath == "DisplayName").DisplayIndex + 1;
+        if (savedColumns?.Any(c => c.Key == nameof(TestItemSummary.RunValue)) != true)
+        {
+            var anchor = temperatureComparison ? StepTemperatureColumn : DgTestItems.Columns.First(c => c.SortMemberPath == "Mean");
+            RunValueColumn.DisplayIndex = anchor.DisplayIndex + 1;
+            if (temperatureComparison)
+                DgTestItems.Columns.First(c => c.SortMemberPath == "Unit").DisplayIndex = RunValueColumn.DisplayIndex + 1;
+        }
+        StepTemperatureColumn.Visibility = Visibility.Collapsed;
         layout.TrackColumns("ListAndCharts", MainListColumn, ChartsColumn);
         layout.TrackRows("HistogramAndScatter", HistogramRow, ScatterRow);
         settings.SaveFailed += OnLayoutSaveFailed;
@@ -145,7 +152,7 @@ public partial class MainWindow : Window
             _summaries = [];
             _allItems = new();
             _deviceCount = 0;
-            _data = new(); _scopeData = _scopeSource = null; _sampleRanges = _scopeRanges = Array.Empty<SampleRange>(); _sampleIncludedIds = null;
+            _data = new(); _scopeData = _scopeSource = null; _sampleRanges = _scopeRanges = Array.Empty<SampleRange>(); _sampleIncludedRecords = null;
             _sampleSBins = _scopeSBins = Array.Empty<string>();
             _sampleLocations = _scopeLocations = Array.Empty<SampleLocation>();
             _sampleFilterDraft = null;
@@ -386,16 +393,14 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.10 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.11 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
     {
         UpdateWindowTitle();
         Histogram.ShowCumulativePercentage = _config.ShowCumulativePercentage;
-        if (_config.PreferGoodRetest) { _retestMode = RetestMode.Last; LstRetestMode.SelectedIndex = (int)RetestMode.Last; }
-        LstRetestMode.IsEnabled = !_config.PreferGoodRetest;
-        LstRetestMode.ToolTip = _config.PreferGoodRetest ? "良品优先已启用；在设置中取消后可选择首测或全部记录作对照。" : "默认按最新复测；可选择其他口径作对照。";
+        UpdateRetestControls();
         TxtBottomInfo.Text = $"测项名称行 {string.Join(",", CsvText.NameRows(_config))}   ·   数据起始行 {_config.DataStartRow}   ·   测项起始列 {_config.TestItemStartColumn}";
         CmbBinMode.SelectedIndex = _config.BinMode.ToUpperInvariant() switch
         {
@@ -403,6 +408,20 @@ public partial class MainWindow : Window
             "MEAN" or "MEANCENTERED" or "MEDIAN" or "MEDIANCENTERED" => 2,
             _ => 0
         };
+    }
+
+    private void UpdateRetestControls()
+    {
+        bool comparison = _data.Temperatures != null;
+        if (comparison || _config.PreferGoodRetest)
+        {
+            _retestMode = comparison ? RetestMode.All : RetestMode.Last;
+            LstRetestMode.SelectedIndex = (int)_retestMode;
+        }
+        LstRetestMode.IsEnabled = !comparison && !_config.PreferGoodRetest;
+        LstRetestMode.ToolTip = comparison ? "跨温合并已按管理规则逐步选定记录，各步骤互不覆盖。" :
+            _config.PreferGoodRetest ? "良品优先已启用；在设置中取消后可选择首测或全部记录作对照。" : "默认按最新复测；可选择其他口径作对照。";
+        ImportDataButton.IsEnabled = !comparison;
     }
 
     private bool LoadConfig(string path, bool remember = false)
@@ -535,6 +554,8 @@ public partial class MainWindow : Window
     private async void BtnImportData_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy) return;
+        if (_data.Temperatures != null)
+        { TxtStatus.Text = "请先在数据管理登记新数据所属的步骤，再重新扫描跨温组合。"; return; }
         if (_data.Records.Count == 0)
         { BtnOpenCsv_Click(sender, e); return; }
         var file = new OpenFileDialog { Filter = DataFileService.OpenFilter, Title = "选择要追加的数据（支持多选 / 批量导入）", Multiselect = true };
@@ -560,8 +581,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private AnalyzerExportSelection CaptureExportSelection() => new(ActiveData, HasColumnFilters()
-        ? _summaries.Where(summary => MatchesColumnFilters(summary)).Select(summary => new ExportTestScope(summary.Data.Id,
+    private AnalyzerExportSelection CaptureExportSelection() => new(ActiveStepData, HasColumnFilters()
+        ? _summaries.Where(summary => summary.Data.StepIndex == (_currentItem?.StepIndex ?? 0) && MatchesColumnFilters(summary))
+            .Select(summary => new ExportTestScope(summary.Data.Id,
             _combineSites ? null : summary.Site, summary.IsWaferCombined ? null : summary.Wafer)).ToArray()
         : null);
 
@@ -575,6 +597,7 @@ public partial class MainWindow : Window
         var config = ConfigLoader.Parse(ConfigLoader.Serialize(_config));
         using var lease = new DatasetLease(_runLookup.Stores);
         var options = new ExportDataWindow(availableWafers, config.OutlierSigma, retestMode: _retestMode);
+        if (ActiveData.Temperatures != null) options.Title += " · " + CurrentStepLabel.Text;
         if (!await IndependentWindow.ShowAsync(options, keepOpenOnAccept: true)) return;
         var wafers = options.SelectedWafers;
         var mode = options.Mode;
@@ -609,7 +632,8 @@ public partial class MainWindow : Window
         var selectedTests = selection.TestScopes?.Select(scope => scope.ItemId).ToHashSet(StringComparer.Ordinal);
         var focused = selection.Source.Items.Where(i => i.Focus.IsFocused && (selectedTests == null || selectedTests.Contains(i.Id))).Select(i => i.Id).ToArray();
         var config = ConfigLoader.Parse(ConfigLoader.Serialize(_config));
-        var dataName = _currentDataName + (SampleFilterCount > 0 || selection.TestScopes != null ? "（已应用筛选）" : "");
+        var dataName = _currentDataName + (ActiveData.Temperatures != null ? " · " + CurrentStepLabel.Text : "") +
+            (SampleFilterCount > 0 || selection.TestScopes != null ? "（已应用筛选）" : "");
         var histogramSize = ReportChartSize(Histogram, _histogramImageSize);
         bool histogramShowBinCounts = Histogram.ShowBinCounts;
         bool histogramAutoLogFrequency = Histogram.AutoLogFrequency;
@@ -620,6 +644,7 @@ public partial class MainWindow : Window
             histogramMode: _binMode, combineSites: _combineSites, focusedCount: focused.Length,
             combineWafers: _combineWafers, scatterOrder: _scatterOrder,
             scatterUseLimitRange: ScatterPlot.UseLimitRange, retestMode: _retestMode);
+        if (ActiveData.Temperatures != null) options.Title += " · " + CurrentStepLabel.Text;
         if (!await IndependentWindow.ShowAsync(options, keepOpenOnAccept: true)) return;
         var file = new SaveFileDialog { Filter = "Excel 报告 (*.xlsx)|*.xlsx", DefaultExt = ".xlsx", AddExtension = true,
             FileName = "测试分析报告.xlsx", Title = "导出 XLSX 报告" };
@@ -691,7 +716,7 @@ public partial class MainWindow : Window
 
     private sealed record PreparedAnalysis(CsvParseResult Data, List<string> Sites, IReadOnlyList<TestItemSummary> Summaries,
         CsvParseResult Source, CsvParseResult Scope, IReadOnlyList<SampleRange> Ranges, SampleMatchMode Match, IReadOnlyList<string> SBins,
-        IReadOnlyList<SampleLocation> Locations, RunLookup? NewRunLookup, HashSet<string>? IncludedIds, int RunRow);
+        IReadOnlyList<SampleLocation> Locations, RunLookup? NewRunLookup, HashSet<CsvRecord>? IncludedRecords, int RunRow);
 
     private Task<PreparedAnalysis> PrepareAnalysisAsync(CsvParseResult data, AnalyzerConfig config)
     {
@@ -700,7 +725,7 @@ public partial class MainWindow : Window
         int currentRun = _runIndex;
         var runMode = _runSelectionMode;
         var scopeSource = _scopeSource;
-        var mode = config.PreferGoodRetest ? RetestMode.Last : _retestMode;
+        var mode = data.Temperatures != null ? RetestMode.All : config.PreferGoodRetest ? RetestMode.Last : _retestMode;
         string definition = RetestPreference.Signature(config);
         bool combine = _combineSites;
         bool combineWafers = _combineWafers;
@@ -717,7 +742,7 @@ public partial class MainWindow : Window
             using var progress = ImportProgress.Stage(.85, .99, "计算统计");
             AnalysisOperation.CheckCancellation();
             using (ImportProgress.Stage(0, .1, "匹配芯片身份"))
-                data = RetestIdentityService.Prepare(data, config);
+                if (data.Temperatures == null) data = RetestIdentityService.Prepare(data, config);
             CsvParseResult scope, analysis;
             using (ImportProgress.Stage(.1, .3, "筛选数据"))
                 scope = ReferenceEquals(data, scopeSource) && cachedScope != null ? cachedScope :
@@ -735,14 +760,14 @@ public partial class MainWindow : Window
             using (ImportProgress.Stage(.95, 1, "准备 Run 索引"))
             {
                 var lookup = ReferenceEquals(currentSource, data) ? null : RunLookup.Build(data);
-                HashSet<string>? included = null;
+                HashSet<CsvRecord>? included = null;
                 if (ranges.Length > 0 || sBins.Count > 0 || locations.Count > 0)
                 {
-                    included = new(StringComparer.Ordinal);
+                    included = new(scope.Records.Count);
                     foreach (var record in scope.Records)
                     {
                         AnalysisOperation.CheckCancellation();
-                        included.Add(record.Id);
+                        included.Add(record);
                     }
                 }
                 AnalysisOperation.CheckCancellation();
@@ -778,13 +803,24 @@ public partial class MainWindow : Window
             ScatterPlot.ClearChipMarks();
         }
         _data = data;
+        UpdateRetestControls();
+        TemperatureScope.Visibility = data.Temperatures == null ? Visibility.Collapsed : Visibility.Visible;
+        bool showStep = data.Items.Any(item => item.StepTemperature.Length > 0);
+        StepTemperatureColumn.Visibility = showStep ? Visibility.Visible : Visibility.Collapsed;
+        if (prepared.NewRunLookup != null)
+        {
+            _columnValueFilters.Remove(nameof(TestItemSummary.StepTemperature));
+            ColumnSearch(nameof(TestItemSummary.StepTemperature)).Enable(false);
+            FilterBox(StepTemperatureColumn)?.Clear();
+            UpdateValueFilterHeaders();
+        }
         _sampleRanges = prepared.Ranges;
         _scopeData = prepared.Scope;
-        _scopeSource = data; _scopeMode = _config.PreferGoodRetest ? RetestMode.Last : _retestMode; _scopeRetestDefinition = RetestPreference.Signature(_config); _scopeRanges = prepared.Ranges;
+        _scopeSource = data; _scopeMode = _retestMode; _scopeRetestDefinition = RetestPreference.Signature(_config); _scopeRanges = prepared.Ranges;
         _sampleMatch = _scopeMatch = prepared.Match;
         _sampleSBins = _scopeSBins = prepared.SBins;
         _sampleLocations = _scopeLocations = prepared.Locations;
-        _sampleIncludedIds = prepared.IncludedIds;
+        _sampleIncludedRecords = prepared.IncludedRecords;
         TxtSampleFilterAction.Text = SampleFilterCount == 0 ? "数据筛选" : $"数据筛选（{SampleFilterCount}）";
         _allItems = prepared.Data.Items;
         _deviceCount = prepared.Scope.DeviceCount;
@@ -792,6 +828,7 @@ public partial class MainWindow : Window
         _summaries = prepared.Summaries;
         InitializeRun(prepared.NewRunLookup, prepared.RunRow);
         ApplySearchFilter(keepName, keepSite, keepWafer);
+        CurrentStepLabel.Text = _currentItem?.StepTemperature ?? ActiveStepData.Items.FirstOrDefault()?.StepTemperature ?? "";
         UpdateBottomInfo();
         ScheduleDetail();
     }
@@ -901,6 +938,7 @@ public partial class MainWindow : Window
 
     private void ApplySearchFilter(string? keepName = null, string? keepSite = null, string? keepWafer = null)
     {
+        string? keepId = _currentItem?.Id;
         if (_summaryView == null || !ReferenceEquals(_summaryView.SourceCollection, _summaries))
         {
             if (_summaryView != null) _summaryView.Filter = null;
@@ -932,7 +970,7 @@ public partial class MainWindow : Window
         {
             foreach (TestItemSummary s in view)
             {
-                if (s.DisplayName == keepName && s.Site == keepSite &&
+                if (s.Data.Id == keepId && s.Site == keepSite &&
                     (s.IsWaferCombined ? null : s.Wafer) == keepWafer)
                 {
                     match = s;
@@ -940,7 +978,7 @@ public partial class MainWindow : Window
                 }
                 if (s.DisplayName == keepName)
                 {
-                    int score = (s.Site == keepSite ? 1 : 0) + ((s.IsWaferCombined ? null : s.Wafer) == keepWafer ? 2 : 0);
+                    int score = (s.Data.Id == keepId ? 4 : 0) + (s.Site == keepSite ? 1 : 0) + ((s.IsWaferCombined ? null : s.Wafer) == keepWafer ? 2 : 0);
                     if (score > matchScore) { match = s; matchScore = score; }
                 }
             }
@@ -976,6 +1014,7 @@ public partial class MainWindow : Window
         "Focus" => s.Data.Focus.IsFocused ? "1" : "0",
         "TestNumber" => s.TestNumber,
         "DisplayName" => s.DisplayName ?? "",
+        "StepTemperature" => s.StepTemperature,
         "Site" => s.Site ?? "",
         "Wafer" => s.Wafer ?? "",
         "SBin" => s.SBin ?? "",
@@ -1025,6 +1064,7 @@ public partial class MainWindow : Window
                 return;
 
             _currentItem = summary.Data;
+            CurrentStepLabel.Text = summary.StepTemperature;
             _currentSite = summary.Site;
             _currentWafer = wafer;
             ResetHistogramRange();
@@ -1033,6 +1073,7 @@ public partial class MainWindow : Window
         else
         {
             _currentItem = null;
+            CurrentStepLabel.Text = ActiveStepData.Items.FirstOrDefault()?.StepTemperature ?? "";
             ClearDetail();
         }
     }
@@ -1203,11 +1244,11 @@ public partial class MainWindow : Window
         _detailCancellation = cancellation;
         string siteLabel = request.Site == null ? "ALL Sites" : $"Site {request.Site}";
         string waferLabel = request.Wafer == null ? "ALL Wafers" : $"Wafer {request.Wafer}";
-        string itemTitle = $"{request.Item.DisplayName} · {waferLabel} · {siteLabel}";
+        string itemTitle = $"{request.Item.AnalysisLabel} · {waferLabel} · {siteLabel}";
         if (!ReferenceEquals(_displayedItem, request.Item) || _displayedSite != request.Site || _displayedWafer != request.Wafer)
         {
             // Keep the last complete pair until the newest result can replace it in one UI turn.
-            TxtUnit.Text = $"正在计算：{request.Item.DisplayName}…";
+            TxtUnit.Text = $"正在计算：{request.Item.AnalysisLabel}…";
         }
         bool entered = false;
         try
@@ -1229,7 +1270,7 @@ public partial class MainWindow : Window
             TxtUnit.Text = string.IsNullOrWhiteSpace(request.Item.ShownUnit)
                 ? $"Count={stats.Count}  InSpec%={stats.InSpecPercent:F1}%"
                 : $"Unit：{request.Item.ShownUnit}    Count={stats.Count}  InSpec%={stats.InSpecPercent:F1}%";
-            Histogram.Title = ScatterPlot.Title = request.Item.DisplayName;
+            Histogram.Title = ScatterPlot.Title = request.Item.AnalysisLabel;
             string? lslText = request.Item.StdfLowLimitDisplay == null ? null : LimitDisplay.Present(request.Item, false, _config).Text;
             string? uslText = request.Item.StdfHighLimitDisplay == null ? null : LimitDisplay.Present(request.Item, true, _config).Text;
             bool changed = _displayedItem != request.Item || _displayedSite != request.Site || _displayedWafer != request.Wafer;
@@ -1345,7 +1386,7 @@ public partial class MainWindow : Window
         string siteLabel = _combineSites || _currentSite == TestItemSummary.CombinedSite
             ? "ALL Sites"
             : $"Site {_currentSite}";
-        string title = $"Value 表  {_currentItem.DisplayName}  ({(_currentWafer == null ? "ALL Wafers" : "Wafer " + _currentWafer)} · {siteLabel})";
+        string title = $"Value 表  {_currentItem.AnalysisLabel}  ({(_currentWafer == null ? "ALL Wafers" : "Wafer " + _currentWafer)} · {siteLabel})";
 
         IndependentWindow.Show(new ValuesWindow(title + " · " + _currentItem.ShownUnit, filtered, _currentItem.DisplayFactor));
     }
@@ -1364,13 +1405,17 @@ public partial class MainWindow : Window
         }
 
         var sb = new StringBuilder();
-        sb.AppendLine("Test Num\tTest Item\tSite\tWafer\tSBIN\tHBIN\tUnit\tLSL\tUSL\tCount\tFails\tError\tSite σ\tMean\tMax\tMin\tValue\tMedian\tσ\tRobust Mean\tRobust Sigma\tCpk\tInSpec%");
+        bool steps = StepTemperatureColumn.Visibility == Visibility.Visible;
+        sb.Append("Test Num\tTest Item\t");
+        if (steps) sb.Append("步骤/温度\t");
+        sb.AppendLine("Site\tWafer\tSBIN\tHBIN\tUnit\tLSL\tUSL\tCount\tFails\tError\tSite σ\tMean\tMax\tMin\tValue\tMedian\tσ\tRobust Mean\tRobust Sigma\tCpk\tInSpec%");
 
         foreach (var s in list)
         {
             sb.Append(s.TestNumber).Append('\t')
-              .Append(s.DisplayName).Append('\t')
-              .Append(s.Site).Append('\t')
+              .Append(s.DisplayName).Append('\t');
+            if (steps) sb.Append(s.StepTemperature).Append('\t');
+            sb.Append(s.Site).Append('\t')
               .Append(s.Wafer).Append('\t')
               .Append(s.SBin).Append('\t')
               .Append(s.HBin).Append('\t')
@@ -1470,7 +1515,7 @@ public partial class MainWindow : Window
     {
         if (_isBusy) return;
         if (_data.Records.Count == 0) { MessageBox.Show("请先打开 CSV / STDF 文件。", "良率预测"); return; }
-        try { IndependentWindow.Show(new YieldSimulationWindow(ActiveData, _config, _retestMode)); }
+        try { IndependentWindow.Show(new YieldSimulationWindow(ActiveStepData, _config, _retestMode)); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "良率预测"); }
         finally { _memoryReclaimer.Request(); }
     }
@@ -1489,8 +1534,8 @@ public partial class MainWindow : Window
             await RunBusyAsync(async () =>
             {
                 var result = await Task.Run(() => (
-                    First: BinStatisticsService.Build(ActiveData.Records, RetestMode.First, _config),
-                    Last: BinStatisticsService.Build(ActiveData.Records, RetestMode.Last, _config)));
+                    First: BinStatisticsService.Build(ActiveStepData.Records, RetestMode.First, _config),
+                    Last: BinStatisticsService.Build(ActiveStepData.Records, RetestMode.Last, _config)));
                 window = new BinStatisticsWindow(result.First, result.Last);
             });
             IndependentWindow.Show(window!);
@@ -1509,8 +1554,8 @@ public partial class MainWindow : Window
             await RunBusyAsync(async () =>
             {
                 var result = await Task.Run(() => (
-                    First: WaferStatisticsService.Build(ActiveData.Records, RetestMode.First, _config),
-                    Last: WaferStatisticsService.Build(ActiveData.Records, RetestMode.Last, _config)));
+                    First: WaferStatisticsService.Build(ActiveStepData.Records, RetestMode.First, _config),
+                    Last: WaferStatisticsService.Build(ActiveStepData.Records, RetestMode.Last, _config)));
                 window = new WaferTableWindow(result.First, result.Last);
             });
             IndependentWindow.Show(window!);
@@ -1540,7 +1585,7 @@ public partial class MainWindow : Window
         }
 
         string? site = _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite;
-        var mapItem = ActiveData.Items.FirstOrDefault(i => i.Id == _currentItem.Id) ?? _currentItem;
+        var mapItem = ActiveStepData.Items.FirstOrDefault(i => i.Id == _currentItem.Id) ?? _currentItem;
         List<WaferMapPage> pages = [];
         if (mapItem.Values.OnSsd)
         {
@@ -1548,7 +1593,7 @@ public partial class MainWindow : Window
             {
                 await RunBusyAsync(async () =>
                 {
-                    var snapshot = ActiveData;
+                    var snapshot = ActiveStepData;
                     pages = await Task.Run(() => MapDataService.PfPages(snapshot, mapItem, site, _config));
                     AnalysisOperation.CheckCancellation();
                 });
@@ -1556,7 +1601,7 @@ public partial class MainWindow : Window
             catch (OperationCanceledException) { return; }
             catch (IOException ex) { MessageBox.Show(ex.Message, "P/F Map 读取失败"); return; }
         }
-        else pages = MapDataService.PfPages(ActiveData, mapItem, site, _config);
+        else pages = MapDataService.PfPages(ActiveStepData, mapItem, site, _config);
         if (pages.All(p => p.Dies.Count == 0))
         {
             MessageBox.Show("当前测试项没有有效的 X/Y 坐标", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -1564,7 +1609,7 @@ public partial class MainWindow : Window
         }
 
         string siteLabel = _combineSites || _currentSite == TestItemSummary.CombinedSite ? "ALL Sites" : $"Site {_currentSite}";
-        var mapWindow = new WaferMapWindow($"P/F Map  {_currentItem.DisplayName}  ({siteLabel})", pages);
+        var mapWindow = new WaferMapWindow($"P/F Map  {_currentItem.AnalysisLabel}  ({siteLabel})", pages);
         if (_currentWafer != null) mapWindow.SelectWafer(_currentWafer);
         IndependentWindow.Show(mapWindow);
     }
@@ -1577,7 +1622,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var pages = MapDataService.BinPages(ActiveData, soft, _config);
+        var pages = MapDataService.BinPages(ActiveStepData, soft, _config);
         if (pages.All(p => p.Dies.Count == 0))
         {
             MessageBox.Show("没有有效的 X/Y 坐标，无法绘制 Map", "提示", MessageBoxButton.OK, MessageBoxImage.Information);

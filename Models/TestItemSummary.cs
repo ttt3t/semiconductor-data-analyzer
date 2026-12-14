@@ -11,6 +11,7 @@ public sealed class TestItemSummary : INotifyPropertyChanged
 
     public string TestNumber => Data.TestNumber;
     public string DisplayName => Data.DisplayName;
+    public string StepTemperature => Data.StepTemperature;
     public string SBin => Data.SBin;
     public string HBin => Data.HBin;
     public string Unit => Data.ShownUnit;

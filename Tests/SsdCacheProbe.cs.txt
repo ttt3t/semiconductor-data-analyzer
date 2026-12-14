@@ -203,6 +203,57 @@ foreach (var kind in new[] { "CP", "FT" })
         data.Records.Select(r => r.ChipSerialNumber).SequenceEqual(wanted.Select(i => original.Records[i].ChipSerialNumber)) &&
         data.Items[2].Values.Select(v => v.Value).SequenceEqual(wanted.Select(i => original.Items[2].Values[i].Value))),
         kind + " cold and indexed temperature extraction");
+    var (combined, comparisonConfig) = selection.LoadAnalysis(selection.Groups, [0, 1, 2]);
+    var steps = combined.Temperatures!.Parts;
+    Check(combined.DeviceCount == selection.Groups.Sum(g => g.Count) &&
+        combined.Records.Count == selection.Groups.Sum(g => g.Count * g.Pattern.Count(code => code != 'M')) &&
+        combined.RunRecords.All(run => combined.Temperatures.Readings(run).OfType<CsvRecord>()
+            .All(row => DatasetService.ChipKey(row) == DatasetService.ChipKey(run))),
+        kind + " one aligned Run per chip, one source row per measured stage including unknown HBIN");
+    Check(combined.Items.Count == 12 && combined.Items.Select(i => i.Id).Distinct().Count() == 12 &&
+        combined.Items.Take(3).Select(i => i.StepTemperature).SequenceEqual(product.Flow.Select(s => s.Label)) &&
+        steps.All(part => part.Items.All(item => item.Values.OnSsd && combined.Items.Contains(item))),
+        kind + " identical tests are adjacent and reuse each step's original SSD columns");
+    var filtered = SampleFilterService.Apply(combined,
+        [new(steps[0].Items[2].Id, 1, 5), new(steps[2].Items[3].Id, 1, 3)], RetestMode.All, config: comparisonConfig);
+    var expectedChips = combined.RunRecords.Where(run =>
+    {
+        var readings = combined.Temperatures.Readings(run);
+        return readings[0]?.Measurements.ReadNumber(steps[0].Items[2].Id) is >= 1 and <= 5 &&
+            readings[2]?.Measurements.ReadNumber(steps[2].Items[3].Id) is >= 1 and <= 3;
+    }).Select(DatasetService.ChipKey).ToHashSet();
+    Check(expectedChips.Count > 0 && filtered.DeviceCount == expectedChips.Count &&
+        filtered.Records.All(row => expectedChips.Contains(DatasetService.ChipKey(row))) &&
+        filtered.Items.All(item => item.StepTemperature == product.Flow[item.StepIndex].Label && item.Values.OnSsd) &&
+        filtered.Items.Single(item => item.Id == steps[0].Items[2].Id).Values.Count == expectedChips.Count &&
+        filtered.Items.Single(item => item.Id == steps[2].Items[3].Id).Values.Count == expectedChips.Count,
+        kind + " range intersection spans steps by chip, retains all matching steps and shares filtered SSD columns");
+}
+foreach (var storage in new[] { memory, ssd })
+{
+    storage.Save();
+    string shared = Path.Combine(home, "same-table.csv");
+    File.WriteAllText(shared, "SN,X,Y,Site,SBIN,HBIN,Wafer,V\nLSL,,,,,,,0\nUSL,,,,,,,10\nTest Num,,,,,,,101\n1,0,0,1,1,1,W1,3.00000000123\n");
+    var flow = new[] { new ProductTestStage { Name = "Room" }, new ProductTestStage { Name = "Repeat" },
+        new ProductTestStage { Name = "Cold", Temperature = -40 } };
+    var repeated = new ManagedProduct { Name = "Repeated", ConfigText = ConfigLoader.Serialize(config), Flow = flow.ToList() };
+    foreach (var stage in flow.Take(2))
+        repeated.Files.Add(new() { FilePath = shared, StageId = stage.Id, Lot = "L1" });
+    repeated.Files.Add(new() { FilePath = shared, StageId = flow[0].Id, Lot = "L2" });
+    using var scan = ProductYieldService.ScanTemperatures(repeated, "CP");
+    using var operation = new AnalysisOperation();
+    var both = scan.LoadAnalysis(scan.Groups, [0, 1]).Data;
+    var first = both.RunRecords.Single(r => r.Lot == "L1");
+    var second = both.RunRecords.Single(r => r.Lot == "L2");
+    Check(both.Records.Count == 3 && both.DeviceCount == 2 && both.Temperatures!.Readings(first).All(r => r != null) &&
+        both.Temperatures.Readings(second)[1] == null, $"SSD={storage.Enabled}: missing LOT at second step preserves CP wafer identity");
+    var selected = new[] { scan.Groups.Single(g => g.Pattern == "PPM") };
+    var warm = scan.LoadAnalysis(selected, [0, 1]).Data;
+    Check(warm.Items.Select(item => item.Id).Distinct().Count() == 2 &&
+        warm.Items.Select(item => item.StepTemperature).SequenceEqual(flow.Take(2).Select(stage => stage.Label)) &&
+        warm.Items.All(item => item.Values.Single().RawText == "3.00000000123" && item.Values.Single().Value == 3.00000000123) &&
+        warm.Records.All(r => warm.Items.Count(item => r.Measurements.ContainsKey(item.Id)) == 1),
+        $"SSD={storage.Enabled}: same file registered twice at 25 C keeps distinct raw and numeric columns");
 }
 using (var operation = new AnalysisOperation())
 {

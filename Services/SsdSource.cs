@@ -105,6 +105,9 @@ internal static class SsdSource
         for (int i = 0; i < width; i++)
         {
             var item = JsonSerializer.Deserialize<TestItemData>(r.ReadString())!;
+            // Multiple temperature steps can project the same cached file. Give each
+            // projection independent columns before building its positional schema.
+            if (positions != null) item.Id = Guid.NewGuid().ToString("N");
             item.StdfChannel = r.ReadString(); item.UnitMergeSlot = r.ReadInt32();
             item.UnitMergeNumber = Optional(); item.UnitMergeDisplayName = Optional();
             item.NonNumericLowLimitText = Optional(); item.NonNumericHighLimitText = Optional();

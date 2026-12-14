@@ -7,6 +7,10 @@ public sealed class TestItemData
     public int ColumnIndex { get; set; }
     public string Name { get; set; } = "";
     public string DisplayName { get; set; } = "";
+    // Management metadata belongs to the open view, never to the reusable file cache.
+    internal string StepTemperature { get; set; } = "";
+    internal int StepIndex { get; set; }
+    internal string AnalysisLabel => StepTemperature.Length == 0 ? DisplayName : $"{StepTemperature} · {DisplayName}";
     public string TestNumber { get; set; } = "";
     public string BaseTestNumber => Services.TestNumberLabel.Base(TestNumber);
     internal string StdfChannel { get; set; } = "";

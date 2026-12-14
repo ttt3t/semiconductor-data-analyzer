@@ -10,7 +10,10 @@ public sealed record ImportOptions(bool SameWafer, string TargetWafer, bool Matc
 public sealed record CsvImportSource(string Path, ImportOptions? Options = null,
     StdfImportMode StdfMode = StdfImportMode.Standard, string ConfigText = "", string? WaferOverride = null,
     string? LotOverride = null, bool ShowLotInWafer = false, string? ArchiveEntry = null, string? Worksheet = null,
-    string? RegistrationId = null);
+    string? RegistrationId = null)
+{
+    internal string StepTemperature { get; init; } = "";
+}
 
 public static partial class DatasetService
 {
@@ -644,6 +647,8 @@ public static partial class DatasetService
             else { layout.MissingTokens = config.MissingTokens; layout.NotApplicableTokens = config.NotApplicableTokens; }
         }
         var data = DataFileService.ParseSource(source, layout, tarBatch, positions);
+        if (source.StepTemperature.Length != 0)
+            foreach (var item in data.Items) item.StepTemperature = source.StepTemperature;
         if (source.RegistrationId != null && config.TestMode == TestAnalysisMode.FT)
             data.RetestIdentitySignature = RetestIdentityService.Signature(config);
         if (source.WaferOverride is { Length: > 0 } && data.MultipleDeviceWafers)
@@ -732,6 +737,7 @@ public static partial class DatasetService
     internal static TestItemData CloneItem(TestItemData item) => new()
     {
         Id = item.Id, Focus = item.Focus, ColumnIndex = item.ColumnIndex, Name = item.Name, DisplayName = item.DisplayName,
+        StepTemperature = item.StepTemperature, StepIndex = item.StepIndex,
         TestNumber = item.TestNumber, Unit = item.Unit, SBin = item.SBin, HBin = item.HBin,
         StdfChannel = item.StdfChannel,
         UnitMergeNumber = item.UnitMergeNumber, UnitMergeSlot = item.UnitMergeSlot, UnitMergeDisplayName = item.UnitMergeDisplayName,

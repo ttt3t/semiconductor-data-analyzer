@@ -26,7 +26,7 @@ public partial class MainWindow
     private ColumnSearchState ColumnSearch(string key)
     {
         if (!_columnFilters.TryGetValue(key, out var state))
-            _columnFilters[key] = state = new(key is not ("DisplayName" or "Unit" or "Wafer"));
+            _columnFilters[key] = state = new(key is not ("DisplayName" or "StepTemperature" or "Unit" or "Wafer"));
         return state;
     }
 

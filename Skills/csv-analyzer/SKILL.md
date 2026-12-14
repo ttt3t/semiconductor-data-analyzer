@@ -2,7 +2,7 @@
 name: csv-analyzer
 description: 通过 Windows Git Bash 调用 SemiconductorCsvAnalyzer.Cli.exe。从 CSV、Excel、STDF 或压缩包分析测项，按 SBIN、批次／晶圆和测项范围筛选并导出数据，登记或维护 CP／FT 产品及良率，按多温度 Pass、Fail、未测组合筛选芯片并提取指定温度的测试数据。处理普通 CSV 和 Excel 时先核对 INI 布局和身份列。
 metadata:
-  version: "2.1.10"
+  version: "2.1.11"
   revision: "1"
 ---
 
@@ -10,7 +10,7 @@ metadata:
 
 ## 找到命令行工具
 
-使用 Windows x64 上的 Git Bash。两种 V2.1.10 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE、`SKILL.md`、`cli-workflows.md`、`ini-layout.md` 同处程序文件夹根目录。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.10 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.10)
+使用 Windows x64 上的 Git Bash。两种 V2.1.11 ZIP 解压后，`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE、`SKILL.md`、`cli-workflows.md`、`ini-layout.md` 同处程序文件夹根目录。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。优先使用用户给出的 EXE 路径或已设置的 `CSV_ANALYZER_CLI`，也可用 `command -v SemiconductorCsvAnalyzer.Cli.exe` 查找。将实际路径存到 `CLI`，先运行 `"$CLI" --help` 核对版本支持的命令。 [V2.1.11 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.11)
 
 CLI 沿用当前用户在桌面端「数据缓存设置」中选择的原有模式或 SSD 缓存模式。读取模式不需要额外命令行参数。升级后首次读取会按需重建旧缓存。SSD 缓存包含原始测量值和芯片标识，仍需保留源文件。已保存的缓存合计超过 2 GB 时自动优先清理旧文件。Test Item 主列表统计只保留在内存中。如果文件内容变动但大小和最后修改时间均保持不变，可从桌面端清理该目录的缓存后再读。
 
@@ -93,6 +93,8 @@ CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
 用户要找常温通过、高低温失效或指定温度失效的芯片时，使用 [跨温芯片导出](references/cli-workflows.md#跨温芯片导出)。先运行 `temperature-groups --product "$product" --kind CP`（FT 改用 FT），读取 `result.context.steps`、`warnings`、`missingIdentity` 及 `groups`。依实际步骤顺序生成组合，不要默认温度排序。P 为良品，F 为不良，M 为没有逐颗记录，U 为缺 HBIN。区分两温均失效和任一温失效。不要把 M、U 计作 F。
 
 使用相同范围调用 `export-temperature`，每个实际出现的目标组合传一次 `--pattern`。只要名单用 `--mode chips`，全部温度测量用 `--mode all`。如用户要研究这些芯片的常温数据，用 `--mode step --step 常温`，按需输出 XLSX 或可重读 CSV。核对返回的实际颗数和跳过数，再向用户报告。若需继续分析 FT，使用相同产品的 INI 保持身份规则一致。
+
+若用户希望在桌面分析器中直接比较各温度，进入「数据管理 → 跨温芯片」，勾选组合后点「合并跨温查看」。双击「导出」表头可全选当前范围，再次双击取消。分析器用「步骤/温度」列筛选，同一芯片的 Run 值按步骤对齐。命令行的 `--mode all` 用于导出全部温度工作簿。交互式合并查看由桌面端提供。
 
 ### 维护产品和批量登记
 

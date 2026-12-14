@@ -66,7 +66,7 @@ public sealed class SampleFilterWindow : Window
     {
         private string _preview = "待计算";
         public required TestItemData Item { get; init; }
-        public string Name => Item.TestNumber + " · " + Item.DisplayName + " [" + Item.ShownUnit + "]";
+        public string Name => Item.TestNumber + " · " + Item.AnalysisLabel + " [" + Item.ShownUnit + "]";
         public string Preview
         {
             get => _preview;
@@ -112,6 +112,7 @@ public sealed class SampleFilterWindow : Window
     private readonly Func<IReadOnlyList<SampleRange>, SampleMatchMode, IReadOnlyList<string>, IReadOnlyList<SampleLocation>, Task>? _apply;
     private readonly Func<IReadOnlyList<SampleRange>, CancellationToken, Task<Dictionary<string, string>>>? _preview;
     private readonly Func<CsvRecord?>? _currentRun;
+    internal TemperatureComparison? Temperatures { get; init; }
     private CancellationTokenSource? _previewCancellation;
     private CsvRecord? _goldenRecord;
     private string? _goldenLabel;
@@ -372,7 +373,8 @@ public sealed class SampleFilterWindow : Window
         _note.Text = (_rows.Count == 0 ? "在主窗口勾选「关注」，测项会自动加入表格。" : "已关注的测项自动加入。两侧都留空时，该测项暂停参与筛选。") +
             (removed == 0 ? "" : $" 已取消关注的 {removed} 个条件将在应用时移除。") +
             "\n范围内包含边界，范围外排除边界。两侧偏差可分别填写；缺测或无效值不匹配。" +
-            (_mode == RetestMode.All ? " 当前逐条匹配原始记录。" : " 当前按复测口径匹配芯片。");
+            (_sourceItems.Any(i => i.StepIndex > 0) ? " 跨温测项条件按同一颗芯片匹配。" :
+             _mode == RetestMode.All ? " 当前逐条匹配原始记录。" : " 当前按复测口径匹配芯片。");
     }
 
     private void SetGolden()
@@ -448,7 +450,10 @@ public sealed class SampleFilterWindow : Window
             reference = Parse(row.Reference, row.Item.DisplayFactor) ?? throw new FormatException("请填写自定义基准值。");
         else if (row.Baseline == SampleBaseline.Golden)
         {
-            reference = _goldenRecord == null ? row.SavedGolden?.Reference : SampleFilterService.ReadValue(_goldenRecord, row.Item.Id);
+            var reading = _goldenRecord != null && Temperatures != null
+                ? Temperatures.Readings(_goldenRecord)[row.Item.StepIndex] : _goldenRecord;
+            reference = _goldenRecord == null ? row.SavedGolden?.Reference :
+                reading == null ? null : SampleFilterService.ReadValue(reading, row.Item.Id);
             if (!reference.HasValue) throw new FormatException("请用含该测项有效测量值的 Run 设置 Golden。");
             goldenLabel = _goldenLabel ?? row.SavedGolden?.GoldenLabel;
         }
@@ -519,7 +524,7 @@ public sealed class SampleFilterWindow : Window
         foreach (var row in _rows)
         {
             try { if (MakeRule(row) is { } rule) rules.Add(rule); }
-            catch (FormatException ex) { _error.Text = row.Item.DisplayName + "：" + ex.Message; return; }
+            catch (FormatException ex) { _error.Text = row.Item.AnalysisLabel + "：" + ex.Message; return; }
         }
         _ = SubmitAsync(rules, SelectedSBins(), SelectedLocations());
     }

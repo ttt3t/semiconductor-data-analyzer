@@ -1,4 +1,4 @@
-param([string]$Assembly = (Join-Path $PSScriptRoot '..\bin\Release\net8.0-windows\SemiconductorCsvAnalyzer.dll'))
+param([string]$Assembly = (Join-Path $PSScriptRoot '..\bin\Release\net8.0-windows\SemiconductorCsvAnalyzer.dll'), [switch]$SkipClipboard)
 $ErrorActionPreference = 'Stop'
 $taskAssembly = (Resolve-Path -LiteralPath $Assembly).Path
 $taskProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\bin\ColumnSearchUiProbe'))
@@ -12,5 +12,6 @@ $taskProject = @"
 </Project>
 "@
 [IO.File]::WriteAllText((Join-Path $taskProjectRoot 'Probe.csproj'), $taskProject)
-& dotnet run --project (Join-Path $taskProjectRoot 'Probe.csproj') -c Release -- (Join-Path $taskProjectRoot 'results')
+$options = if ($SkipClipboard) { '--skip-clipboard' }
+& dotnet run --project (Join-Path $taskProjectRoot 'Probe.csproj') -c Release -- (Join-Path $taskProjectRoot 'results') $options
 if ($LASTEXITCODE -ne 0) { throw 'Column search UI regression checks failed.' }

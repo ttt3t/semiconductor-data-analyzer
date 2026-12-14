@@ -119,12 +119,28 @@ internal sealed partial class TemperatureSelection(ManagedProduct product, Produ
         }
     }
 
-    internal (CsvParseResult Data, AnalyzerConfig Config, string[] Patterns) LoadStage(TemperatureGroup[] selected, int step)
+    internal (CsvParseResult Data, AnalyzerConfig Config) LoadAnalysis(TemperatureGroup[] selected, int[] stepIndices)
+    {
+        bool multipleLots = stepIndices.Length > 1 && files.Keys.Select(file => file.Lot.Trim()).Distinct().Skip(1).Any();
+        var parts = stepIndices.Select((step, index) =>
+        {
+            using var progress = ImportProgress.Stage((double)index / stepIndices.Length, (index + 1.0) / stepIndices.Length, Steps[step].Label);
+            var (data, config, _) = LoadStage(selected, step, multipleLots);
+            foreach (var item in data.Items) item.StepIndex = index;
+            return (data, config);
+        }).ToArray();
+        if (parts.Length == 1) return parts[0];
+        return (TemperatureComparison.Combine(parts.Select(p => p.data).ToArray()), parts[0].config);
+    }
+
+    internal (CsvParseResult Data, AnalyzerConfig Config, string[] Patterns) LoadStage(TemperatureGroup[] selected, int step,
+        bool showLotInWafer = false)
     {
         CheckFiles();
         var rows = new Dictionary<string, List<(int Row, string Pattern)>>();
         foreach (var group in selected)
         {
+            if (group.Pattern[step] == 'M') continue;
             var locations = group.Chips is ITemperaturePositions disk ? disk.Positions(step) :
                 group.Chips.Select(c => c.Readings[step]).OfType<TemperatureReading>().Select(r => (r.FileId, r.Row));
             foreach (var (fileId, row) in locations)
@@ -136,6 +152,9 @@ internal sealed partial class TemperatureSelection(ManagedProduct product, Produ
         }
         if (rows.Count == 0) throw new InvalidDataException($"所选芯片在 {Steps[step].Label} 均未测，无法提取该步骤数据。");
         var sources = ManagedAnalysisService.Sources(product, rows.Keys);
+        // A LOT can be absent at one step. Its absence must not change the other wafers' identities.
+        if (showLotInWafer)
+            for (int i = 0; i < sources.Length; i++) sources[i] = sources[i] with { ShowLotInWafer = true };
         var config = ProductYieldService.DefaultConfig(product, files.Keys.First(f => f.Id == sources[0].RegistrationId));
         var positions = new Dictionary<string, int[]>();
         var patterns = new List<string>();

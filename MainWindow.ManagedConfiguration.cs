@@ -10,10 +10,10 @@ public partial class MainWindow
     private (string Definition, string Name, ManagedTestItemMatch Match, bool UseNewLimits)? _managedKey;
     private bool _managedRefreshPending, _managedRefreshQueued;
 
-    internal Task OpenTemperatureAsync(TemperatureSelection scan, TemperatureGroup[] selected, int step, string name) =>
+    internal Task OpenTemperatureAsync(TemperatureSelection scan, TemperatureGroup[] selected, int[] steps, string name) =>
         RunImportAsync(async () =>
         {
-            var (data, config, _) = await Task.Run(() => scan.LoadStage(selected, step));
+            var (data, config) = await ReadImportAsync(() => scan.LoadAnalysis(selected, steps));
             // This is a detached snapshot of the winning records. Reloading entire registrations would lose the selection.
             _retestMode = RetestMode.All;
             var prepared = await PrepareAnalysisAsync(data, config);
@@ -23,7 +23,8 @@ public partial class MainWindow
             CommitAnalysis(data, prepared);
             _currentDataName = name;
             UpdateConfigInfo();
-            TxtStatus.Text = $"跨温筛选 · {data.Records.Count:N0} 颗 · 每颗保留所选步骤的管理判定记录";
+            UpdateBottomInfo();
+            TxtStatus.Text = $"跨温筛选 · {data.DeviceCount:N0} 颗 · {steps.Length} 个步骤 · {data.Records.Count:N0} 条实测记录 · 每步保留管理判定记录";
             PostImportNotices(data);
         });
 

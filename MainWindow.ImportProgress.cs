@@ -44,7 +44,7 @@ public partial class MainWindow
         TxtBusyStage.ToolTip = snapshot.Stage;
     }
 
-    private static Task<CsvParseResult> ReadImportAsync(Func<CsvParseResult> read) => Task.Run(() =>
+    private static Task<T> ReadImportAsync<T>(Func<T> read) => Task.Run(() =>
     {
         using var stage = ImportProgress.Stage(0, .85, "读取文件");
         var result = read();

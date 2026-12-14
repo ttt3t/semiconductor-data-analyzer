@@ -62,17 +62,20 @@ public partial class MainWindow
 
         public static RunLookup Build(CsvParseResult data)
         {
-            var lookup = new RunLookup(data.Records, data.Items.Count);
+            var lookup = new RunLookup(data.RunRecords, data.Items.Count);
             var rawSBins = new HashSet<string>(StringComparer.Ordinal);
             var locations = new HashSet<SampleLocation>();
-            for (int row = 0; row < data.Records.Count; row++)
+            // Merged views navigate chips once, but retain the stores of every measured step.
+            var runs = data.RunRecords;
+            for (int row = 0; row < runs.Count; row++)
             {
                 if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
-                var record = data.Records[row];
+                var record = runs[row];
+                if (data.Temperatures == null) Include(record);
+                else
+                    foreach (var reading in data.Temperatures.Readings(record))
+                        if (reading != null) Include(reading);
                 lookup.BySerial.Add(record.SerialNumber.Trim(), row);
-                rawSBins.Add(record.SBin);
-                locations.Add(SampleLocation.FromRecord(record));
-                if (record.Measurements.RawStore is { } store) lookup.Stores.Add(store);
                 lookup.Positions[row] = -1;
                 if (record.X is not int x || record.Y is not int y) continue;
                 var scope = RunScope(record);
@@ -91,6 +94,13 @@ public partial class MainWindow
             lookup.Locations = locations.OrderBy(location => location.Lot, StringComparer.Ordinal)
                 .ThenBy(location => location.Wafer, StringComparer.Ordinal).ToArray();
             return lookup;
+
+            void Include(CsvRecord record)
+            {
+                rawSBins.Add(record.SBin);
+                locations.Add(SampleLocation.FromRecord(record));
+                if (record.Measurements.RawStore is { } store) lookup.Stores.Add(store);
+            }
         }
     }
 
@@ -106,7 +116,7 @@ public partial class MainWindow
     {
         var candidates = _runLookup.Wafers.Where(s => RunWaferLabel(s) == text).ToArray();
         if (candidates.Length == 1) { scope = candidates[0]; return true; }
-        var current = (uint)_runIndex < (uint)_data.Records.Count ? RunScope(_data.Records[_runIndex]) : default;
+        var current = (uint)_runIndex < (uint)_data.RunRecords.Count ? RunScope(_data.RunRecords[_runIndex]) : default;
         if (candidates.Contains(current)) { scope = current; return true; }
         candidates = _runLookup.Wafers.Where(s => s.Wafer == text).ToArray();
         if (candidates.Length == 1) { scope = candidates[0]; return true; }
@@ -116,9 +126,9 @@ public partial class MainWindow
 
     private static int FirstRun(CsvParseResult source, RunLookup lookup, RunSelectionMode mode)
     {
-        if (mode != RunSelectionMode.WaferCoordinates) return source.Records.Count == 0 ? -1 : 0;
+        if (mode != RunSelectionMode.WaferCoordinates) return source.RunRecords.Count == 0 ? -1 : 0;
         if (lookup.Wafers.Count == 0) return -1;
-        var first = source.Records[lookup.RowsByWafer[lookup.Wafers[0]][0]];
+        var first = source.RunRecords[lookup.RowsByWafer[lookup.Wafers[0]][0]];
         return lookup.ByCoordinates[RunCoordinateKey(first)];
     }
 
@@ -139,18 +149,20 @@ public partial class MainWindow
         _updatingRunInput = true;
         try
         {
-            bool available = (uint)_runIndex < (uint)_data.Records.Count;
+            bool available = (uint)_runIndex < (uint)_data.RunRecords.Count;
             RunSelector.IsEnabled = available;
             PreviousRunButton.IsEnabled = available && _runIndex > 0;
-            NextRunButton.IsEnabled = available && _runIndex + 1 < _data.Records.Count;
-            RunTextBox.Text = available ? _data.Records[_runIndex].SerialNumber : "";
+            NextRunButton.IsEnabled = available && _runIndex + 1 < _data.RunRecords.Count;
+            RunTextBox.Text = available ? _data.RunRecords[_runIndex].SerialNumber : "";
             if (available)
             {
-                var record = _data.Records[_runIndex];
-                RunTextBox.ToolTip = $"Run {record.SerialNumber} · 第 {_runIndex + 1} / {_data.Records.Count} 条原始记录\n{record.WaferId} · Site {SiteKey(record.Site)}\n输入序列号后回车；上下键或箭头按导入顺序切换。Value 不受复测统计口径影响。";
+                var record = _data.RunRecords[_runIndex];
+                RunTextBox.ToolTip = _data.Temperatures != null
+                    ? $"Run {record.SerialNumber} · 第 {_runIndex + 1} / {_data.RunRecords.Count} 颗芯片\n按芯片身份对齐各步骤的 Value，未测留空。序列号取首个实测步骤。"
+                    : $"Run {record.SerialNumber} · 第 {_runIndex + 1} / {_data.RunRecords.Count} 条原始记录\n{record.WaferId} · Site {SiteKey(record.Site)}\n输入序列号后回车；上下键或箭头按导入顺序切换。Value 不受复测统计口径影响。";
             }
             else RunTextBox.ToolTip = "打开数据后，按序列号浏览原始测量值。";
-            var current = available ? _data.Records[_runIndex] : null;
+            var current = available ? _data.RunRecords[_runIndex] : null;
             RunWaferTextBox.Text = current == null ? "" : RunWaferLabel(RunScope(current));
             RunXTextBox.Text = current?.X?.ToString(CultureInfo.InvariantCulture) ?? "";
             RunYTextBox.Text = current?.Y?.ToString(CultureInfo.InvariantCulture) ?? "";
@@ -176,12 +188,12 @@ public partial class MainWindow
                 _runIndex = _runLookup.Wafers.Count == 0 ? -1 : _runLookup.RowsByWafer[_runLookup.Wafers[0]][0];
                 if (_runIndex >= 0)
                 {
-                    var current = _data.Records[_runIndex];
+                    var current = _data.RunRecords[_runIndex];
                     _runIndex = _runLookup.ByCoordinates[RunCoordinateKey(current)];
                 }
             }
         }
-        else if (_runIndex < 0 && _data.Records.Count > 0) _runIndex = 0;
+        else if (_runIndex < 0 && _data.RunRecords.Count > 0) _runIndex = 0;
     }
 
     private void ApplyRunSelectionMode(RunSelectionMode mode)
@@ -194,29 +206,31 @@ public partial class MainWindow
         EnsureRunForMode();
         if (mode == RunSelectionMode.WaferCoordinates && _runIndex >= 0)
         {
-            var current = _data.Records[_runIndex];
+            var current = _data.RunRecords[_runIndex];
             _runIndex = _runLookup.ByCoordinates[RunCoordinateKey(current)];
         }
         UpdateRunInput();
         RefreshRunValues();
-        if (mode == RunSelectionMode.WaferCoordinates && _runIndex < 0 && _data.Records.Count > 0)
+        if (mode == RunSelectionMode.WaferCoordinates && _runIndex < 0 && _data.RunRecords.Count > 0)
             TxtStatus.Text = "当前数据没有完整 X/Y 坐标，请在设置中使用序列号模式。";
     }
 
     private void SelectRun(int index)
     {
-        if (_isBusy || (uint)index >= (uint)_data.Records.Count) return;
+        if (_isBusy || (uint)index >= (uint)_data.RunRecords.Count) return;
         bool changed = index != _runIndex;
         _runIndex = index;
         UpdateRunInput();
         if (changed) RefreshRunValues();
-        var record = _data.Records[index];
-        TxtStatus.Text = $"Run {record.SerialNumber} · 第 {index + 1}/{_data.Records.Count} 条 · {record.WaferId} · Site {SiteKey(record.Site)}";
+        var record = _data.RunRecords[index];
+        TxtStatus.Text = _data.Temperatures != null
+            ? $"Run {record.SerialNumber} · 第 {index + 1}/{_data.RunRecords.Count} 颗 · {record.Lot} · {record.WaferId} · 跨温 Value 已对齐"
+            : $"Run {record.SerialNumber} · 第 {index + 1}/{_data.RunRecords.Count} 条 · {record.WaferId} · Site {SiteKey(record.Site)}";
     }
 
     private void RefreshRunValues(bool refreshView = true)
     {
-        SetRunValues(_summaries, _data, _runLookup, _runIndex, _sampleIncludedIds);
+        SetRunValues(_summaries, _data, _runLookup, _runIndex, _sampleIncludedRecords);
         // Ordinary Run navigation updates only the Value cells, without rebuilding the view or charts.
         if (refreshView && (_columnValueFilters.ContainsKey("RunValue") ||
             _columnFilters.TryGetValue("RunValue", out var filter) && filter.IsSearchActive ||
@@ -225,39 +239,50 @@ public partial class MainWindow
     }
 
     private static void SetRunValues(IReadOnlyList<TestItemSummary> summaries, CsvParseResult data, RunLookup lookup,
-        int row, HashSet<string>? includedIds, CancellationToken token = default)
+        int row, HashSet<CsvRecord>? includedRecords, CancellationToken token = default)
     {
-        var record = (uint)row < (uint)data.Records.Count ? data.Records[row] : null;
-        string site = record == null ? "" : SiteKey(record.Site);
-        bool included = record != null && (includedIds == null || includedIds.Contains(record.Id));
-        // SSD mode reuses the single cached raw row instead of fetching one page per test.
-        var targets = summaries is SummaryService.GroupedSummaries groups
-            ? groups.RunRows(site, included ? record!.WaferId : null) : summaries;
-        foreach (var summary in targets)
+        var run = (uint)row < (uint)data.RunRecords.Count ? data.RunRecords[row] : null;
+        if (data.Temperatures is { } comparison)
         {
-            token.ThrowIfCancellationRequested();
-            double? value = null;
-            if (included && record != null && (summary.IsCombined || summary.Site == site) &&
-                (summary.IsWaferCombined || summary.Wafer == record.WaferId) &&
-                lookup.Items.TryGetValue(summary.Data.Id, out var source))
+            var readings = run == null ? null : comparison.Readings(run);
+            for (int step = 0; step < comparison.Parts.Length; step++)
+                Update(readings?[step], step);
+        }
+        else Update(run, -1);
+
+        void Update(CsvRecord? record, int step)
+        {
+            string site = record == null ? "" : SiteKey(record.Site);
+            bool included = record != null && (includedRecords == null || includedRecords.Contains(record));
+            var targets = summaries is SummaryService.GroupedSummaries groups
+                ? groups.RunRows(site, included ? record!.WaferId : null, step) : summaries;
+            foreach (var summary in targets)
             {
-                if (source.Values.OnSsd)
+                if (step >= 0 && summary.Data.StepIndex != step) continue;
+                token.ThrowIfCancellationRequested();
+                double? value = null;
+                if (included && record != null && (summary.IsCombined || summary.Site == site) &&
+                    (summary.IsWaferCombined || summary.Wafer == record.WaferId) &&
+                    lookup.Items.TryGetValue(summary.Data.Id, out var source))
                 {
-                    value = record.Measurements.ReadNumber(source.Id, readRow: true) * summary.Data.DisplayFactor;
+                    // SSD and cross-step reads reuse the whole raw row. A chip's Run index
+                    // is not a source row number when steps are missing or reordered.
+                    if (source.Values.OnSsd || step >= 0)
+                        value = record.Measurements.ReadNumber(source.Id, readRow: true) * summary.Data.DisplayFactor;
+                    else
+                    {
+                        double number = source.Values.GetSourceRowValue(row);
+                        if (double.IsFinite(number)) value = number * summary.Data.DisplayFactor;
+                    }
                 }
-                else
-                {
-                    double number = source.Values.GetSourceRowValue(row);
-                    if (double.IsFinite(number)) value = number * summary.Data.DisplayFactor;
-                }
+                summary.RunValue = value;
             }
-            summary.RunValue = value;
         }
     }
 
     private bool CommitRunText()
     {
-        if (_updatingRunInput || _runSelectionMode != RunSelectionMode.SerialNumber || _isBusy || _data.Records.Count == 0) return false;
+        if (_updatingRunInput || _runSelectionMode != RunSelectionMode.SerialNumber || _isBusy || _data.RunRecords.Count == 0) return false;
         if (_runLookup.BySerial.TryGetValue(RunTextBox.Text.Trim(), out int index))
         {
             SelectRun(index);
@@ -287,7 +312,7 @@ public partial class MainWindow
     {
         if (_runSelectionMode == RunSelectionMode.SerialNumber) { SelectRun(_runIndex + step); return; }
         if (!CommitCoordinateRunText()) return;
-        var rows = _runLookup.RowsByWafer[RunScope(_data.Records[_runIndex])];
+        var rows = _runLookup.RowsByWafer[RunScope(_data.RunRecords[_runIndex])];
         int position = _runLookup.Positions[_runIndex] + step;
         if ((uint)position < (uint)rows.Count) SelectRun(rows[position]);
     }
@@ -295,14 +320,14 @@ public partial class MainWindow
     private bool CommitCoordinateRunText()
     {
         if (_updatingRunInput || _isBusy || _runSelectionMode != RunSelectionMode.WaferCoordinates ||
-            (uint)_runIndex >= (uint)_data.Records.Count) return false;
+            (uint)_runIndex >= (uint)_data.RunRecords.Count) return false;
         if (ResolveRunScope(RunWaferTextBox.Text.Trim(), out var scope) &&
             int.TryParse(RunXTextBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int x) &&
             int.TryParse(RunYTextBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int y) &&
             _runLookup.ByCoordinates.TryGetValue((scope.Lot, scope.Wafer, x, y), out int row))
         {
             // Leaving the fields unchanged must not jump away from a browsed first retest.
-            var current = _data.Records[_runIndex];
+            var current = _data.RunRecords[_runIndex];
             if (RunScope(current) != scope || current.X != x || current.Y != y)
                 SelectRun(row);
             else UpdateRunInput();
@@ -320,12 +345,12 @@ public partial class MainWindow
     private bool SelectRunScope((string Lot, string Wafer) scope)
     {
         if (_isBusy || !_runLookup.RowsByWafer.TryGetValue(scope, out var rows) || rows.Count == 0) return false;
-        var current = (uint)_runIndex < (uint)_data.Records.Count ? _data.Records[_runIndex] : null;
+        var current = (uint)_runIndex < (uint)_data.RunRecords.Count ? _data.RunRecords[_runIndex] : null;
         int row = rows[0];
         if (current?.X is int x && current.Y is int y && _runLookup.ByCoordinates.TryGetValue((scope.Lot, scope.Wafer, x, y), out int match)) row = match;
         else
         {
-            var first = _data.Records[row];
+            var first = _data.RunRecords[row];
             row = _runLookup.ByCoordinates[(scope.Lot, scope.Wafer, first.X!.Value, first.Y!.Value)];
         }
         SelectRun(row);
@@ -335,9 +360,9 @@ public partial class MainWindow
     private bool CommitRunWaferText()
     {
         if (_updatingRunInput || _runSelectionMode != RunSelectionMode.WaferCoordinates || _isBusy ||
-            (uint)_runIndex >= (uint)_data.Records.Count) return false;
+            (uint)_runIndex >= (uint)_data.RunRecords.Count) return false;
         string wafer = RunWaferTextBox.Text.Trim();
-        if (wafer == RunWaferLabel(RunScope(_data.Records[_runIndex]))) return true;
+        if (wafer == RunWaferLabel(RunScope(_data.RunRecords[_runIndex]))) return true;
         if (SelectRunWafer(wafer)) return true;
         UpdateRunInput();
         TxtStatus.Text = "未找到有完整坐标的晶圆，已保留原选择。";
@@ -347,7 +372,7 @@ public partial class MainWindow
     private void StepRunWafer(int step)
     {
         if (_runIndex < 0 || !CommitRunWaferText()) return;
-        int index = _runLookup.Wafers.IndexOf(RunScope(_data.Records[_runIndex])) + step;
+        int index = _runLookup.Wafers.IndexOf(RunScope(_data.RunRecords[_runIndex])) + step;
         if ((uint)index < (uint)_runLookup.Wafers.Count) SelectRunScope(_runLookup.Wafers[index]);
     }
 
@@ -358,7 +383,7 @@ public partial class MainWindow
             // Enter explicitly locates the last occurrence, even at the currently displayed XY.
             if (CommitCoordinateRunText())
             {
-                var current = _data.Records[_runIndex];
+                var current = _data.RunRecords[_runIndex];
                 SelectRun(_runLookup.ByCoordinates[RunCoordinateKey(current)]);
             }
             e.Handled = true;

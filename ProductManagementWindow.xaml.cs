@@ -569,11 +569,11 @@ public partial class ProductManagementWindow : Window
         var dialog = new TemperatureWindow(_product, TxtFilter.Text.Trim()) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.OpenRequest is not { } request) return;
         using var scan = request.Scan;
-        var analyzer = new MainWindow();
+        var analyzer = new MainWindow(null, temperatureComparison: request.Steps.Length > 1);
         analyzer.Show();
         try
         {
-            await analyzer.OpenTemperatureAsync(request.Scan, request.Groups, request.Step, request.Name);
+            await analyzer.OpenTemperatureAsync(request.Scan, request.Groups, request.Steps, request.Name);
             TxtStatus.Text = "已在分析器打开 " + request.Name;
         }
         catch (OperationCanceledException) { analyzer.Close(); TxtStatus.Text = "已取消打开。"; }

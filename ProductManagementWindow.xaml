@@ -1,6 +1,6 @@
 <Window x:Class="SemiconductorCsvAnalyzer.ProductManagementWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="clr-namespace:SemiconductorCsvAnalyzer.Controls"
-        Title="产品良率与数据管理 · CSV Analyzer V2.1.10" Width="1460" Height="860" MinHeight="660" MinWidth="900" UseLayoutRounding="True" KeyDown="Workspace_KeyDown"
+        Title="产品良率与数据管理 · CSV Analyzer V2.1.11" Width="1460" Height="860" MinHeight="660" MinWidth="900" UseLayoutRounding="True" KeyDown="Workspace_KeyDown"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource WorkspaceBackground}" Foreground="{DynamicResource TextPrimary}" FontFamily="Microsoft YaHei UI" FontSize="12">
     <Window.Resources><ResourceDictionary>
             <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></ResourceDictionary.MergedDictionaries>
@@ -131,7 +131,7 @@
                                     <Border Width="1" Background="{StaticResource BorderSoft}" Margin="0,5,12,5"/>
                                     <controls:ActionIcon Kind="Export" Width="16" Height="16" Stroke="#50657D" Margin="0,0,6,0"/>
                                     <TextBlock Text="导出" Style="{StaticResource FieldLabel}" Margin="0,0,3,0"/>
-                                    <Button Content="跨温芯片" Click="Temperature_Click" Style="{StaticResource ToolAction}" ToolTip="按温度步骤组合筛选并导出芯片"/>
+                                    <Button Content="跨温芯片" Click="Temperature_Click" Style="{StaticResource ToolAction}" ToolTip="按温度步骤组合筛选、合并查看或导出芯片"/>
                                     <Button Content="报告 XLSX" ToolTip="导出管理报告" Click="ExportReport_Click" Style="{StaticResource ToolAction}"/>
                                     <Button Content="趋势图 PNG" Click="ExportPng_Click" Style="{StaticResource ToolAction}" ToolTip="导出良率趋势页中勾选的系列"/>
                                 </StackPanel>

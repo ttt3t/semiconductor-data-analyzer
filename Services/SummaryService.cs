@@ -138,21 +138,22 @@ public static class SummaryService
         string?[] wafers, string[] sites, AnalyzerConfig config) : IReadOnlyList<TestItemSummary>, IList
     {
         private readonly int _stride = wafers.Length * sites.Length;
-        private int _previousRunGroup = -1;
+        private readonly Dictionary<int, int> _previousRunGroups = new();
         public int Count => rows.Length;
         public TestItemSummary this[int index] => rows[index] ??= Create(items[index / _stride],
             sites[index % sites.Length], wafers[index % _stride / sites.Length], Array.Empty<TestValue>(), 0, config);
 
         // Update just the old and new wafer/site across all tests, including cells hidden by retest selection.
-        internal IEnumerable<TestItemSummary> RunRows(string site, string? wafer)
+        internal IEnumerable<TestItemSummary> RunRows(string site, string? wafer, int step = -1)
         {
             int w = wafers[0] == null ? 0 : Array.IndexOf(wafers, wafer);
             int s = sites.Length == 1 && sites[0] == TestItemSummary.CombinedSite ? 0 : Array.IndexOf(sites, site);
             int next = wafer == null || w < 0 || s < 0 ? -1 : w * sites.Length + s;
-            int previous = _previousRunGroup;
-            _previousRunGroup = next;
+            int previous = _previousRunGroups.GetValueOrDefault(step, -1);
+            _previousRunGroups[step] = next;
             for (int i = 0; i < rows.Length; i += _stride)
             {
+                if (step >= 0 && items[i / _stride].StepIndex != step) continue;
                 if (previous >= 0 && previous != next) yield return this[i + previous];
                 if (next >= 0) yield return this[i + next];
             }

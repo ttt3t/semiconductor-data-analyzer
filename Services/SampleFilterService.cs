@@ -53,7 +53,7 @@ public static partial class SampleFilterService
         }
         AnalysisOperation.CheckCancellation();
         if (records.Count == data.Records.Count) return data;
-        var result = DatasetService.CreateView(data, records);
+        var result = data.Temperatures?.Filter(records) ?? DatasetService.CreateView(data, records);
         result.SourceDescription = data.SourceDescription;
         return result;
     }
@@ -61,11 +61,11 @@ public static partial class SampleFilterService
     private static Func<int, bool> RangeMatcher(CsvParseResult data, IReadOnlyList<SampleRange> rules,
         RetestMode mode, SampleMatchMode match, AnalyzerConfig? config)
     {
-        var selected = DatasetService.SelectRetestRecords(data.Records, mode, config);
+        var selected = data.Temperatures != null ? data.Records : DatasetService.SelectRetestRecords(data.Records, mode, config);
         var items = data.Items.ToDictionary(item => item.Id, StringComparer.Ordinal);
         var resolved = rules.Select(rule => Resolve(items.GetValueOrDefault(rule.ItemId), rule, selected)).ToArray();
         bool union = match == SampleMatchMode.Union;
-        if (mode == RetestMode.All)
+        if (mode == RetestMode.All && data.Temperatures == null)
         {
             var columns = rules.Select(rule => items[rule.ItemId].Values)
                 .Select(column => column.SharesRows(data.Records) ? column : null).ToArray();
@@ -82,7 +82,7 @@ public static partial class SampleFilterService
                 return !union;
             };
         }
-        // Partial retests can carry different items in different records of one physical chip.
+        // Partial retests and cross-temperature steps can carry conditions in different records of one chip.
         var matches = new Dictionary<DatasetService.ChipIdentity, bool[]>();
         foreach (var record in selected)
         {
