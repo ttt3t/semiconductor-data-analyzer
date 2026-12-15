@@ -4,5 +4,6 @@ public enum ScatterOrder
 {
     SerialNumber,
     Site,
-    Wafer
+    Wafer,
+    ValueDescending
 }

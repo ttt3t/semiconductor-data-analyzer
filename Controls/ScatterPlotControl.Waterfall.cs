@@ -17,6 +17,15 @@ public partial class ScatterPlotControl
     private WaterfallRasterSize _waterfallRaster;
     private int _activeWaterfallLayer = -1;
 
+    internal void SetFlatStack(bool flat)
+    {
+        if (_waterfall.Flat == flat) return;
+        _waterfall.Flat = flat;
+        _waterfall.Reset(this);
+        UpdateInteractionHelp();
+        InvalidatePlot();
+    }
+
     private Point ActiveFacePoint(Point screen)
     {
         var p = _waterfallProjection!.Value.Unproject(screen, _activeWaterfallLayer);
@@ -68,7 +77,7 @@ public partial class ScatterPlotControl
         var yValues = ChartAxis.Ticks(minY, maxY, Math.Max(2, (int)(bounds.Height / 43)));
         double yStep = yValues.Count > 1 ? yValues[1] - yValues[0] : maxY - minY;
         var yTicks = yValues.Select(y => (MapY(y) - _top, ChartAxis.Format(y, yStep))).ToArray();
-        PlotWaterfall.Draw(dc, this, size, scene, _overlay, "散点图瀑布", HorizontalAxisTitle,
+        PlotWaterfall.Draw(dc, this, size, scene, _overlay, scene.Flat ? "散点图 · 二维堆叠" : "散点图瀑布", HorizontalAxisTitle,
             PlotOverlay.ValueTitle(_overlay), xTicks, yTicks, (graph, i) =>
             {
                 if (i == _activeWaterfallLayer)
@@ -82,7 +91,8 @@ public partial class ScatterPlotControl
                     Reference(ShowLsl, Lsl, RedPen); Reference(ShowUsl, Usl, RedPen); Reference(ShowMean, Mean, MeanPen);
                     Reference(ShowThreeSigma, Mean - 3 * Sigma, SigmaPen); Reference(ShowThreeSigma, Mean + 3 * Sigma, SigmaPen);
                 }
+                // Points and connections already have separate alpha in the raster.
                 graph.DrawImage(_waterfallImages[_overlay[i]], scene.Face);
-            });
+            }, activeLayer: _activeWaterfallLayer);
     }
 }

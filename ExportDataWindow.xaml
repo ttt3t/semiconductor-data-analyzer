@@ -55,7 +55,7 @@
                         <ListBox x:Name="ReportScatterMode" ItemContainerStyle="{StaticResource SegmentOption}" SelectedIndex="0" Margin="0,6,0,8"
                                 BorderThickness="0" Background="Transparent" SelectionChanged="ReportScatterMode_Changed">
                             <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
-                            <ListBoxItem Content="按 SN"/><ListBoxItem Content="按 Site"/><ListBoxItem Content="按晶圆"/>
+                            <ListBoxItem Content="按 SN"/><ListBoxItem Content="按 Site"/><ListBoxItem Content="按晶圆"/><ListBoxItem Content="值降序"/>
                         </ListBox>
                         <CheckBox x:Name="ReportScatterLimit" Content="散点图按规格显示（Zoom limit）" Margin="0,0,0,8"
                                 ToolTip="不勾选时显示全部范围（Zoom all）；无有效双侧限值时自动显示全部数据。"/>

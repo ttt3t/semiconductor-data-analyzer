@@ -82,7 +82,8 @@ public partial class MainWindow
                 if (!hasData(result)) continue;
                 if (key == active) currentIndex = layers.Count;
                 string unit = key.Item.ShownUnit;
-                string label = key.Item.AnalysisLabel + (key.Site == null ? "" : $" · Site {key.Site}") +
+                string name = key.Item.RetestAxis is { } axis ? $"re{key.Item.StepIndex} · {axis.TestName}" : key.Item.AnalysisLabel;
+                string label = name + (key.Site == null ? "" : $" · Site {key.Site}") +
                     (key.Wafer == null ? "" : $" · Wafer {key.Wafer}") + (string.IsNullOrEmpty(unit) ? "" : $" ({unit})");
                 layers.Add(new PlotOverlay<T>(label, unit, PlotOverlay.ColorAt(i), data(result)));
             }

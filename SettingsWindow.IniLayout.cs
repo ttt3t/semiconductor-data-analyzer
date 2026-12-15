@@ -50,6 +50,7 @@ public partial class SettingsWindow
         ChkCompactTable.IsChecked = preferences.CompactTable;
         ChkShowColumnFilters.IsChecked = preferences.ShowColumnFilters;
         ChkAlternateRows.IsChecked = preferences.AlternateRows;
+        StackStyle.SelectedIndex = preferences.FlatStack ? 1 : 0;
         RunSelection.SelectedIndex = preferences.RunSelection == RunSelectionMode.WaferCoordinates ? 1 : 0;
         DefaultStdfMode.SelectedIndex = preferences.DefaultStdfMode == StdfImportMode.Advantest93K ? 1 : 0;
     }
@@ -59,10 +60,11 @@ public partial class SettingsWindow
         CompactTable = ChkCompactTable.IsChecked == true,
         ShowColumnFilters = ChkShowColumnFilters.IsChecked == true,
         AlternateRows = ChkAlternateRows.IsChecked == true,
+        FlatStack = StackStyle.SelectedIndex == 1,
         RunSelection = RunSelection.SelectedIndex == 1 ? RunSelectionMode.WaferCoordinates : RunSelectionMode.SerialNumber,
         DefaultStdfMode = DefaultStdfMode.SelectedIndex == 1 ? StdfImportMode.Advantest93K : StdfImportMode.Standard
     };
 
-    private static (bool Compact, bool Filters, bool Alternating, RunSelectionMode Run, StdfImportMode Stdf) PreferenceValues(UiPreferences value) =>
-        (value.CompactTable, value.ShowColumnFilters, value.AlternateRows, value.RunSelection, value.DefaultStdfMode);
+    private static (bool Compact, bool Filters, bool Alternating, bool FlatStack, RunSelectionMode Run, StdfImportMode Stdf) PreferenceValues(UiPreferences value) =>
+        (value.CompactTable, value.ShowColumnFilters, value.AlternateRows, value.FlatStack, value.RunSelection, value.DefaultStdfMode);
 }

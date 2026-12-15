@@ -9,12 +9,14 @@ internal sealed class WaterfallCamera
     private const double DefaultYaw = 34, DefaultPitch = 27;
     private double _yaw = DefaultYaw, _pitch = DefaultPitch;
     private Point? _pointer;
+    internal bool Flat { get; set; }
+    internal bool AlignChips { get; set; }
 
     internal void Attach(FrameworkElement owner, Func<bool> isEnabled)
     {
         owner.PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (!isEnabled()) return;
+            if (Flat || !isEnabled()) return;
             e.Handled = true;
             if (e.ClickCount >= 2) Reset(owner);
             else if (owner.CaptureMouse())
@@ -52,7 +54,7 @@ internal sealed class WaterfallCamera
     internal void Reset(FrameworkElement owner)
     {
         if (_pointer.HasValue) owner.ReleaseMouseCapture();
-        (_yaw, _pitch) = (DefaultYaw, DefaultPitch);
+        (_yaw, _pitch) = (AlignChips ? 0 : DefaultYaw, DefaultPitch);
         owner.ClearValue(RenderOptions.BitmapScalingModeProperty);
         owner.InvalidateVisual();
     }
@@ -65,6 +67,9 @@ internal sealed class WaterfallCamera
 
     internal WaterfallProjection Project(Rect bounds, Size face, int count)
     {
+        if (Flat)
+            return new(new Rect(new Point(), face), new Matrix(bounds.Width / face.Width, 0, 0,
+                bounds.Height / face.Height, bounds.Left, bounds.Top), default, Flat: true);
         double yaw = _yaw * Math.PI / 180, pitch = _pitch * Math.PI / 180;
         double depth = count <= 1 ? 0 : Math.Min(62 + (count - 1) * 38, Math.Min(bounds.Width * .47, Math.Max(100, bounds.Height * .78)));
         var x = new Vector(face.Width * Math.Cos(yaw), face.Height * Math.Sin(yaw) * Math.Sin(pitch) * .82);
@@ -81,7 +86,7 @@ internal sealed class WaterfallCamera
     }
 }
 
-internal readonly record struct WaterfallProjection(Rect Face, Matrix Front, Vector Step)
+internal readonly record struct WaterfallProjection(Rect Face, Matrix Front, Vector Step, bool Flat = false)
 {
     internal Matrix Layer(int index)
     {
@@ -118,10 +123,10 @@ internal static class PlotWaterfall
     internal static void Draw<T>(DrawingContext dc, FrameworkElement owner, Size size, WaterfallProjection scene,
         IReadOnlyList<PlotOverlay<T>> layers, string heading, string xTitle, string yTitle,
         (double Offset, string Label)[] xTicks, (double Offset, string Label)[] yTicks,
-        Action<DrawingContext, int> drawLayer, bool cumulative = false)
+        Action<DrawingContext, int> drawLayer, bool cumulative = false, int activeLayer = -1)
     {
         var face = scene.Face;
-        int back = layers.Count - 1;
+        int back = scene.Flat ? 0 : layers.Count - 1;
         Point At(double x, double y, int layer = 0) => scene.Project(new Point(x, y), layer);
         Point left = At(0, face.Height), right = At(face.Width, face.Height);
         Point backLeft = At(0, face.Height, back), backRight = At(face.Width, face.Height, back);
@@ -167,19 +172,23 @@ internal static class PlotWaterfall
 
         var clip = new RectangleGeometry(face);
         clip.Freeze();
-        for (int i = back; i >= 0; i--)
+        // On one plane the active measurement must not disappear under earlier layers.
+        for (int index = layers.Count - 1; index >= 0; index--)
         {
+            int i = scene.Flat && index <= activeLayer ? (index == 0 ? activeLayer : index - 1) : index;
             dc.PushTransform(new MatrixTransform(scene.Layer(i)));
             dc.PushClip(clip);
             drawLayer(dc, i);
             dc.Pop();
             dc.Pop();
+            if (scene.Flat) continue;
             var color = layers[i].Color;
             var ink = MakePen(Color.FromArgb(160, color.R, color.G, color.B), i == 0 ? 1.5 : 1);
             dc.DrawLine(ink, At(0, face.Height, i), At(face.Width, face.Height, i));
         }
 
         dc.DrawLine(Edge, At(0, 0), left);
+        if (scene.Flat) dc.DrawLine(Edge, left, right);
         if (back > 0) dc.DrawLine(Edge, right, backRight);
         var xLabelsRight = double.NegativeInfinity;
         foreach (var tick in xTicks)

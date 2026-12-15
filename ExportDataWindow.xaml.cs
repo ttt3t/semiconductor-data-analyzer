@@ -61,7 +61,7 @@ public partial class ExportDataWindow : Window
             OptionsScroll.Width = 430; OptionsScroll.Margin = new Thickness(14, 0, 0, 0);
             ReportSettings.Visibility = Visibility.Visible;
             ReportHistogramMode.SelectedIndex = Math.Clamp(histogramMode, 0, 2);
-            ReportScatterMode.SelectedIndex = Math.Clamp((int)scatterOrder, 0, 2);
+            ReportScatterMode.SelectedIndex = (int)scatterOrder;
             ReportScatterLimit.IsChecked = scatterUseLimitRange;
             ReportCombineSites.IsChecked = combineSites;
             ReportCombineWafers.IsChecked = combineWafers;
@@ -79,7 +79,7 @@ public partial class ExportDataWindow : Window
     }
     private void ReportScatterMode_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (ReportScatterMode?.SelectedIndex is >= 0 and <= 2)
+        if (ReportScatterMode?.SelectedIndex >= 0)
             ScatterModeChanged?.Invoke((ScatterOrder)ReportScatterMode.SelectedIndex);
     }
     private void SelectAll_Click(object sender, RoutedEventArgs e) { foreach (var w in _wafers) w.IsSelected = true; TxtError.Text = ""; }

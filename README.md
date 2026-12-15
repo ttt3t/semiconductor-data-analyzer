@@ -1,6 +1,6 @@
 # Semiconductor Data Analyzer
 
-**CSV Analyzer V2.1.11 · GYF**
+**CSV Analyzer V2.1.12 · GYF**
 
 A Windows desktop application for semiconductor CSV / STDF test-data analysis, built with .NET 8 and WPF.
 
@@ -28,6 +28,11 @@ A Windows desktop application for semiconductor CSV / STDF test-data analysis, b
 - 良率明细“打开所在位置”按目录去重，每次最多请求 5 个窗口，超出部分在状态栏提示；文件存在性检查在后台进行，可取消。
 
 只启动独立分析器可使用 `SemiconductorCsvAnalyzer.exe --analyzer`。详细口径见 [使用手册](Docs/UserGuide.md)。
+
+## V2.1.12 更新
+
+- 分析器在「仅复测」右侧新增「复测对比」。同一测项依次列出 `-re0`、`-re1`、`-re2` 等轮次。只比较复测过的芯片，首测与各次复测共用芯片横坐标，缺测保留空位。
+- 散点图新增「值降序」。复测对比以首测值排序，堆叠时使用第一层对应测项的首测顺序。设置 → 统计与界面 → 图表堆叠，可选择二维同轴叠加或三维旋转瀑布图。
 
 ## V2.1.11 更新
 
@@ -268,7 +273,7 @@ Fail 芯片 XLSX 拆为“Fail 芯片”和“复测良品芯片”两个工作�
 
 ## 下载运行
 
-从 [V2.1.11 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.11) 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。解压后，`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 与桌面 EXE、CLI EXE 及两个快捷方式放在同一目录。自带运行时版的桌面和 CLI 解压即可使用。依赖框架版的桌面需 .NET 8 Desktop Runtime x64，其中也包含 CLI 所需的 .NET 8 Runtime。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 [V2.1.12 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.12) 下载 Windows x64 ZIP 并解压整个文件夹。双击「数据分析」打开独立分析器，双击「数据管理」打开产品和良率管理。解压后，`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 与桌面 EXE、CLI EXE 及两个快捷方式放在同一目录。自带运行时版的桌面和 CLI 解压即可使用。依赖框架版的桌面需 .NET 8 Desktop Runtime x64，其中也包含 CLI 所需的 .NET 8 Runtime。CSV 导入前请在“设置”加载或调整布局配置，STDF 可直接打开。 [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 ## 开发与运行
 

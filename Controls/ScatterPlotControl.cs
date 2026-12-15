@@ -145,8 +145,13 @@ public partial class ScatterPlotControl : CachedPlotControl
     private const string InteractionHelp = "滚轮缩放 · 左键平移 · 右键拖动框选 · 双击左键重置";
     private double Dpi => VisualTreeHelper.GetDpi(this).PixelsPerDip;
     public string Unit { get; private set; } = "";
-    public string HorizontalAxisTitle => HasOverlay ? "样本序号" : _series.Order switch
-        { ScatterOrder.Site => "Site", ScatterOrder.Wafer => "Wafer", _ => "样本序号" };
+    public string HorizontalAxisTitle => _series.Order switch
+    {
+        ScatterOrder.ValueDescending => _series.IsRetest ? "芯片序号（按 re0 值降序）" : "样本序号（值降序）",
+        ScatterOrder.Site => _series.IsRetest ? "首测 Site" : "Site",
+        ScatterOrder.Wafer => "Wafer",
+        _ => _series.IsRetest ? "芯片序号（首测 SN）" : "样本序号"
+    };
 
     private static T Freeze<T>(T f) where T : Freezable
     {
@@ -298,6 +303,12 @@ public partial class ScatterPlotControl : CachedPlotControl
         {
             _overlay = layers;
             _waterfallProjection = null;
+            bool align = layers.Length > 0 && layers[0].Data.IsRetest;
+            if (align != _waterfall.AlignChips)
+            {
+                _waterfall.AlignChips = align;
+                _waterfall.Reset(this);
+            }
             if (!HasOverlay)
             {
                 _waterfallImages.Clear();
@@ -626,8 +637,8 @@ public partial class ScatterPlotControl : CachedPlotControl
     }
 
     private void UpdateInteractionHelp() => AutomationProperties.SetHelpText(this,
-        HasOverlay ? PlotWaterfall.Controls + " · 右键框选当前测项" : "横轴：" + HorizontalAxisTitle +
-        (_series.Order == ScatterOrder.SerialNumber ? "（从 1 开始）；" : "分组，组内按 SN 排序；") +
+        HasOverlay ? (_waterfall.Flat ? "二维同轴堆叠 · 滚轮缩放" : PlotWaterfall.Controls) + " · 右键框选当前测项" : "横轴：" + HorizontalAxisTitle +
+        (_series.Order is ScatterOrder.Site or ScatterOrder.Wafer ? "分组，组内按 SN 排序；" : "（从 1 开始）；") +
         "纵轴：测量值。绘制视野内全部有效测量点，不抽样、不聚合。" + InteractionHelp);
 
     protected override void DrawPlot(DrawingContext dc)
@@ -659,7 +670,7 @@ public partial class ScatterPlotControl : CachedPlotControl
         GetVisibleRange(out double visMinX, out double visMaxX, out double visMinY, out double visMaxY);
 
         var yTicks = ChartAxis.Ticks(visMinY, visMaxY, Math.Max(3, (int)(_plotH / 32)));
-        bool grouped = _series.Order != ScatterOrder.SerialNumber;
+        bool grouped = _series.Order is ScatterOrder.Site or ScatterOrder.Wafer;
         var xTicks = grouped ? Array.Empty<double>() :
             ChartAxis.Ticks(visMinX, visMaxX, Math.Max(1, (int)(_plotW / 85)), integers: true);
         double yStep = yTicks.Count > 1 ? yTicks[1] - yTicks[0] : visMaxY - visMinY;

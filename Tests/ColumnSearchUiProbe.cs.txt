@@ -355,7 +355,7 @@ static class Probe
             summaries.All(s => s.DisplayName == "VDD") && summaries.Select(s => s.Count).SequenceEqual(new[] { 3, 2, 3 }) &&
             summaries.Select(s => s.Data.HighLimit).SequenceEqual(new double?[] { 25, 125, -40 }),
             "merged view keeps distinct step labels, counts and limits for the same test");
-        Check(!((Control)analyzer.FindName("LstRetestMode")).IsEnabled &&
+        Check(!((Control)analyzer.FindName("LstRetestMode")).IsEnabled && !((Control)analyzer.FindName("BtnRetestCompare")).IsEnabled &&
             summaries.Select(s => s.RunValue).SequenceEqual(new double?[] { 1.000000000123, 51, -31 }),
             "good retest wins within its step, full precision and reordered sites align by chip");
         Call(analyzer, "SelectRun", 2);
@@ -411,6 +411,119 @@ static class Probe
         Wait(analyzer.OpenManagedFilesAsync(new[] { new CsvImportSource(product.Files[0].FilePath) }, config, RetestMode.All));
         Check(Column(table, "StepTemperature").Visibility == Visibility.Collapsed && table.Items.Count > 0 &&
             ((Button)analyzer.FindName("ImportDataButton")).IsEnabled, "leaving comparison restores plain-file controls and removes the hidden filter");
+    }
+
+    static void CheckRetestComparison(string folder, AnalyzerConfig config, bool flat)
+    {
+        string path = Path.Combine(folder, "rounds.csv");
+        File.WriteAllText(path, "SN,X,Y,Site,Wafer,A,B\nLSL,,,,,0,0\nUSL,,,,,300,300\nUnit,,,,,V,V\nTest Num,,,,,1,2\n" +
+            "1,9,0,1,W1,999,999\n20,1,0,2,W1,10.000000000123,40\n4,2,0,1,W1,31,20\n11,1,0,1,W2,20,30\n12,3,0,3,W2,bad,10\n" +
+            "30,3,0,1,W2,55,5\n31,1,0,3,W2,200,6\n32,2,0,2,W1,3,7\n33,1,0,1,W1,100,8\n34,1,0,1,W2,201,\n");
+        var preferences = new UiPreferencesService(Path.Combine(folder, "rounds-ui.json"));
+        var settings = new SettingsWindow(config, _ => Task.CompletedTask, uiPreferences: preferences);
+        var style = (ComboBox)settings.FindName("StackStyle");
+        style.SelectedIndex = flat ? 1 : 0;
+        var save = (Task<bool>)Call(settings, "SaveChangesAsync")!;
+        Wait(save);
+        Check(save.Result, "saving the chart preference succeeds");
+        settings.Close();
+        var saved = new UiPreferencesService(Path.Combine(folder, "rounds-ui.json"));
+        Check(saved.Value.FlatStack == flat, "settings persist the chart stack style " + flat);
+        var main = new MainWindow(new LayoutSettings(Path.Combine(folder, "rounds-layout.json")),
+            new RecentFilesService(Path.Combine(folder, "rounds-recent.json")), saved);
+        main.Show();
+        var cfg = ConfigLoader.Parse(ConfigLoader.Serialize(config));
+        cfg.PreferGoodRetest = flat;
+        Wait(main.OpenManagedFilesAsync(new[] { new CsvImportSource(path) }, cfg, RetestMode.Last));
+        var compare = (ToggleButton)main.FindName("BtnRetestCompare");
+        var table = (DataGrid)main.FindName("DgTestItems");
+        var scatter = (ScatterPlotControl)main.FindName("ScatterPlot");
+        var hist = (HistogramControl)main.FindName("Histogram");
+        var sort = (ListBox)main.FindName("ScatterSortMode");
+        void ToggleCompare()
+        {
+            compare.IsChecked = compare.IsChecked != true;
+            compare.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while ((bool)Field(main, "_isBusy")! && watch.Elapsed.TotalSeconds < 8) { Pump(); Thread.Sleep(5); }
+            main.UpdateLayout(); Pump();
+        }
+        void Select(int row)
+        {
+            table.SelectedIndex = row;
+            Wait((Task)Call(main, "UpdateDetailAsync")!);
+            main.UpdateLayout(); Pump();
+        }
+        ScatterSeries Series() => (ScatterSeries)Field(scatter, "_series")!;
+        sort.SelectedIndex = 3; Select(0);
+        Check(compare.IsEnabled && Series().Order == ScatterOrder.ValueDescending &&
+            Series().Points.Select(p => p.Value).SequenceEqual(new[] {999d, 201, 100, 55, 3}),
+            "ordinary plot sorts valid numeric values descending");
+        ToggleCompare();
+        var summaries = table.Items.Cast<TestItemSummary>().ToArray();
+        Check(summaries.Select(s => s.DisplayName).SequenceEqual(new[] {"A-re0","A-re1","A-re2","B-re0","B-re1","B-re2"}) &&
+            summaries.Select(s => s.Count).SequenceEqual(new[] {3,4,1,4,4,0}) &&
+            summaries[0].Data.Errors.Count == 1 && (int)Field(main,"_deviceCount")! == 4,
+            "only retested chips enter re0, errors and missing measurements stay in their own round");
+        Check(summaries.Take(3).Select(s => s.RunValue).SequenceEqual(new double?[] {10.000000000123,100,null}),
+            "first Run skips singleton and keeps original precision");
+        Call(main, "SelectRun", 2);
+        Check(summaries.Take(3).Select(s => s.RunValue).SequenceEqual(new double?[] {20,200,201}),
+            "Run follows a chip across changed sites and reversed retest order, separately per wafer");
+        Select(0);
+        Check(Series().SampleCount == 4 && Series().Points.Select(p => p.Value).SequenceEqual(new[] {31d,20,10.000000000123}),
+            "re0 is the descending baseline, missing readings retain an empty position");
+        ((CheckBox)main.FindName("ChkHistogramStack")).IsChecked = true;
+        ((CheckBox)main.FindName("ChkScatterStack")).IsChecked = true;
+        Select(1); Select(2);
+        Check(Series().SampleCount == 4 && Series().Points.Single().Index == 2 && Series().Points.Single().Value == 201,
+            "sparse re2 stays at the second physical chip, without compacting the x axis");
+        var selection = Call(main, "CaptureExportSelection")!;
+        var exported = (CsvParseResult)selection.GetType().GetProperty("Source")!.GetValue(selection)!;
+        Check(exported.Records.Single().SerialNumber == "34" && exported.Items[0].DisplayName == "A-re2" &&
+            exported.Items[0].Values.Single().Value == 201, "export scope follows selected re2 and has no other acquisitions");
+        var layers = ((Array)Field(scatter, "_overlay")!).Cast<object>().Select(x =>
+            (ScatterSeries)x.GetType().GetProperty("Data")!.GetValue(x)!).ToArray();
+        Check(layers.Length == 3 && layers.All(l => l.SampleCount == 4) &&
+            Enumerable.Range(0,4).Select(i => ((ScatterPoint)Call(layers[1],"RasterPoint",i)!).Value)
+                .SequenceEqual(new[] {3d,200,100,55}) && ((ScatterPoint)Call(layers[2],"RasterPoint",0)!).Index == 2,
+            "stack raster retains shared descending order and gaps even if re1 values cross");
+        foreach (var plot in new FrameworkElement[] { scatter, hist })
+        {
+            var projection = Field(plot, "_waterfallProjection")!;
+            Check((bool)projection.GetType().GetProperty("Flat")!.GetValue(projection)! == flat,
+                plot.GetType().Name + " renders configured projection");
+            var offset = (Vector)projection.GetType().GetProperty("Step")!.GetValue(projection)!;
+            Check((flat ? offset.Length == 0 : offset.Length > 0) && (plot != scatter || offset.X == 0),
+                "2D shares axes, 3D retest scatter starts with aligned X positions");
+        }
+        var content = (FrameworkElement)main.Content;
+        using (var png = ChartImage.Png(ChartImage.Capture(content, ChartImage.SizeOf(content))))
+            File.WriteAllBytes(Path.Combine(folder, flat ? "retest-2d.png" : "retest-3d.png"), png.ToArray());
+        Select(3);
+        Check(Series().Points.Select(p => p.Value).SequenceEqual(new[] {20d,30,40,10}),
+            "stacking an additional item keeps the original re0 ranking");
+        ((CheckBox)main.FindName("ChkScatterStack")).IsChecked = false;
+        ((CheckBox)main.FindName("ChkHistogramStack")).IsChecked = false;
+        Select(3);
+        Check(Series().Points.Select(p => p.Value).SequenceEqual(new[] {40d,30,20,10}),
+            "leaving the stack restores that test's descending baseline");
+        foreach (int order in new[] { 0, 1, 2 })
+        {
+            sort.SelectedIndex = order;
+            Select(1); int x = Series().Points.Single(p => p.Value == 200).Index;
+            Select(2);
+            Check(Series().SampleCount == 4 && Series().Points.Single().Index == x,
+                "SN, first site and wafer alignment, sort " + order);
+        }
+        ToggleCompare();
+        Check(table.Items.Count == 2 && ((ListBox)main.FindName("LstRetestMode")).SelectedIndex == 2 &&
+            ((CsvParseResult)Field(main, "_data")!).Records.Count == 10, "leaving comparison restores original retest mode and source");
+        Wait(main.OpenManagedFilesAsync(new[] { new CsvImportSource(Path.Combine(folder,"search.csv")) }, config, RetestMode.All));
+        ToggleCompare();
+        Check(table.Items.Count == 0 && ((TextBlock)main.FindName("EmptyTableTitle")).Text.Contains("没有复测芯片"),
+            "no singleton appears when a file has no retests");
+        main.Close();
     }
 
     [STAThread] static int Main(string[] args)
@@ -490,14 +603,16 @@ static class Probe
             Check(grid.Items.Count == 0 && Equals(Box(grid, "TestNumber").BorderBrush, Brushes.Firebrick), "invalid active rule has a visible validation border without an exception");
             Enable(grid, "TestNumber", false); Refresh(main);
             Check(grid.Items.Count == 5 && failures.Count == 0, "disabling an invalid query restores rows without dispatcher errors");
-            CheckFilteredExports(main, grid, config, folder);
+            CheckFilteredExports(main, grid, ConfigLoader.Parse(ConfigLoader.Serialize(config)), folder);
             Check(failures.Count == 0, "filtered report and data export raise no dispatcher exceptions");
             main.Close();
+            CheckRetestComparison(folder, config, flat: false);
             CheckTemperatureExport(folder);
             CheckTemperatureExport(folder, merge: true);
             File.WriteAllText(Path.Combine(folder, "storage.json"), "{\"Enabled\":true,\"BudgetMiB\":256,\"Folder\":\"\"}");
+            CheckRetestComparison(folder, config, flat: true);
             CheckTemperatureExport(folder, merge: true);
-            Check(failures.Count == 0, "cross-temperature UI and analyzer raise no dispatcher errors");
+            Check(failures.Count == 0, "cross-temperature UI and retest comparison raise no dispatcher errors");
             app.Shutdown(); Console.WriteLine($"ALL {checks} COLUMN SEARCH UI CHECKS PASSED"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

@@ -5,10 +5,13 @@ namespace SemiconductorCsvAnalyzer.Services;
 public static partial class DatasetService
 {
     /// <summary>Share numeric storage and one row mapping across all selected columns.</summary>
-    internal static CsvParseResult CreateView(CsvParseResult source, List<CsvRecord> records, IReadOnlySet<string>? testIds = null)
+    internal static CsvParseResult CreateView(CsvParseResult source, List<CsvRecord> records, IReadOnlySet<string>? testIds = null,
+        int[]? sourceRows = null)
     {
         var items = new List<TestItemData>(testIds?.Count ?? source.Items.Count);
-        if (source.Records.All(r => r.GeneratedId != Guid.Empty) && records.All(r => r.GeneratedId != Guid.Empty))
+        if (sourceRows != null)
+            BindColumns(sourceRows, null, new Dictionary<CsvRecord, int>(), r => r);
+        else if (source.Records.All(r => r.GeneratedId != Guid.Empty) && records.All(r => r.GeneratedId != Guid.Empty))
             MapRows(r => r.GeneratedId);
         else
             MapRows(r => r.Id);
@@ -30,6 +33,12 @@ public static partial class DatasetService
                 if (!ReferenceEquals(records[row].Measurements, source.Records[rows[row]].Measurements))
                     (changedRows ??= new()).Add(row);
             }
+            BindColumns(rows, changedRows, index, id);
+        }
+
+        void BindColumns<TKey>(int[] rows, List<int>? changedRows, Dictionary<TKey, int> index, Func<CsvRecord, TKey> id)
+            where TKey : notnull
+        {
             // Once the forward mapping is complete, errors only need the reverse lookup.
             if (source.Items.Any(item => item.Errors.Count != 0))
             {

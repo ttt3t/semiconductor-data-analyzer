@@ -160,6 +160,7 @@ public partial class MainWindow : Window
             _datasetLease?.Dispose(); _datasetLease = null;
             _runIndex = -1;
             _runLookup = new([], 0);
+            _comparisonLookup = null;
             DgTestItems.ScrollActivityChanged -= OnListScrollActivityChanged;
             settings.SaveFailed -= OnLayoutSaveFailed;
         };
@@ -192,6 +193,11 @@ public partial class MainWindow : Window
         DgTestItems.AlternatingRowBackground = preferences.AlternateRows
             ? (Brush)new BrushConverter().ConvertFromString("#F7F9FC")! : Brushes.Transparent;
         SetColumnSearchVisibility(preferences.ShowColumnFilters);
+        Histogram.SetFlatStack(preferences.FlatStack);
+        ScatterPlot.SetFlatStack(preferences.FlatStack);
+        ChkHistogramStack.ToolTip = ChkScatterStack.ToolTip = preferences.FlatStack
+            ? "依次选择测项，在同一坐标轴上用半透明颜色叠加。可在设置中切换三维堆叠。"
+            : "依次选择测项，左键拖动旋转三维瀑布图。可在设置中切换二维堆叠。";
         ApplyRunSelectionMode(preferences.RunSelection);
     }
 
@@ -393,7 +399,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.11 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.12 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -413,11 +419,10 @@ public partial class MainWindow : Window
     private void UpdateRetestControls()
     {
         bool comparison = _data.Temperatures != null;
-        if (comparison || _config.PreferGoodRetest)
-        {
-            _retestMode = comparison ? RetestMode.All : RetestMode.Last;
-            LstRetestMode.SelectedIndex = (int)_retestMode;
-        }
+        if (comparison || _config.PreferGoodRetest) _retestMode = comparison ? RetestMode.All : RetestMode.Last;
+        BtnRetestCompare.IsEnabled = !comparison && _data.Records.Count > 0;
+        BtnRetestCompare.IsChecked = Retests != null;
+        LstRetestMode.SelectedIndex = Retests != null ? -1 : (int)_retestMode;
         LstRetestMode.IsEnabled = !comparison && !_config.PreferGoodRetest;
         LstRetestMode.ToolTip = comparison ? "跨温合并已按管理规则逐步选定记录，各步骤互不覆盖。" :
             _config.PreferGoodRetest ? "良品优先已启用；在设置中取消后可选择首测或全部记录作对照。" : "默认按最新复测；可选择其他口径作对照。";
@@ -596,8 +601,8 @@ public partial class MainWindow : Window
         { MessageBox.Show("没有可导出的数据，请先取消或调整数据筛选。", "导出数据", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         var config = ConfigLoader.Parse(ConfigLoader.Serialize(_config));
         using var lease = new DatasetLease(_runLookup.Stores);
-        var options = new ExportDataWindow(availableWafers, config.OutlierSigma, retestMode: _retestMode);
-        if (ActiveData.Temperatures != null) options.Title += " · " + CurrentStepLabel.Text;
+        var options = new ExportDataWindow(availableWafers, config.OutlierSigma, retestMode: ActiveStepMode);
+        if (ActiveData.Temperatures != null || Retests != null) options.Title += " · " + CurrentStepLabel.Text;
         if (!await IndependentWindow.ShowAsync(options, keepOpenOnAccept: true)) return;
         var wafers = options.SelectedWafers;
         var mode = options.Mode;
@@ -632,7 +637,7 @@ public partial class MainWindow : Window
         var selectedTests = selection.TestScopes?.Select(scope => scope.ItemId).ToHashSet(StringComparer.Ordinal);
         var focused = selection.Source.Items.Where(i => i.Focus.IsFocused && (selectedTests == null || selectedTests.Contains(i.Id))).Select(i => i.Id).ToArray();
         var config = ConfigLoader.Parse(ConfigLoader.Serialize(_config));
-        var dataName = _currentDataName + (ActiveData.Temperatures != null ? " · " + CurrentStepLabel.Text : "") +
+        var dataName = _currentDataName + (ActiveData.Temperatures != null || Retests != null ? " · " + CurrentStepLabel.Text : "") +
             (SampleFilterCount > 0 || selection.TestScopes != null ? "（已应用筛选）" : "");
         var histogramSize = ReportChartSize(Histogram, _histogramImageSize);
         bool histogramShowBinCounts = Histogram.ShowBinCounts;
@@ -643,8 +648,8 @@ public partial class MainWindow : Window
         var options = new ExportDataWindow(availableWafers, config.OutlierSigma, report: true,
             histogramMode: _binMode, combineSites: _combineSites, focusedCount: focused.Length,
             combineWafers: _combineWafers, scatterOrder: _scatterOrder,
-            scatterUseLimitRange: ScatterPlot.UseLimitRange, retestMode: _retestMode);
-        if (ActiveData.Temperatures != null) options.Title += " · " + CurrentStepLabel.Text;
+            scatterUseLimitRange: ScatterPlot.UseLimitRange, retestMode: ActiveStepMode);
+        if (ActiveData.Temperatures != null || Retests != null) options.Title += " · " + CurrentStepLabel.Text;
         if (!await IndependentWindow.ShowAsync(options, keepOpenOnAccept: true)) return;
         var file = new SaveFileDialog { Filter = "Excel 报告 (*.xlsx)|*.xlsx", DefaultExt = ".xlsx", AddExtension = true,
             FileName = "测试分析报告.xlsx", Title = "导出 XLSX 报告" };
@@ -690,13 +695,25 @@ public partial class MainWindow : Window
     {
         if (!IsInitialized || _isBusy || LstRetestMode.SelectedIndex < 0) return;
         var mode = (RetestMode)LstRetestMode.SelectedIndex;
-        if (mode == _retestMode) return;
+        if (mode == _retestMode && Retests == null) return;
+        BtnRetestCompare.IsChecked = false;
+        await ChangeRetestModeAsync(mode);
+    }
+
+    private async void RetestCompare_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_isBusy) await ChangeRetestModeAsync(_retestMode);
+    }
+
+    private async Task ChangeRetestModeAsync(RetestMode mode)
+    {
         var previous = _retestMode;
         _retestMode = mode;
         try { await RunBusyAsync(RefreshTestItemList); }
         catch (Exception ex)
         {
-            _retestMode = previous; LstRetestMode.SelectedIndex = (int)previous;
+            _retestMode = previous;
+            UpdateRetestControls();
             if (ex is not OperationCanceledException) MessageBox.Show(ex.Message, "重算失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -714,9 +731,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private sealed record PreparedAnalysis(CsvParseResult Data, List<string> Sites, IReadOnlyList<TestItemSummary> Summaries,
+    private sealed record PreparedAnalysis(List<TestItemData> Items, List<string> Sites, IReadOnlyList<TestItemSummary> Summaries,
         CsvParseResult Source, CsvParseResult Scope, IReadOnlyList<SampleRange> Ranges, SampleMatchMode Match, IReadOnlyList<string> SBins,
-        IReadOnlyList<SampleLocation> Locations, RunLookup? NewRunLookup, HashSet<CsvRecord>? IncludedRecords, int RunRow);
+        IReadOnlyList<SampleLocation> Locations, RunLookup? NewRunLookup, RunLookup? ComparisonLookup, HashSet<CsvRecord>? IncludedRecords, int RunRow);
 
     private Task<PreparedAnalysis> PrepareAnalysisAsync(CsvParseResult data, AnalyzerConfig config)
     {
@@ -730,6 +747,8 @@ public partial class MainWindow : Window
         bool combine = _combineSites;
         bool combineWafers = _combineWafers;
         bool sameSource = ReferenceEquals(data, currentSource);
+        bool compare = sameSource && data.Temperatures == null && BtnRetestCompare.IsChecked == true;
+        var currentComparison = _comparisonLookup;
         var ranges = sameSource ? _sampleRanges.ToArray() : Array.Empty<SampleRange>();
         var match = sameSource ? _sampleMatch : SampleMatchMode.Intersection;
         var sBins = sameSource ? _sampleSBins : Array.Empty<string>();
@@ -743,37 +762,53 @@ public partial class MainWindow : Window
             AnalysisOperation.CheckCancellation();
             using (ImportProgress.Stage(0, .1, "匹配芯片身份"))
                 if (data.Temperatures == null) data = RetestIdentityService.Prepare(data, config);
-            CsvParseResult scope, analysis;
+            CsvParseResult scope;
             using (ImportProgress.Stage(.1, .3, "筛选数据"))
                 scope = ReferenceEquals(data, scopeSource) && cachedScope != null ? cachedScope :
                     SampleFilterService.Apply(data, ranges, mode, match, config, sBins, locations);
+            HashSet<CsvRecord>? included = null;
+            if (!ReferenceEquals(scope, data))
+            {
+                included = new(scope.Records.Count);
+                foreach (var record in scope.Records)
+                {
+                    AnalysisOperation.CheckCancellation();
+                    included.Add(record);
+                }
+            }
+            List<TestItemData> items;
+            RunLookup? comparisonLookup = null;
             using (ImportProgress.Stage(.3, .65, "整理复测记录"))
-                analysis = DatasetService.SelectRetests(scope, mode, config);
+            {
+                if (compare)
+                {
+                    if (ReferenceEquals(scope, cachedScope)) comparisonLookup = currentComparison;
+                    if (comparisonLookup == null)
+                    {
+                        var retests = RetestComparison.Build(data, included);
+                        comparisonLookup = RunLookup.Build(retests.Runs, retests);
+                    }
+                    items = comparisonLookup.Comparison!.Items;
+                }
+                else items = DatasetService.SelectRetests(scope, mode, config).Items;
+            }
             List<string> sites;
             IReadOnlyList<TestItemSummary> summaries;
             using (ImportProgress.Stage(.65, .95, "生成测试项统计"))
             {
                 sites = SummaryService.CollectSites(scope.Items, scope.Records);
-                summaries = SummaryService.Build(analysis.Items, sites, scope.Wafers, combine, combineWafers, config);
+                summaries = SummaryService.Build(items, sites, scope.Wafers, combine, combineWafers, config);
                 ImportProgress.Report(1, true);
             }
             using (ImportProgress.Stage(.95, 1, "准备 Run 索引"))
             {
                 var lookup = ReferenceEquals(currentSource, data) ? null : RunLookup.Build(data);
-                HashSet<CsvRecord>? included = null;
-                if (ranges.Length > 0 || sBins.Count > 0 || locations.Count > 0)
-                {
-                    included = new(scope.Records.Count);
-                    foreach (var record in scope.Records)
-                    {
-                        AnalysisOperation.CheckCancellation();
-                        included.Add(record);
-                    }
-                }
                 AnalysisOperation.CheckCancellation();
-                int row = lookup == null ? currentRun : FirstRun(data, lookup, runMode);
-                SetRunValues(summaries, data, lookup ?? currentLookup, row, included, AnalysisOperation.Token);
-                return new PreparedAnalysis(analysis, sites, summaries, data, scope, ranges, match, sBins, locations, lookup, included, row);
+                var runs = comparisonLookup?.Comparison?.Runs ?? data;
+                var navigation = comparisonLookup ?? lookup ?? currentLookup;
+                int row = lookup == null && currentComparison == comparisonLookup ? currentRun : FirstRun(runs, navigation, runMode);
+                SetRunValues(summaries, runs, navigation, row, included, AnalysisOperation.Token);
+                return new PreparedAnalysis(items, sites, summaries, data, scope, ranges, match, sBins, locations, lookup, comparisonLookup, included, row);
             }
         });
     }
@@ -803,8 +838,6 @@ public partial class MainWindow : Window
             ScatterPlot.ClearChipMarks();
         }
         _data = data;
-        UpdateRetestControls();
-        TemperatureScope.Visibility = data.Temperatures == null ? Visibility.Collapsed : Visibility.Visible;
         bool showStep = data.Items.Any(item => item.StepTemperature.Length > 0);
         StepTemperatureColumn.Visibility = showStep ? Visibility.Visible : Visibility.Collapsed;
         if (prepared.NewRunLookup != null)
@@ -822,13 +855,19 @@ public partial class MainWindow : Window
         _sampleLocations = _scopeLocations = prepared.Locations;
         _sampleIncludedRecords = prepared.IncludedRecords;
         TxtSampleFilterAction.Text = SampleFilterCount == 0 ? "数据筛选" : $"数据筛选（{SampleFilterCount}）";
-        _allItems = prepared.Data.Items;
-        _deviceCount = prepared.Scope.DeviceCount;
+        _allItems = prepared.Items;
+        _deviceCount = prepared.ComparisonLookup?.Comparison?.Runs.Records.Count ?? prepared.Scope.DeviceCount;
         _allSites = prepared.Sites;
         _summaries = prepared.Summaries;
-        InitializeRun(prepared.NewRunLookup, prepared.RunRow);
+        InitializeRun(prepared.NewRunLookup, prepared.ComparisonLookup, prepared.RunRow);
+        UpdateRetestControls();
+        TemperatureScope.Visibility = data.Temperatures == null && Retests == null ? Visibility.Collapsed : Visibility.Visible;
+        ComparisonTitle.Text = Retests != null ? "复测对比" : "跨温合并";
+        ComparisonHint.Text = Retests != null
+            ? "re0 为复测芯片的首测，re1 起为各轮复测。Run 和散点按芯片对齐，缺测留空。晶圆图、统计和导出跟随所选轮次"
+            : "Run 按芯片对齐，未测显示「-」。晶圆图、BIN 统计、晶圆表、预测和导出跟随所选行的步骤";
         ApplySearchFilter(keepName, keepSite, keepWafer);
-        CurrentStepLabel.Text = _currentItem?.StepTemperature ?? ActiveStepData.Items.FirstOrDefault()?.StepTemperature ?? "";
+        CurrentStepLabel.Text = ActiveStepLabel;
         UpdateBottomInfo();
         ScheduleDetail();
     }
@@ -960,8 +999,10 @@ public partial class MainWindow : Window
         EmptyTable.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool loaded = _data.Records.Count > 0 || _data.Items.Count > 0;
         EmptyOpenButton.Visibility = loaded ? Visibility.Collapsed : Visibility.Visible;
-        EmptyTableTitle.Text = !loaded ? "打开测试数据" : filterCount > 0 ? "没有符合列筛选的测试项" : "当前范围没有测试项";
-        EmptyTableHint.Text = !loaded ? "支持 CSV、STDF、Excel 和压缩包，可多选文件" : filterCount > 0
+        bool noRetests = Retests is { Parts.Count: 0 };
+        EmptyTableTitle.Text = !loaded ? "打开测试数据" : noRetests ? "当前范围没有复测芯片" : filterCount > 0 ? "没有符合列筛选的测试项" : "当前范围没有测试项";
+        EmptyTableHint.Text = !loaded ? "支持 CSV、STDF、Excel 和压缩包，可多选文件" : noRetests
+            ? "确认芯片身份设置和数据筛选，或再次点击「复测对比」返回原口径" : filterCount > 0
             ? "修改表头条件，或点击上方的“清除列筛选”" : "请检查复测口径、样品筛选和解析设置";
 
         TestItemSummary? match = null;
@@ -970,13 +1011,13 @@ public partial class MainWindow : Window
         {
             foreach (TestItemSummary s in view)
             {
-                if (s.Data.Id == keepId && s.Site == keepSite &&
+                if (s.Data.Id == keepId && s.Site == keepSite && s.Data.StepIndex == (_currentItem?.StepIndex ?? 0) &&
                     (s.IsWaferCombined ? null : s.Wafer) == keepWafer)
                 {
                     match = s;
                     break;
                 }
-                if (s.DisplayName == keepName)
+                if (s.DisplayName == keepName || s.Data.Id == keepId)
                 {
                     int score = (s.Data.Id == keepId ? 4 : 0) + (s.Site == keepSite ? 1 : 0) + ((s.IsWaferCombined ? null : s.Wafer) == keepWafer ? 2 : 0);
                     if (score > matchScore) { match = s; matchScore = score; }
@@ -1044,10 +1085,11 @@ public partial class MainWindow : Window
 
     private void UpdateBottomInfo()
     {
+        if (Retests is { Parts.Count: 0 }) { TxtBottomInfo.Text = "复测对比 | 当前范围没有复测芯片"; return; }
         if (_allItems.Count == 0) return;
         TxtBottomInfo.Text =
             $"测试项 {_allItems.Count} 个 | Site {_allSites.Count} 个 | Wafer {ActiveData.Wafers.Count} 个 | 表格 {_summaries.Count} 行 | 唯一芯片 {_deviceCount} 颗" +
-            (_config.PreferGoodRetest ? " | 良品优先" : "") +
+            (Retests != null ? $" | 复测对比 re0–re{Retests.Parts.Count - 1}" : _config.PreferGoodRetest ? " | 良品优先" : "") +
             (SampleFilterCount > 0 ? $" | 筛选记录 {ActiveData.Records.Count:N0}/{_data.Records.Count:N0}" : "");
     }
 
@@ -1064,7 +1106,7 @@ public partial class MainWindow : Window
                 return;
 
             _currentItem = summary.Data;
-            CurrentStepLabel.Text = summary.StepTemperature;
+            CurrentStepLabel.Text = ActiveStepLabel;
             _currentSite = summary.Site;
             _currentWafer = wafer;
             ResetHistogramRange();
@@ -1073,7 +1115,7 @@ public partial class MainWindow : Window
         else
         {
             _currentItem = null;
-            CurrentStepLabel.Text = ActiveStepData.Items.FirstOrDefault()?.StepTemperature ?? "";
+            CurrentStepLabel.Text = ActiveStepLabel;
             ClearDetail();
         }
     }
@@ -1192,7 +1234,7 @@ public partial class MainWindow : Window
 
     private void ScatterSortMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ScatterSortMode?.SelectedIndex is not (>= 0 and <= 2)) return;
+        if (ScatterSortMode?.SelectedIndex is not (>= 0)) return;
         var order = (ScatterOrder)ScatterSortMode.SelectedIndex;
         if (_scatterOrder == order) return;
         _scatterOrder = order;
@@ -1235,6 +1277,7 @@ public partial class MainWindow : Window
             _currentWafer, _scatterOrder, _data.Wafers, _histogramRangeScale, _histogramCenterOffset)
         {
             IncludeHistogram = _plotView != "Scatter",
+            StackAxis = _scatterOrder == ScatterOrder.ValueDescending ? _scatterSelections.FirstOrDefault().Item?.RetestAxis : null,
             IncludeScatter = _plotView != "Histogram"
         };
         var histogramSelections = request.IncludeHistogram ? _histogramSelections.ToArray() : [];
@@ -1515,7 +1558,7 @@ public partial class MainWindow : Window
     {
         if (_isBusy) return;
         if (_data.Records.Count == 0) { MessageBox.Show("请先打开 CSV / STDF 文件。", "良率预测"); return; }
-        try { IndependentWindow.Show(new YieldSimulationWindow(ActiveStepData, _config, _retestMode)); }
+        try { IndependentWindow.Show(new YieldSimulationWindow(ActiveStepData, _config, ActiveStepMode)); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "良率预测"); }
         finally { _memoryReclaimer.Request(); }
     }

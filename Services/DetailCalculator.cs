@@ -9,6 +9,7 @@ public sealed record DetailRequest(TestItemData Item, string? Site, int BinMode,
 {
     public bool IncludeHistogram { get; init; } = true;
     public bool IncludeScatter { get; init; } = true;
+    internal RetestAxis? StackAxis { get; init; }
 }
 
 public sealed record DetailResult(StatisticsResult Statistics, List<HistogramBin> Bins,
@@ -53,8 +54,8 @@ public static class DetailCalculator
     }
 
     internal static ScatterSeries BuildScatter(DetailRequest request, IReadOnlyList<TestValue> values, CancellationToken token) =>
-        ScatterSeries.BuildSorted(values, request.Item.LowLimit, request.Item.HighLimit, request.ScatterOrder, token,
-            request.WaferOrder, trackChips: true, displayFactor: request.Item.DisplayFactor);
+        ScatterSeries.BuildOrdered(values, request.Item.LowLimit, request.Item.HighLimit, request.ScatterOrder, token,
+            request.WaferOrder, true, request.Item.DisplayFactor, request.StackAxis ?? request.Item.RetestAxis);
 
     internal static DetailResult ScatterOnly(DetailRequest request, PreparedDetail prepared) =>
         new(prepared.Statistics, [], prepared.Statistics.Mean * request.Item.DisplayFactor,
@@ -127,6 +128,7 @@ public sealed class DetailCache
     private (TestItemData Item, string? Site, string? Wafer, double? Lsl, double? Usl, int Count, double Factor)? _key;
     private bool _hasScatter, _hasIntegerLimits;
     private ScatterOrder _order;
+    private RetestAxis? _stackAxis;
     private string[]? _waferOrder;
     private PreparedDetail? _prepared;
     private readonly Dictionary<(int Mode, int Count, bool IncludeOutOfLimit), DetailResult> _modes = new();
@@ -146,17 +148,19 @@ public sealed class DetailCache
             _prepared = prepared;
             _hasScatter = request.IncludeScatter;
             _hasIntegerLimits = request.IncludeHistogram;
+            _stackAxis = request.StackAxis;
             _order = request.ScatterOrder;
             _waferOrder = request.WaferOrder?.ToArray();
             _key = key;
         }
-        else if (request.IncludeScatter && (!_hasScatter || _order != request.ScatterOrder || request.ScatterOrder == ScatterOrder.Wafer &&
+        else if (request.IncludeScatter && (!_hasScatter || _stackAxis != request.StackAxis || _order != request.ScatterOrder || request.ScatterOrder == ScatterOrder.Wafer &&
             !(_waferOrder == null ? request.WaferOrder == null : request.WaferOrder != null && _waferOrder.SequenceEqual(request.WaferOrder))))
         {
             var scatter = DetailCalculator.BuildScatter(request, _prepared.Values, token);
             token.ThrowIfCancellationRequested();
             _prepared = _prepared with { Scatter = scatter };
             _hasScatter = true;
+            _stackAxis = request.StackAxis;
             foreach (var cached in _modes.Keys.ToArray()) _modes[cached] = _modes[cached] with { Scatter = scatter };
             _order = request.ScatterOrder;
             _waferOrder = request.WaferOrder?.ToArray();

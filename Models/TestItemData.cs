@@ -10,6 +10,8 @@ public sealed class TestItemData
     // Management metadata belongs to the open view, never to the reusable file cache.
     internal string StepTemperature { get; set; } = "";
     internal int StepIndex { get; set; }
+    // Shared by all rounds. A missing reading leaves its chip's position empty.
+    internal RetestAxis? RetestAxis { get; set; }
     internal string AnalysisLabel => StepTemperature.Length == 0 ? DisplayName : $"{StepTemperature} · {DisplayName}";
     public string TestNumber { get; set; } = "";
     public string BaseTestNumber => Services.TestNumberLabel.Base(TestNumber);
@@ -36,3 +38,5 @@ public sealed class TestItemData
     public TestValueColumn Values { get; } = new();
     public TestErrorRows Errors { get; } = new();
 }
+
+internal sealed record RetestAxis(IReadOnlyList<CsvRecord> Firsts, TestValueColumn Baseline, string TestName);

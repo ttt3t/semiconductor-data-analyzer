@@ -496,6 +496,10 @@ static class Probe
             new CsvRecord { Id = "unknown1" }, new CsvRecord { Id = "unknown2" }
         };
         var ftSeries = ScatterSeries.Build(ft.Select(r => new TestValue(r, 0)).ToArray(), null, null, trackChips: true);
+        var ftRounds = RetestComparison.Build(new CsvParseResult { Records = ft.ToList() }, null);
+        Check(ftRounds.Parts.Count == 2 && ftRounds.Runs.Records.SequenceEqual(new[] { ft[0], ft[5] }) &&
+            ftRounds.Parts[1].Records.SequenceEqual(new[] { ft[1], ft[6] }),
+            "comparison matches FT by lot and UUID across wafers, CP by original SN, and never joins missing identities");
         marks.AddRectangle(ftSeries, 1, 1, 0, 0);
         Check(marks.CreateMask(ftSeries).SequenceEqual(new[] { true, false, false, false, false, false, false, false, false }),
             "same FT UUID in another test record does not inherit a mark");
@@ -509,6 +513,14 @@ static class Probe
         Check(marks.CreateMask(ftSeries)[7] && !marks.CreateMask(ftSeries)[8], "missing CP identity does not merge unrelated records");
         // Exercise the optimized column/view paths, rather than only materialized TestValue arrays.
         var data = Fixture();
+        var rounds = RetestComparison.Build(data, null);
+        Check(rounds.Parts.Count == 3 && rounds.Parts[0].Items[0].Values.Single().Value == 1.0000000000000002 &&
+            rounds.Parts[0].Items[1].Errors.Single().Id == "r0" && rounds.Parts[1].Items[1].Values.Count == 0 &&
+            rounds.Parts[2].Items[1].Values.Single().Value == 4, "partial retests retain measurement gaps, errors and exact doubles");
+        var filteredRounds = RetestComparison.Build(data, new() { data.Records[2], data.Records[3] });
+        Check(filteredRounds.Runs.Records.Single().Id == "r0" && filteredRounds.Parts.Count == 3 && filteredRounds.Parts[0].Records.Count == 0 &&
+            filteredRounds.Parts[1].Records.Count == 0 && filteredRounds.Parts[2].Records.Single().Id == "r2",
+            "filtering out earlier readings never relabels re2 as re0 or includes untested peers");
         var columnSeries = ScatterSeries.BuildSorted(data.Items[0].Values, 0, 2, ScatterOrder.Site, trackChips: true);
         marks.Clear();
         int markedAt = Enumerable.Range(0, columnSeries.Points.Length).Single(i => columnSeries.RecordAtPoint(i)!.Id == "r2");

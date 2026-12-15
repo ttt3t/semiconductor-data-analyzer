@@ -145,7 +145,8 @@ public static class XlsxReportService
                 var favorites = Sheet(workbook, "关注测项", "关注测试项", sourceName,
                     Context(options, config) + "；关注图表合并 Site 和 Wafer；直方图：" + HistogramName(options.HistogramMode) +
                     $"（{config.HistogramBinCount(options.HistogramMode)} 箱）" +
-                    "；散点排序：" + (options.ScatterOrder == ScatterOrder.Site ? "Site → SN" : options.ScatterOrder == ScatterOrder.Wafer ? "晶圆 → SN" : "SN") +
+                    "；散点排序：" + (options.ScatterOrder switch { ScatterOrder.Site => "Site → SN", ScatterOrder.Wafer => "晶圆 → SN",
+                        ScatterOrder.ValueDescending => "值降序", _ => "SN" }) +
                     (options.ScatterUseLimitRange ? "；Zoom limit" : "；Zoom all"));
                 SummaryColumns(summaries); SummaryColumns(favorites);
                 WriteHeader(summaries, 7, 2, SummaryHeaders);

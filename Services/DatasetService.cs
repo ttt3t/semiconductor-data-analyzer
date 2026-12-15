@@ -737,7 +737,7 @@ public static partial class DatasetService
     internal static TestItemData CloneItem(TestItemData item) => new()
     {
         Id = item.Id, Focus = item.Focus, ColumnIndex = item.ColumnIndex, Name = item.Name, DisplayName = item.DisplayName,
-        StepTemperature = item.StepTemperature, StepIndex = item.StepIndex,
+        StepTemperature = item.StepTemperature, StepIndex = item.StepIndex, RetestAxis = item.RetestAxis,
         TestNumber = item.TestNumber, Unit = item.Unit, SBin = item.SBin, HBin = item.HBin,
         StdfChannel = item.StdfChannel,
         UnitMergeNumber = item.UnitMergeNumber, UnitMergeSlot = item.UnitMergeSlot, UnitMergeDisplayName = item.UnitMergeDisplayName,

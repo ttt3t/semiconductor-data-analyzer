@@ -59,10 +59,10 @@
                 <ScrollViewer TextElement.Foreground="{StaticResource TextPrimary}" TextElement.FontWeight="Normal" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="18,14">
                         <StackPanel x:Name="PreferencesPanel">
-                            <TextBlock Text="数据读取与表格显示" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="数据读取与界面显示" Style="{StaticResource SectionTitle}"/>
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="210"/></Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                 <TextBlock Text="STDF 读取模式" VerticalAlignment="Center"/>
                                 <ComboBox x:Name="DefaultStdfMode" Grid.Column="1" Padding="8,6" AutomationProperties.Name="STDF 读取模式">
                                     <ComboBoxItem Content="普通模式"/>
@@ -72,6 +72,12 @@
                                 <ComboBox x:Name="RunSelection" Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" Padding="8,6" AutomationProperties.Name="Run 选取方式">
                                     <ComboBoxItem Content="序列号"/>
                                     <ComboBoxItem Content="晶圆 + X/Y 坐标"/>
+                                </ComboBox>
+                                <TextBlock Grid.Row="2" Text="图表堆叠" VerticalAlignment="Center" Margin="0,10,0,0"/>
+                                <ComboBox x:Name="StackStyle" Grid.Row="2" Grid.Column="1" Margin="0,10,0,0" Padding="8,6"
+                                          AutomationProperties.Name="图表堆叠" ToolTip="同时应用于直方图和散点图的堆叠显示">
+                                    <ComboBoxItem Content="三维堆叠（可旋转）"/>
+                                    <ComboBoxItem Content="二维堆叠（同轴叠加）"/>
                                 </ComboBox>
                             </Grid>
                             <WrapPanel>

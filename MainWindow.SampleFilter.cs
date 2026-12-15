@@ -18,7 +18,13 @@ public partial class MainWindow
     private event Action? SampleFilterFocusChanged;
     private SampleFilterWindow.Draft? _sampleFilterDraft;
     private CsvParseResult ActiveData => _scopeData ?? _data;
-    private CsvParseResult ActiveStepData => ActiveData.Temperatures?.Parts[_currentItem?.StepIndex ?? 0] ?? ActiveData;
+    private CsvParseResult ActiveStepData => Retests != null
+        ? Retests.Parts.ElementAtOrDefault(_currentItem?.StepIndex ?? 0) ?? new CsvParseResult()
+        : ActiveData.Temperatures?.Parts[_currentItem?.StepIndex ?? 0] ?? ActiveData;
+    private string ActiveStepLabel => Retests != null
+        ? Retests.Parts.Count == 0 ? "" : $"re{_currentItem?.StepIndex ?? 0}"
+        : _currentItem?.StepTemperature ?? ActiveStepData.Items.FirstOrDefault()?.StepTemperature ?? "";
+    private Models.RetestMode ActiveStepMode => Retests != null ? Models.RetestMode.All : _retestMode;
     private int SampleFilterCount => _sampleRanges.Count + _sampleSBins.Count + _sampleLocations.Count;
 
     private void SampleFilter_Click(object sender, RoutedEventArgs e)
@@ -30,7 +36,7 @@ public partial class MainWindow
         var items = source.Items.Select(DatasetService.CloneItem).ToArray();
         var stores = _runLookup.Stores;
         Models.CsvRecord? CurrentRun() => !_closing && ReferenceEquals(_data, source) &&
-            (uint)_runIndex < (uint)source.RunRecords.Count ? source.RunRecords[_runIndex] : null;
+            (uint)_runIndex < (uint)RunData.RunRecords.Count ? RunData.RunRecords[_runIndex] : null;
         var window = new SampleFilterWindow(items, _sampleRanges, mode, _sampleMatch,
             (rules, match, sBins, locations) =>
             {

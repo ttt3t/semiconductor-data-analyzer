@@ -15,6 +15,7 @@ public sealed class ScatterSeries
     public static ScatterSeries Empty { get; } = new();
     public ScatterPoint[] Points { get; private init; } = Array.Empty<ScatterPoint>();
     public int SampleCount { get; private init; }
+    internal bool IsRetest { get; private init; }
     public double Minimum { get; private init; }
     public double Maximum { get; private init; }
     public ScatterOrder Order { get; private init; } = ScatterOrder.SerialNumber;
@@ -35,7 +36,7 @@ public sealed class ScatterSeries
                 values = new IndexedTestValues(values, Points.Select(p => p.SourceIndex).ToArray());
                 break;
             }
-        return new ScatterSeries { _identityValues = values, _waterfallFactor = factor,
+        return new ScatterSeries { _identityValues = values, _waterfallFactor = factor, IsRetest = IsRetest,
             Minimum = Minimum, Maximum = Maximum, SampleCount = SampleCount, Groups = Groups, Order = Order };
     }
 
@@ -69,12 +70,13 @@ public sealed class ScatterSeries
     {
         Points = Points.Select(p => p with { Value = p.Value * factor }).ToArray(),
         SampleCount = SampleCount, Minimum = Minimum * factor, Maximum = Maximum * factor,
-        Order = Order, Groups = Groups, _identityValues = _identityValues
+        Order = Order, Groups = Groups, IsRetest = IsRetest, _identityValues = _identityValues
     };
 
     // Dense, completed columns of one view share row identities, even after filtering.
     // Retain one order per live view. Sparse columns sort their own valid rows.
-    private sealed record SortedRows(ScatterOrder Order, string[]? Wafers, int[]? Indices, ScatterGroup[] Groups);
+    private sealed record SortedRows(ScatterOrder Order, string[]? Wafers, int[]? Indices, ScatterGroup[] Groups,
+        TestValueColumn? Baseline, Dictionary<DatasetService.ChipIdentity, int>? Positions);
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<CsvRecord>, SortedRows> Orders = new();
 
     private readonly record struct SortKey(int SourceIndex, int Wafer, double SiteNumber, string Site,
@@ -82,31 +84,105 @@ public sealed class ScatterSeries
 
     public static ScatterSeries BuildSorted(IReadOnlyList<TestValue> values, double? lsl, double? usl,
         ScatterOrder order, CancellationToken token = default, IReadOnlyList<string>? waferOrder = null, bool trackChips = false,
-        double displayFactor = 1)
+        double displayFactor = 1) =>
+        BuildOrdered(values, lsl, usl, order, token, waferOrder, trackChips, displayFactor, null);
+
+    internal static ScatterSeries BuildOrdered(IReadOnlyList<TestValue> values, double? lsl, double? usl,
+        ScatterOrder order, CancellationToken token, IReadOnlyList<string>? waferOrder, bool trackChips,
+        double displayFactor, RetestAxis? axis)
     {
         token.ThrowIfCancellationRequested();
-        var rows = (values as TestValueColumn)?.DenseRows;
-        if (rows != null && Orders.TryGetValue(rows, out var saved) && saved.Order == order &&
-            (order != ScatterOrder.Wafer || (saved.Wafers ?? []).SequenceEqual(waferOrder ?? [])))
+        bool descending = order == ScatterOrder.ValueDescending;
+        var baseline = descending ? axis?.Baseline : null;
+        var rows = axis?.Firsts ?? (descending ? null : (values as TestValueColumn)?.DenseRows);
+        if (rows == null || !Orders.TryGetValue(rows, out var saved) || saved.Order != order || saved.Baseline != baseline ||
+            order == ScatterOrder.Wafer && !(saved.Wafers ?? []).SequenceEqual(waferOrder ?? []))
         {
-            var prepared = BuildCore(values, lsl, usl, token, saved.Indices, trackChips, displayFactor);
-            return new ScatterSeries { Points = prepared.Points, SampleCount = prepared.SampleCount,
-                Minimum = prepared.Minimum, Maximum = prepared.Maximum, Order = order,
-                Groups = saved.Groups, _identityValues = prepared._identityValues };
+            CsvRecord RecordAt(int i) => rows != null ? rows[i] : values switch
+            {
+                TestValueColumn column => column.GetRecordAt(i),
+                IndexedTestValues selected => selected.GetRecordAt(i),
+                _ => values[i].Record
+            };
+            int count = rows?.Count ?? values.Count;
+            var positions = axis == null ? null : new Dictionary<DatasetService.ChipIdentity, int>(count);
+            int[]? indices;
+            ScatterGroup[] groups = [];
+            if (descending)
+            {
+                var numbers = new double[count];
+                if (baseline != null)
+                {
+                    Array.Fill(numbers, double.NaN);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                        positions![DatasetService.ChipKey(RecordAt(i))] = i;
+                    }
+                    for (int i = 0; i < baseline.Count; i++)
+                    {
+                        if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                        numbers[positions![DatasetService.ChipKey(baseline.GetRecordAt(i))]] = baseline.GetValueAt(i);
+                    }
+                }
+                else
+                    for (int i = 0; i < count; i++)
+                    {
+                        if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                        numbers[i] = NumberAt(values, i);
+                    }
+                indices = Enumerable.Range(0, count).ToArray();
+                // NaN sorts last, ties retain first acquisition order.
+                Array.Sort(indices, (a, b) =>
+                {
+                    int comparison = numbers[b].CompareTo(numbers[a]);
+                    return comparison != 0 ? comparison : a.CompareTo(b);
+                });
+            }
+            else (indices, groups) = SortRecords(count, RecordAt, order, token, waferOrder);
+
+            if (positions != null)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                    positions[DatasetService.ChipKey(RecordAt(indices?[i] ?? i))] = i + 1;
+                }
+                indices = null;
+            }
+            saved = new(order, order == ScatterOrder.Wafer ? waferOrder?.ToArray() : null, indices, groups, baseline, positions);
+            if (rows != null) Orders.AddOrUpdate(rows, saved);
         }
-        CsvRecord RecordAt(int i) => values switch
+
+        var series = BuildCore(values, lsl, usl, token, saved.Indices, trackChips, displayFactor);
+        if (saved.Positions is { } ranks)
         {
-            TestValueColumn column => column.GetRecordAt(i),
-            IndexedTestValues selected => selected.GetRecordAt(i),
-            _ => values[i].Record
-        };
+            bool sorted = true;
+            for (int i = 0; i < series.Points.Length; i++)
+            {
+                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                int x = ranks[DatasetService.ChipKey(series.RecordAtPoint(i)!)];
+                if (i > 0 && x < series.Points[i - 1].Index) sorted = false;
+                series.Points[i] = series.Points[i] with { Index = x };
+            }
+            if (!sorted) Array.Sort(series.Points, (a, b) => a.Index.CompareTo(b.Index));
+        }
+        else if (order == ScatterOrder.SerialNumber) return series;
+        return new ScatterSeries { Points = series.Points, SampleCount = axis?.Firsts.Count ?? series.SampleCount,
+            Minimum = series.Minimum, Maximum = series.Maximum, Order = order, Groups = saved.Groups,
+            IsRetest = axis != null, _identityValues = series._identityValues };
+    }
+
+    private static (int[]? Indices, ScatterGroup[] Groups) SortRecords(int count, Func<int, CsvRecord> RecordAt,
+        ScatterOrder order, CancellationToken token, IReadOnlyList<string>? waferOrder)
+    {
         if (order == ScatterOrder.SerialNumber)
         {
             // Sequential SNs, including normalized Runs, need no sort keys or permutation.
             bool ordered = true;
             string previous = "";
             double previousNumber = 0;
-            for (int i = 0; i < values.Count; i++)
+            for (int i = 0; i < count; i++)
             {
                 if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
                 string serial = RecordAt(i).SerialNumber;
@@ -117,17 +193,13 @@ public sealed class ScatterSeries
                 previous = serial;
                 previousNumber = number;
             }
-            if (ordered)
-            {
-                if (rows != null) Orders.AddOrUpdate(rows, new(order, null, null, []));
-                return BuildCore(values, lsl, usl, token, null, trackChips, displayFactor);
-            }
+            if (ordered) return (null, []);
         }
-        var keys = new SortKey[values.Count];
+        var keys = new SortKey[count];
         var wafers = new Dictionary<string, int>(StringComparer.Ordinal);
         if (order == ScatterOrder.Wafer && waferOrder != null)
             foreach (string wafer in waferOrder) wafers.TryAdd(wafer, wafers.Count);
-        for (int i = 0; i < values.Count; i++)
+        for (int i = 0; i < count; i++)
         {
             if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
             var value = RecordAt(i);
@@ -162,13 +234,7 @@ public sealed class ScatterSeries
         token.ThrowIfCancellationRequested();
         var indices = new int[keys.Length];
         for (int i = 0; i < keys.Length; i++) indices[i] = keys[i].SourceIndex;
-        var series = BuildCore(values, lsl, usl, token, indices, trackChips, displayFactor);
-        if (order == ScatterOrder.SerialNumber)
-        {
-            if (rows != null) Orders.AddOrUpdate(rows, new(order, null, indices, []));
-            return series;
-        }
-        if (series.Points.Length == 0) return new ScatterSeries { Order = order };
+        if (order == ScatterOrder.SerialNumber) return (indices, []);
 
         // Only one small descriptor per contiguous group; measurement points retain their compact layout.
         var groups = new List<ScatterGroup>();
@@ -178,17 +244,20 @@ public sealed class ScatterSeries
             if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
             if (i < keys.Length && (order == ScatterOrder.Site
                 ? keys[i].Site == keys[start].Site : keys[i].Wafer == keys[start].Wafer)) continue;
-            string name = order == ScatterOrder.Site ? keys[start].Site : values[keys[start].SourceIndex].WaferId;
+            string name = order == ScatterOrder.Site ? keys[start].Site : RecordAt(keys[start].SourceIndex).WaferId;
             groups.Add(new(string.IsNullOrWhiteSpace(name) ? "(空)" : name, start + 1, i));
             start = i;
         }
         token.ThrowIfCancellationRequested();
-        var boundaries = groups.ToArray();
-        if (rows != null) Orders.AddOrUpdate(rows, new(order, waferOrder?.ToArray(), indices, boundaries));
-        return new ScatterSeries { Points = series.Points, SampleCount = series.SampleCount,
-            Minimum = series.Minimum, Maximum = series.Maximum, Order = order, Groups = boundaries,
-            _identityValues = series._identityValues };
+        return (indices, groups.ToArray());
     }
+
+    private static double NumberAt(IReadOnlyList<TestValue> values, int row) => values switch
+    {
+        TestValueColumn column => column.GetValueAt(row),
+        IndexedTestValues selected => selected.GetValueAt(row),
+        _ => values[row].Value
+    };
 
     public static ScatterSeries Build(IReadOnlyList<TestValue> values, double? lsl, double? usl,
         CancellationToken cancellationToken = default, bool trackChips = false)
@@ -205,12 +274,7 @@ public sealed class ScatterSeries
         {
             if ((i & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
             int sourceIndex = indices == null ? i : indices[i];
-            double value = values switch
-            {
-                TestValueColumn column => column.GetValueAt(sourceIndex),
-                IndexedTestValues selected => selected.GetValueAt(sourceIndex),
-                _ => values[sourceIndex].Value
-            };
+            double value = NumberAt(values, sourceIndex);
             if (!double.IsFinite(value)) continue;
             points[count++] = new(i + 1, value * displayFactor, (lsl.HasValue && value < lsl) || (usl.HasValue && value > usl))
                 { SourceIndex = sourceIndex };

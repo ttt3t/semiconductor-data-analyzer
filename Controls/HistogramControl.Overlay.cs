@@ -18,6 +18,15 @@ public partial class HistogramControl
     private int _activeWaterfallLayer = -1;
     internal bool HasOverlay => _overlay.Length != 0;
 
+    internal void SetFlatStack(bool flat)
+    {
+        if (_waterfall.Flat == flat) return;
+        _waterfall.Flat = flat;
+        _waterfallCache = null;
+        _waterfall.Reset(this);
+        InvalidatePlot();
+    }
+
     internal void SetOverlay(PlotOverlay<DetailResult>[] layers, double scale, double centerOffset, int activeLayer = -1)
     {
         if (_overlayScale != scale || _overlayOffset != centerOffset || !_overlay.SequenceEqual(layers))
@@ -36,7 +45,7 @@ public partial class HistogramControl
 
     private string OverlayToolTip(Point position)
     {
-        string hint = PlotWaterfall.Controls;
+        string hint = _waterfall.Flat ? "二维同轴堆叠 · 滚轮缩放" : PlotWaterfall.Controls;
         if (_waterfallProjection is not { } scene || _waterfallCache is not { } cache)
             return hint;
         var hits = new List<string>();
@@ -102,7 +111,8 @@ public partial class HistogramControl
             for (int i = 0; i < _overlay.Length; i++)
             {
                 var layer = _overlay[i];
-                var fill = Freeze(new SolidColorBrush(layer.Color) { Opacity = .46 });
+                var fill = Freeze(new SolidColorBrush(layer.Color)
+                    { Opacity = _waterfall.Flat ? Math.Clamp(.52 / Math.Sqrt(_overlay.Length), .16, .46) : .46 });
                 var stroke = Freeze(new Pen(Freeze(new SolidColorBrush(layer.Color) { Opacity = .83 }), 1));
                 bool integer = layer.Data.HistogramView!.Value.IntegerLimits.HasValue;
                 var drawing = new DrawingGroup();
@@ -153,7 +163,7 @@ public partial class HistogramControl
 
         var projection = _waterfall.Project(bounds, face.Size, _overlay.Length);
         _waterfallProjection = projection;
-        PlotWaterfall.Draw(dc, this, size, projection, _overlay, "直方图瀑布", PlotOverlay.ValueTitle(_overlay),
+        PlotWaterfall.Draw(dc, this, size, projection, _overlay, projection.Flat ? "直方图 · 二维堆叠" : "直方图瀑布", PlotOverlay.ValueTitle(_overlay),
             cache.FrequencyTitle, cache.XTicks, cache.YTicks, (graph, i) =>
             {
                 if (i == _activeWaterfallLayer)
@@ -167,6 +177,6 @@ public partial class HistogramControl
                     Reference(ShowThreeSigma, Mean - 3 * Sigma, SigmaPen); Reference(ShowThreeSigma, Mean + 3 * Sigma, SigmaPen);
                 }
                 graph.DrawDrawing(cache.Layers[i]);
-            }, ShowCumulativePercentage);
+            }, ShowCumulativePercentage, _activeWaterfallLayer);
     }
 }
