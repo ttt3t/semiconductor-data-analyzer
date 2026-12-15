@@ -1,6 +1,6 @@
 # INI 布局与身份列
 
-适用于 CSV Analyzer V2.1.13 CLI 的普通 CSV、文本表和 Excel。首次处理某种布局时，先看源文件，再配 INI，最后用只读的 `analyze` 核对。STDF 和软件导出的整合 CSV 已携带结构信息。
+适用于 CSV Analyzer V2.1.14 CLI 的普通 CSV、文本表和 Excel。首次处理某种布局时，先看源文件，再配 INI，最后用只读的 `analyze` 核对。STDF 和软件导出的整合 CSV 已携带结构信息。
 
 ## 1. 查看源文件
 
@@ -26,6 +26,8 @@ PY
 ```
 
 ## 2. 由样本映射 INI
+
+身份列号不能超过文件的实际列数。导入提示列号超出范围时，请核对提示中的参数，源文件没有该字段时填 `0`。Site 分组去除首尾空格，保留前导零。
 
 - **文件格式** `[File]`。CSV 核对 `Encoding`、`Delimiter`、`HasQuotedFields`。Tab 写作 `Delimiter=\t`。INI 文件本身用 UTF-8 保存，可以指定 CSV 使用 GB18030 等编码。Excel 的布局位置按工作表本身填写。
 - **表格布局** `[Layout]`。名称行用 `TestItemRows`，多行名称例如 `TestItemRows=1,2`。上下限、单位、编号和测项定义中的 Bin 分别用 `LowLimitRow`、`HighLimitRow`、`UnitRow`、`TestNumberRow`、`SBinRow`、`HBinRow`。确认不存在的可选行设为 `0`。

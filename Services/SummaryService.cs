@@ -35,7 +35,7 @@ public static class SummaryService
                 var single = items[0];
                 return new List<TestItemSummary>(1)
                 {
-                    Create(single, TestItemSummary.CombinedSite, null, single.Values, single.Errors.Count, config)
+                    Create(single, null, null, single.Values, single.Errors.Count, config)
                 };
             }
             var combinedResults = new TestItemSummary[itemCount];
@@ -48,7 +48,7 @@ public static class SummaryService
                 for (int row = 0; row < map.Length; row++)
                 {
                     if ((row & 4095) == 0) AnalysisOperation.CheckCancellation();
-                    string name = SiteKey(sharedRows[row].Site);
+                    string name = sharedRows[row].SiteKey;
                     if (!codes.TryGetValue(name, out int code)) codes.Add(name, code = codes.Count);
                     map[row] = code;
                 }
@@ -58,7 +58,7 @@ public static class SummaryService
             Parallel.For(0, itemCount, options, i =>
             {
                 var item = items[i];
-                combinedResults[i] = Create(item, TestItemSummary.CombinedSite, null, item.Values, item.Errors.Count, config,
+                combinedResults[i] = Create(item, null, null, item.Values, item.Errors.Count, config,
                     item.Values.DenseRows == sharedRows ? siteIndex : null);
                 if (reportProgress) ImportProgress.Report((double)Interlocked.Increment(ref completedItems) / itemCount);
             });
@@ -66,7 +66,7 @@ public static class SummaryService
         }
 
         string?[] waferGroups = combineWafers ? new string?[] { null } : wafers.Select(w => (string?)w).ToArray();
-        string[] siteGroups = combineSites ? new[] { TestItemSummary.CombinedSite } : sites as string[] ?? sites.ToArray();
+        string?[] siteGroups = combineSites ? new string?[] { null } : sites as string[] ?? sites.ToArray();
         int groupsPerItem = checked(waferGroups.Length * siteGroups.Length);
         if (groupsPerItem == 0) return new List<TestItemSummary>();
 
@@ -74,15 +74,14 @@ public static class SummaryService
 
         var sharedGroups = dense == null ? null : IndexGroups(dense);
 
-        Dictionary<(string? Wafer, string Site), List<int>> IndexGroups(TestValueColumn values)
+        Dictionary<(string? Wafer, string? Site), List<int>> IndexGroups(TestValueColumn values)
         {
-            var groups = new Dictionary<(string? Wafer, string Site), List<int>>();
+            var groups = new Dictionary<(string? Wafer, string? Site), List<int>>();
             for (int i = 0; i < values.Count; i++)
             {
                 if ((i & 1023) == 0) AnalysisOperation.CheckCancellation();
                 var record = values.GetRecordAt(i);
-                var key = (combineWafers ? null : record.WaferId,
-                    combineSites ? TestItemSummary.CombinedSite : SiteKey(record.Site));
+                var key = (combineWafers ? null : record.WaferId, combineSites ? null : record.SiteKey);
                 if (!groups.TryGetValue(key, out var indices)) groups[key] = indices = new();
                 indices.Add(i);
             }
@@ -95,11 +94,10 @@ public static class SummaryService
             var item = items[itemIndex];
             var values = item.Values;
             var groups = sharedGroups != null && values.DenseRows == sharedRows ? sharedGroups : IndexGroups(values);
-            var errors = new Dictionary<(string? Wafer, string Site), int>();
+            var errors = new Dictionary<(string? Wafer, string? Site), int>();
             foreach (var error in item.Errors)
             {
-                var key = (combineWafers ? null : error.WaferId,
-                    combineSites ? TestItemSummary.CombinedSite : SiteKey(error.Site));
+                var key = (combineWafers ? null : error.WaferId, combineSites ? null : error.SiteKey);
                 ref int count = ref CollectionsMarshal.GetValueRefOrAddDefault(errors, key, out _);
                 count++;
             }
@@ -112,7 +110,7 @@ public static class SummaryService
                 if (column != null) values.CopyValuesTo(column);
                 int offset = itemIndex * groupsPerItem;
                 foreach (string? wafer in waferGroups)
-                    foreach (string site in siteGroups)
+                    foreach (string? site in siteGroups)
                     {
                         var key = (wafer, site);
                         if (groups.TryGetValue(key, out var indices) || errors.ContainsKey(key))
@@ -135,7 +133,7 @@ public static class SummaryService
     // ListCollectionView needs stable row identities and non-generic IList. Empty combinations
     // only allocate a row when displayed, searched, sorted, exported or used by a Run.
     internal sealed class GroupedSummaries(TestItemSummary?[] rows, IReadOnlyList<TestItemData> items,
-        string?[] wafers, string[] sites, AnalyzerConfig config) : IReadOnlyList<TestItemSummary>, IList
+        string?[] wafers, string?[] sites, AnalyzerConfig config) : IReadOnlyList<TestItemSummary>, IList
     {
         private readonly int _stride = wafers.Length * sites.Length;
         private readonly Dictionary<int, int> _previousRunGroups = new();
@@ -147,7 +145,7 @@ public static class SummaryService
         internal IEnumerable<TestItemSummary> RunRows(string site, string? wafer, int step = -1)
         {
             int w = wafers[0] == null ? 0 : Array.IndexOf(wafers, wafer);
-            int s = sites.Length == 1 && sites[0] == TestItemSummary.CombinedSite ? 0 : Array.IndexOf(sites, site);
+            int s = sites[0] == null ? 0 : Array.IndexOf(sites, site);
             int next = wafer == null || w < 0 || s < 0 ? -1 : w * sites.Length + s;
             int previous = _previousRunGroups.GetValueOrDefault(step, -1);
             _previousRunGroups[step] = next;
@@ -190,7 +188,7 @@ public static class SummaryService
         {
             var candidateSites = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < records.Count; i++)
-                candidateSites.Add(SiteKey(records[i].Site));
+                candidateSites.Add(records[i].SiteKey);
             maxSites = candidateSites.Count;
         }
 
@@ -200,14 +198,14 @@ public static class SummaryService
             var values = item.Values;
             for (int j = 0; j < values.Count; j++)
             {
-                if (seen.Add(SiteKey(values.GetRecordAt(j).Site)) && seen.Count >= maxSites)
+                if (seen.Add(values.GetRecordAt(j).SiteKey) && seen.Count >= maxSites)
                     break;
             }
             if (seen.Count >= maxSites) break;
             var errors = item.Errors;
             for (int j = 0; j < errors.Count; j++)
             {
-                if (seen.Add(SiteKey(errors[j].Site)) && seen.Count >= maxSites)
+                if (seen.Add(errors[j].SiteKey) && seen.Count >= maxSites)
                     break;
             }
         }
@@ -218,19 +216,17 @@ public static class SummaryService
             .ToList();
 
         if (sites.Count == 0)
-            sites.Add("(空)");
+            sites.Add(CsvRecord.EmptySite);
 
         return sites;
     }
 
-    private static string SiteKey(string site) => string.IsNullOrWhiteSpace(site) ? "(空)" : site;
-
-    private static TestItemSummary Create(TestItemData item, string site, string? wafer, IReadOnlyList<TestValue> values, int errors,
+    private static TestItemSummary Create(TestItemData item, string? site, string? wafer, IReadOnlyList<TestValue> values, int errors,
         AnalyzerConfig config, StatisticsService.SiteIndex? siteIndex = null, ReadOnlySpan<double> column = default)
     {
         using var scan = new SsdColumns.Scan(item.Values.OnSsd);
         var metrics = StatisticsService.CalculateSummaryMetrics(values, item.LowLimit, item.HighLimit,
-            config.RemoveOutliers, config.OutlierSigma, site == TestItemSummary.CombinedSite, siteIndex, column);
+            config.RemoveOutliers, config.OutlierSigma, site == null, siteIndex, column);
         var stats = metrics.Stats;
         long.TryParse(item.BaseTestNumber, out long testNumber);
         double factor = item.DisplayFactor;
@@ -238,7 +234,7 @@ public static class SummaryService
         var usl = LimitDisplay.Present(item, true, config);
         return new TestItemSummary
         {
-            Data = item, Site = site, Wafer = wafer ?? TestItemSummary.CombinedWafer,
+            Data = item, SiteFilter = site, Wafer = wafer ?? TestItemSummary.CombinedWafer,
             IsWaferCombined = wafer == null, TestNumberValue = testNumber,
             LslText = lsl.Text, UslText = usl.Text,
             LslPresentation = lsl, UslPresentation = usl,

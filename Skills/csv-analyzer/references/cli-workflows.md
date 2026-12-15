@@ -44,6 +44,8 @@ pick=("${scope[@]}" --pattern PFF --pattern PPF)
 
 范围的 `test` 必须唯一匹配编号或完整名称。边界包含等号，只写一侧表示单边。`outside` 取区间外。范围和偏差数值使用**导入合并后的测项单位**，与显示自动切换出的前缀可能不同。一个范围可用 `deviation` 替代 `minimum`／`maximum`。
 
+使用 `--retest retests` 时，每个测项排除首测后，只要有一次复测符合条件，该项就命中。不同条件可以在同一芯片的不同复测轮次命中。若只需按末次结果筛选，请用 `--retest last`。
+
 ```json
 {"ranges":[{"test":"101","deviation":{"calculation":"relative","baseline":"median","negative":5,"positive":10}}]}
 ```

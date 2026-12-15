@@ -79,7 +79,7 @@ public static partial class ProductYieldService
 
     private static int SnapshotSchema(ManagedProduct product)
     {
-        if (!string.IsNullOrWhiteSpace(product.UuidTestNumbers)) return 11;
+        if (!string.IsNullOrWhiteSpace(product.UuidTestNumbers)) return 12;
         var ftStages = product.Flow.Where(stage => stage.Kind == "FT").Select(stage => stage.Id).ToHashSet();
         return product.Files.Any(file => !file.UseSpecifiedYield && ftStages.Contains(file.StageId)) ? 10 : 9;
     }
@@ -401,10 +401,6 @@ public static partial class ProductYieldService
 
     private static string Month(DateTime? time) => time?.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture) ?? "";
 
-    internal static bool Blank(CsvRecord record) => !record.X.HasValue && !record.Y.HasValue &&
-            string.IsNullOrWhiteSpace(record.ChipSerialNumber) && string.IsNullOrWhiteSpace(record.Site) &&
-            string.IsNullOrWhiteSpace(record.HBin) && string.IsNullOrWhiteSpace(record.SBin) && !record.HasNonblankMeasurements;
-
     private static void RecordObservation(ManagedProduct product, Dictionary<DeviceKey, Dictionary<string, Observation>> devices,
         DeviceKey key, string stageId, Observation observation)
     {
@@ -433,7 +429,7 @@ public static partial class ProductYieldService
         state.Warning = data.ImportWarning;
         token.ThrowIfCancellationRequested();
         if (file.WaferOverride.Length > 0 && stage.Kind == "CP" &&
-            data.Records.Where(r => !Blank(r)).Select(r => r.WaferId).Distinct().Skip(1).Any())
+            data.Records.Where(r => !r.IsBlank).Select(r => r.WaferId).Distinct().Skip(1).Any())
             throw new InvalidDataException("含多个晶圆的文件不能整体指定为一个晶圆，请清空晶圆覆盖值并配置 Wafer 列。");
         var classifier = new HBinClassifier(config);
         // Prepare a file transaction first: failed/changed files must not contribute a partial population.
@@ -442,7 +438,7 @@ public static partial class ProductYieldService
         {
             if ((r & 1023) == 0) token.ThrowIfCancellationRequested();
             var record = data.Records[r];
-            if (Blank(record)) continue;
+            if (record.IsBlank) continue;
             string wafer = stage.Kind == "FT" ? "" : file.WaferOverride.Length > 0 ? file.WaferOverride : record.WaferId;
             if (stage.Kind == "CP" && string.IsNullOrWhiteSpace(wafer)) throw new InvalidDataException("CP 数据缺少晶圆名称，请在登记时指定真实晶圆号。");
             var row = SsdIdentity.From(record, r);

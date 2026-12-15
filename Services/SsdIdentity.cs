@@ -59,7 +59,7 @@ internal readonly record struct SsdIdentity(int Row, string Wafer, string Serial
             void Emit(CsvRecord record)
             {
                 int position = row++;
-                if (ProductYieldService.Blank(record)) return;
+                if (record.IsBlank) return;
                 first ??= record.WaferId;
                 multiple |= first != record.WaferId;
                 empty |= string.IsNullOrWhiteSpace(record.WaferId);

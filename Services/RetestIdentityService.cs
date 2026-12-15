@@ -66,12 +66,7 @@ public static class RetestIdentityService
         public string Read(CsvRecord record)
         {
             if (record.PreferCachedUuid && record.UuidTestNumbers == Recipe)
-            {
-                if (string.IsNullOrWhiteSpace(record.RetestUuid)) return "";
-                string cached = record.RetestUuid.Trim();
-                return (_ids.Length == 1 ? !_missing.Contains(cached) && !cached.StartsWith("STDF_INVALID(", StringComparison.Ordinal) :
-                    record.UuidEncoding == CurrentEncoding && ValidCachedTuple(cached)) ? cached : "";
-            }
+                return ReadCached(record);
             var value = new StringBuilder();
             bool incomplete = false;
             foreach (var alternatives in _ids)
@@ -80,32 +75,37 @@ public static class RetestIdentityService
                 foreach (string id in alternatives)
                     if (record.Measurements.TryGetOriginalText(id, out var text))
                     {
-                        string candidate = text.ToString();
-                        if (raw != null && raw.Trim() != candidate.Trim()) return "";
+                        string candidate = text.Trim().ToString();
+                        if (raw != null && raw != candidate) return "";
                         raw = candidate;
                     }
                 if (raw == null) { incomplete = true; continue; }
-                if (string.IsNullOrWhiteSpace(raw) || _missing.Contains(raw.Trim()) || raw.Trim().StartsWith("STDF_INVALID(", StringComparison.Ordinal)) return "";
-                string field = raw.Trim(); // Preserve hex text, case and leading zeroes; no numeric conversion.
+                if (!ValidField(raw)) return "";
                 if (_ids.Length > 1)
                 {
                     if (value.Length > 0) value.Append('|');
-                    value.Append(field.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal));
+                    value.Append(raw.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal));
                 }
-                else value.Append(field);
+                else value.Append(raw);
             }
-            if (!incomplete) return value.ToString();
+            return incomplete ? ReadCached(record) : value.ToString();
+        }
+
+        private bool ValidField(string field) => field.Length > 0 && !_missing.Contains(field) &&
+            !field.StartsWith("STDF_INVALID(", StringComparison.Ordinal);
+
+        private string ReadCached(CsvRecord record)
+        {
+            if (record.UuidTestNumbers != Recipe || record.RetestUuid == null) return "";
+            string cached = record.RetestUuid.Trim();
+            if (_ids.Length == 1) return ValidField(cached) ? cached : "";
             // Legacy multi-field concatenations cannot be split reliably. Never reuse them as verified IDs.
-            if (record.UuidTestNumbers != Recipe || string.IsNullOrWhiteSpace(record.RetestUuid)) return "";
-            if (_ids.Length == 1) return record.RetestUuid!;
-            return record.UuidEncoding == CurrentEncoding && ValidCachedTuple(record.RetestUuid!) ? record.RetestUuid! : "";
+            return record.UuidEncoding == CurrentEncoding && ValidCachedTuple(cached) ? cached : "";
         }
 
         private bool ValidCachedTuple(string text)
         {
             var field = new StringBuilder(); int count = 0;
-            bool ValidField() => field.Length > 0 && !string.IsNullOrWhiteSpace(field.ToString()) &&
-                !_missing.Contains(field.ToString().Trim()) && !field.ToString().StartsWith("STDF_INVALID(", StringComparison.Ordinal);
             for (int i = 0; i < text.Length; i++)
             {
                 char c = text[i];
@@ -116,12 +116,12 @@ public static class RetestIdentityService
                 }
                 else if (c == '|')
                 {
-                    if (!ValidField()) return false;
+                    if (!ValidField(field.ToString().Trim())) return false;
                     count++; field.Clear();
                 }
                 else field.Append(c);
             }
-            return ValidField() && count + 1 == _ids.Length;
+            return ValidField(field.ToString().Trim()) && count + 1 == _ids.Length;
         }
     }
 
@@ -137,35 +137,32 @@ public static class RetestIdentityService
         file.NotApplicableTokens.AddRange(product.NotApplicableTokens.Where(known.Add));
     }
 
-    public static CsvParseResult Prepare(CsvParseResult data, AnalyzerConfig config)
+    public static CsvParseResult Prepare(CsvParseResult data, AnalyzerConfig config) =>
+        Prepare(data, config, freshImport: false);
+
+    internal static CsvParseResult Prepare(CsvParseResult data, AnalyzerConfig config, bool freshImport)
     {
         AnalysisOperation.CheckCancellation();
         string signature = Signature(config);
         if (data.RetestIdentitySignature == signature || config.TestMode == TestAnalysisMode.CP && data.Records.All(r => !r.IsFtIdentity)) return data;
         Reader? reader = CreateReader(data.Items, config);
         int missing = 0;
-        var records = data.Records.Select(source =>
+        // A fresh parser owns its rows. A mode change must leave earlier windows intact
+        // and bind both values and errors to the new identities.
+        var records = freshImport ? data.Records : data.Records.ConvertAll(r => r.Copy());
+        foreach (var record in records)
         {
             AnalysisOperation.CheckCancellation();
-            var record = DatasetService.CloneRecord(source);
             SetMode(record, config, reader);
             if (reader != null && record.RetestUuid == "") missing++;
-            return record;
-        }).ToList();
-        // Numeric columns and disk-backed raw measurements stay shared and immutable.
-        var result = new CsvParseResult
-        {
-            Items = data.Items, Records = records, DeviceRows = DatasetService.BuildDeviceRows(records),
-            SourceDescription = data.SourceDescription, SerialNumberNotice = data.SerialNumberNotice,
-            ImportWarning = data.ImportWarning,
-            StdfMetadata = data.StdfMetadata,
-            StdfWaferOrigins = data.StdfWaferOrigins,
-            ReassignedSerialNumberCount = data.ReassignedSerialNumberCount,
-            RetestIdentitySignature = signature, MissingUuidCount = missing
-        };
-        if (missing > 0)
-            result.RetestIdentityNotice = $"FT UUID：{missing:N0} / {records.Count:N0} 条记录未读全指定值，已独立保留，不使用序列号或坐标合并。" +
-                (reader!.MissingTests.Length > 0 ? "\n源数据未找到 Test Num：" + string.Join(", ", reader.MissingTests) : "");
+        }
+        var result = freshImport ? data : DatasetService.CreateView(data, records);
+        if (freshImport) result.DeviceRows = DatasetService.BuildDeviceRows(records);
+        result.RetestIdentitySignature = signature;
+        result.MissingUuidCount = missing;
+        result.RetestIdentityNotice = missing == 0 ? "" :
+            $"FT UUID：{missing:N0} / {records.Count:N0} 条记录未读全指定值，已独立保留，不使用序列号或坐标合并。" +
+            (reader!.MissingTests.Length > 0 ? "\n源数据未找到 Test Num：" + string.Join(", ", reader.MissingTests) : "");
         return result;
     }
 }

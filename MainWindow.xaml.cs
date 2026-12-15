@@ -28,7 +28,7 @@ public partial class MainWindow : Window
     private int _deviceCount;
     private List<string> _allSites = new();
     private TestItemData? _currentItem;
-    private string _currentSite = TestItemSummary.CombinedSite;
+    private string? _currentSite;
     private string? _currentWafer;
     private string _lastConfigPath = "";
     private string _currentCsvPath = "";
@@ -399,7 +399,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.13 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.14 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -589,7 +589,7 @@ public partial class MainWindow : Window
     private AnalyzerExportSelection CaptureExportSelection() => new(ActiveStepData, HasColumnFilters()
         ? _summaries.Where(summary => summary.Data.StepIndex == (_currentItem?.StepIndex ?? 0) && MatchesColumnFilters(summary))
             .Select(summary => new ExportTestScope(summary.Data.Id,
-            _combineSites ? null : summary.Site, summary.IsWaferCombined ? null : summary.Wafer)).ToArray()
+            summary.SiteFilter, summary.IsWaferCombined ? null : summary.Wafer)).ToArray()
         : null);
 
     private async void BtnExportData_Click(object sender, RoutedEventArgs e)
@@ -825,7 +825,7 @@ public partial class MainWindow : Window
         AnalysisOperation.CheckCancellation();
         data = prepared.Source;
         string? keepName = _currentItem?.DisplayName;
-        string keepSite = _combineSites ? TestItemSummary.CombinedSite : _currentSite;
+        string? keepSite = _combineSites ? null : _currentSite;
         string? keepWafer = _combineWafers ? null : _currentWafer;
         ClearDetail();
         if (prepared.NewRunLookup is { } lookup)
@@ -1011,7 +1011,7 @@ public partial class MainWindow : Window
         {
             foreach (TestItemSummary s in view)
             {
-                if (s.Data.Id == keepId && s.Site == keepSite && s.Data.StepIndex == (_currentItem?.StepIndex ?? 0) &&
+                if (s.Data.Id == keepId && s.SiteFilter == keepSite && s.Data.StepIndex == (_currentItem?.StepIndex ?? 0) &&
                     (s.IsWaferCombined ? null : s.Wafer) == keepWafer)
                 {
                     match = s;
@@ -1019,7 +1019,7 @@ public partial class MainWindow : Window
                 }
                 if (s.DisplayName == keepName || s.Data.Id == keepId)
                 {
-                    int score = (s.Data.Id == keepId ? 4 : 0) + (s.Site == keepSite ? 1 : 0) + ((s.IsWaferCombined ? null : s.Wafer) == keepWafer ? 2 : 0);
+                    int score = (s.Data.Id == keepId ? 4 : 0) + (s.SiteFilter == keepSite ? 1 : 0) + ((s.IsWaferCombined ? null : s.Wafer) == keepWafer ? 2 : 0);
                     if (score > matchScore) { match = s; matchScore = score; }
                 }
             }
@@ -1080,9 +1080,6 @@ public partial class MainWindow : Window
         _ => ""
     };
 
-    private static string SiteKey(string? site)
-        => string.IsNullOrWhiteSpace(site) ? "(空)" : site;
-
     private void UpdateBottomInfo()
     {
         if (Retests is { Parts.Count: 0 }) { TxtBottomInfo.Text = "复测对比 | 当前范围没有复测芯片"; return; }
@@ -1102,12 +1099,12 @@ public partial class MainWindow : Window
         if (DgTestItems.SelectedItem is TestItemSummary summary)
         {
             string? wafer = summary.IsWaferCombined ? null : summary.Wafer;
-            if (ReferenceEquals(_currentItem, summary.Data) && _currentSite == summary.Site && _currentWafer == wafer)
+            if (ReferenceEquals(_currentItem, summary.Data) && _currentSite == summary.SiteFilter && _currentWafer == wafer)
                 return;
 
             _currentItem = summary.Data;
             CurrentStepLabel.Text = ActiveStepLabel;
-            _currentSite = summary.Site;
+            _currentSite = summary.SiteFilter;
             _currentWafer = wafer;
             ResetHistogramRange();
             ScheduleDetail();
@@ -1152,7 +1149,7 @@ public partial class MainWindow : Window
     private bool CanAdjustHistogramRange =>
         !_isBusy && !_closing && _currentItem != null && ReferenceEquals(_currentItem, _displayedItem) &&
         _displayedHistogramMode == _binMode && _displayedWafer == _currentWafer &&
-        _displayedSite == (_combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite) &&
+        _displayedSite == _currentSite &&
         (Histogram.HasOverlay || Histogram.View.HasValue);
 
     private bool UpdateHistogramRange(double scale, double centerOffset)
@@ -1259,7 +1256,7 @@ public partial class MainWindow : Window
         if (_currentItem == null)
             return Array.Empty<TestValue>();
 
-        string? site = _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite;
+        string? site = _currentSite;
         if (site == null && _currentWafer == null)
             return _currentItem.Values;
 
@@ -1271,7 +1268,7 @@ public partial class MainWindow : Window
         if (_currentItem == null || Histogram == null || _closing || DgTestItems.IsScrollActive) return;
         long version = _detailVersion;
         var request = new DetailRequest(_currentItem,
-            _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite,
+            _currentSite,
             _binMode, _config.HistogramBinCount(_binMode), _config.IncludeOutOfLimitData,
             _config.ShowLowLimit, _config.ShowHighLimit, _config.ShowMean, _config.ShowThreeSigma,
             _currentWafer, _scatterOrder, _data.Wafers, _histogramRangeScale, _histogramCenterOffset)
@@ -1426,7 +1423,7 @@ public partial class MainWindow : Window
         if (filtered.Count > _config.MaxTableRows)
             filtered = filtered.Take(_config.MaxTableRows).ToList();
 
-        string siteLabel = _combineSites || _currentSite == TestItemSummary.CombinedSite
+        string siteLabel = _currentSite == null
             ? "ALL Sites"
             : $"Site {_currentSite}";
         string title = $"Value 表  {_currentItem.AnalysisLabel}  ({(_currentWafer == null ? "ALL Wafers" : "Wafer " + _currentWafer)} · {siteLabel})";
@@ -1627,7 +1624,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        string? site = _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite;
+        string? site = _currentSite;
         var mapItem = ActiveStepData.Items.FirstOrDefault(i => i.Id == _currentItem.Id) ?? _currentItem;
         List<WaferMapPage> pages = [];
         if (mapItem.Values.OnSsd)
@@ -1651,7 +1648,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        string siteLabel = _combineSites || _currentSite == TestItemSummary.CombinedSite ? "ALL Sites" : $"Site {_currentSite}";
+        string siteLabel = _currentSite == null ? "ALL Sites" : $"Site {_currentSite}";
         var mapWindow = new WaferMapWindow($"P/F Map  {_currentItem.AnalysisLabel}  ({siteLabel})", pages);
         if (_currentWafer != null) mapWindow.SelectWafer(_currentWafer);
         IndependentWindow.Show(mapWindow);

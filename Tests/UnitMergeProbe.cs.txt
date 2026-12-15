@@ -145,7 +145,7 @@ static class Probe
             Check(identity.Records.Select(r => r.RetestUuid).SequenceEqual(new[] { "000001", "001000" }), "FT UUIDs still read original raw fields after numeric unit conversion");
             string ftExport = Path.Combine(folder, "ft.csv"); IntegratedCsvService.Save(ftExport, identity);
             Check(DataFileService.Parse(ftExport, ft).Records.Select(r => r.RetestUuid).SequenceEqual(new[] { "000001", "001000" }), "extended integrated CSV keeps original UUIDs after normalized values are exported");
-            var unknownIdentity = DatasetService.CloneRecord(identity.Records[1]); unknownIdentity.RetestUuid = "";
+            var unknownIdentity = identity.Records[1].Copy(); unknownIdentity.RetestUuid = "";
             string unknownExport = Path.Combine(folder, "ft-unknown.csv");
             IntegratedCsvService.Save(unknownExport, DatasetService.Build(identity.Items.Select(DatasetService.CloneItem).ToList(), new() { unknownIdentity }));
             Check(DataFileService.Parse(unknownExport, ft).Records[0].RetestUuid == "", "unknown cached UUIDs stay unknown instead of being reconstructed from normalized measurements");

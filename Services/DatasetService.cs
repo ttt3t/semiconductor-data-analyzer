@@ -49,10 +49,6 @@ public static partial class DatasetService
             : new(lot, wafer, null, null, ChipIdKind.Record, record.Id);
     }
 
-    private static ChipIdentity DeviceKey(CsvRecord record) =>
-        record.IsFtIdentity || record.X.HasValue && record.Y.HasValue ? ChipKey(record) :
-            new(record.Lot.Trim(), record.WaferId, record.X, record.Y, ChipIdKind.Record, record.Id);
-
     // Export needs raw record selection only, without rebuilding every numeric column.
     public static List<CsvRecord> SelectRetestRecords(List<CsvRecord> source, RetestMode mode, AnalyzerConfig? config = null)
     {
@@ -110,7 +106,7 @@ public static partial class DatasetService
             var record = source[row];
             if (!ReferenceEquals(measurements, record.Measurements))
             {
-                record = CloneRecord(record);
+                record = record.Copy();
                 record.Measurements = measurements;
             }
             records.Add(record);
@@ -271,13 +267,8 @@ public static partial class DatasetService
                 }
 
                 // A completely blank CSV row is an error, not a physical device.
-                bool blank = rawBlank && !record.X.HasValue && !record.Y.HasValue &&
-                    string.IsNullOrWhiteSpace(record.ChipSerialNumber) &&
-                    string.IsNullOrWhiteSpace(record.Site) &&
-                    string.IsNullOrWhiteSpace(record.SBin) &&
-                    string.IsNullOrWhiteSpace(record.HBin);
-                if (blank) continue;
-                devices[DeviceKey(record)] = record;
+                record.HasNonblankMeasurements = !rawBlank;
+                if (!record.IsBlank) devices[ChipKey(record)] = record;
             }
         }
         finally
@@ -556,7 +547,7 @@ public static partial class DatasetService
         var previousWafers = existing.Wafers;
         var origins = StdfWaferMerge.Merge(existing, incoming, waferMap);
         // Isolate a live dataset once. Further files append to the private batch until commit.
-        var records = reuseBatch ? existing.Records : existing.Records.Select(CloneRecord).ToList();
+        var records = reuseBatch ? existing.Records : existing.Records.ConvertAll(r => r.Copy());
         var schemas = new Dictionary<MeasurementSchema, MeasurementSchema>();
         RawMeasurementStore? fallbackStore = null;
         MeasurementSchema? fallbackSchema = null;
@@ -580,19 +571,12 @@ public static partial class DatasetService
         try
         {
             foreach (var record in incoming.Records)
-                records.Add(new CsvRecord
-                {
-                    WaferId = waferMap[record.WaferId], SerialNumber = record.SerialNumber, X = record.X, Y = record.Y,
-                    OriginalSerialNumber = record.OriginalSerialNumber,
-                    IsFtIdentity = record.IsFtIdentity, UseFtSerialIdentity = record.UseFtSerialIdentity,
-                    RetestUuid = record.RetestUuid, UuidTestNumbers = record.UuidTestNumbers,
-                    UuidEncoding = record.UuidEncoding,
-                    PreferCachedUuid = record.PreferCachedUuid,
-                    Site = record.Site, Result = record.Result, SBin = record.SBin, HBin = record.HBin,
-                    Product = record.Product, Program = record.Program, Lot = record.Lot,
-                    StdfTestTime = record.StdfTestTime,
-                    Measurements = Remap(record.Measurements)
-                });
+            {
+                var copy = record.Copy(newAcquisition: true);
+                copy.WaferId = waferMap[record.WaferId];
+                copy.Measurements = Remap(record.Measurements);
+                records.Add(copy);
+            }
             fallbackStore?.Seal();
         }
         catch { fallbackStore?.Dispose(); throw; }
@@ -607,7 +591,7 @@ public static partial class DatasetService
             SerialNumberNotice = string.Join("\n\n", new[] { existing.SerialNumberNotice, incoming.SerialNumberNotice }
                 .Where(notice => notice.Length > 0))
         };
-        result.CacheMergedWafers(previousWafers.Concat(waferMap.Values));
+        result.CacheWafers(previousWafers.Concat(waferMap.Values));
         return result;
     }
 
@@ -662,74 +646,20 @@ public static partial class DatasetService
                 if (source.WaferOverride is { Length: > 0 }) record.WaferId = source.WaferOverride;
                 if (source.ShowLotInWafer) record.WaferId = record.Lot + " / " + record.WaferId;
             }
-            data.Records = data.Records.ToList(); // Invalidate any previously materialized wafer-name cache.
+            data.CacheWafers(data.Records.Select(record => record.WaferId));
             data.DeviceRows = BuildDeviceRows(data.Records);
         }
         return data;
     }
 
-    internal static CsvRecord CloneRecord(CsvRecord record) => new(record.GeneratedId, record.GeneratedId == Guid.Empty ? record.Id : null)
-    {
-        WaferId = record.WaferId, SerialNumber = record.SerialNumber,
-        OriginalSerialNumber = record.OriginalSerialNumber,
-        IsFtIdentity = record.IsFtIdentity, UseFtSerialIdentity = record.UseFtSerialIdentity,
-        RetestUuid = record.RetestUuid, UuidTestNumbers = record.UuidTestNumbers,
-        UuidEncoding = record.UuidEncoding,
-        PreferCachedUuid = record.PreferCachedUuid,
-        X = record.X, Y = record.Y, Site = record.Site, Result = record.Result, SBin = record.SBin, HBin = record.HBin,
-        Product = record.Product, Program = record.Program, Lot = record.Lot,
-        StdfTestTime = record.StdfTestTime,
-        Measurements = record.Measurements
-    };
-
     internal static CsvRecord[] BuildDeviceRows(IReadOnlyList<CsvRecord> records)
     {
         var devices = new Dictionary<ChipIdentity, CsvRecord>(records.Count);
-        byte[]? rowBuffer = null;
-        try
+        for (int row = 0; row < records.Count; row++)
         {
-            foreach (var record in records)
-            {
-                if (!record.X.HasValue && !record.Y.HasValue &&
-                    string.IsNullOrWhiteSpace(record.ChipSerialNumber) &&
-                    string.IsNullOrWhiteSpace(record.Site) &&
-                    string.IsNullOrWhiteSpace(record.SBin) &&
-                    string.IsNullOrWhiteSpace(record.HBin))
-                {
-                    bool rawBlank = true;
-                    var measurements = record.Measurements;
-                    if (measurements.IsOnDisk && measurements.Schema is { } schema)
-                    {
-                        if (measurements.Count > 0)
-                        {
-                            var rawRow = measurements.ReadRow(ref rowBuffer);
-                            for (int col = 0; col < schema.Keys.Length; col++)
-                            {
-                                if (!measurements.PresentAt(col)) continue;
-                                if (rawRow.IsNumeric(col) || !rawRow.RawTextSpan(col).IsWhiteSpace())
-                                {
-                                    rawBlank = false;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        foreach (string key in measurements.Keys)
-                        {
-                            measurements.TryGetText(key, out var raw);
-                            if (!raw.IsWhiteSpace()) { rawBlank = false; break; }
-                        }
-                    }
-                    if (rawBlank) continue;
-                }
-                devices[DeviceKey(record)] = record;
-            }
-        }
-        finally
-        {
-            if (rowBuffer != null) ArrayPool<byte>.Shared.Return(rowBuffer);
+            if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
+            var record = records[row];
+            if (!record.IsBlank) devices[ChipKey(record)] = record;
         }
         return devices.Values.ToArray();
     }

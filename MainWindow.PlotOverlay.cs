@@ -36,8 +36,7 @@ public partial class MainWindow
     private void RememberPlotSelection()
     {
         if (_currentItem == null) return;
-        var selection = new PlotSelection(_currentItem,
-            _combineSites || _currentSite == TestItemSummary.CombinedSite ? null : _currentSite, _currentWafer);
+        var selection = new PlotSelection(_currentItem, _currentSite, _currentWafer);
         if (ChkHistogramStack?.IsChecked == true && !_histogramSelections.Contains(selection)) _histogramSelections.Add(selection);
         if (ChkScatterStack?.IsChecked == true && !_scatterSelections.Contains(selection)) _scatterSelections.Add(selection);
     }

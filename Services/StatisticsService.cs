@@ -34,46 +34,30 @@ public static class StatisticsService
             return SiteSigma(counts);
         }
         var sites = new Dictionary<string, (int Count, int InSpec)>(StringComparer.Ordinal);
-        if (values is TestValueColumn col)
+        for (int i = 0; i < n; i++)
         {
-            for (int i = 0; i < n; i++)
+            // Reuse the summary buffer instead of loading the same SSD pages twice.
+            string site;
+            double value;
+            if (values is TestValueColumn column)
             {
-                string rawSite = col.GetRecordAt(i).Site;
-                string site = string.IsNullOrWhiteSpace(rawSite) ? "(空)" : rawSite;
-                double v = ordered.IsEmpty ? col.GetValueAt(i) : ordered[i];
-                bool failed = (lowLimit.HasValue && v < lowLimit.Value) ||
-                    (highLimit.HasValue && v > highLimit.Value);
-                ref var counts = ref CollectionsMarshal.GetValueRefOrAddDefault(sites, site, out _);
-                counts.Count++;
-                if (!failed) counts.InSpec++;
+                site = column.GetRecordAt(i).SiteKey;
+                value = ordered.IsEmpty ? column.GetValueAt(i) : ordered[i];
             }
-        }
-        else if (values is IndexedTestValues idx)
-        {
-            for (int i = 0; i < n; i++)
+            else if (values is IndexedTestValues filtered)
             {
-                string rawSite = idx.GetRecordAt(i).Site;
-                string site = string.IsNullOrWhiteSpace(rawSite) ? "(空)" : rawSite;
-                double v = ordered.IsEmpty ? idx.GetValueAt(i) : ordered[i];
-                bool failed = (lowLimit.HasValue && v < lowLimit.Value) ||
-                    (highLimit.HasValue && v > highLimit.Value);
-                ref var counts = ref CollectionsMarshal.GetValueRefOrAddDefault(sites, site, out _);
-                counts.Count++;
-                if (!failed) counts.InSpec++;
+                site = filtered.GetRecordAt(i).SiteKey;
+                value = ordered.IsEmpty ? filtered.GetValueAt(i) : ordered[i];
             }
-        }
-        else
-        {
-            for (int i = 0; i < n; i++)
+            else
             {
-                var value = values[i];
-                string site = string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site;
-                bool failed = (lowLimit.HasValue && value.Value < lowLimit.Value) ||
-                    (highLimit.HasValue && value.Value > highLimit.Value);
-                ref var counts = ref CollectionsMarshal.GetValueRefOrAddDefault(sites, site, out _);
-                counts.Count++;
-                if (!failed) counts.InSpec++;
+                var sample = values[i];
+                site = sample.SiteKey;
+                value = sample.Value;
             }
+            ref var counts = ref CollectionsMarshal.GetValueRefOrAddDefault(sites, site, out _);
+            counts.Count++;
+            if (!(value < lowLimit || value > highLimit)) counts.InSpec++;
         }
         return SiteSigma(sites.Values);
     }

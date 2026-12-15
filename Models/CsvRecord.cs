@@ -13,6 +13,20 @@ public sealed class CsvRecord
     internal Guid GeneratedId { get; private set; }
     public CsvRecord() => GeneratedId = Guid.NewGuid();
     internal CsvRecord(Guid generatedId, string? id) { GeneratedId = generatedId; _id = id; }
+
+    // Views share the original measurements. Appending a file creates a new acquisition
+    // even when the same integrated file was imported before.
+    internal CsvRecord Copy(bool newAcquisition = false)
+    {
+        var copy = (CsvRecord)MemberwiseClone();
+        if (newAcquisition)
+        {
+            copy.GeneratedId = Guid.NewGuid();
+            copy._id = null;
+        }
+        return copy;
+    }
+
     public string Id
     {
         get => _id ??= GeneratedId.ToString("N");
@@ -36,13 +50,23 @@ public sealed class CsvRecord
     public int? X { get; set; }
     public int? Y { get; set; }
     public string Site { get; set; } = "";
+    internal const string EmptySite = "(空)";
+    internal string SiteKey => string.IsNullOrWhiteSpace(Site) ? EmptySite : Site;
     // Legacy integrated-CSV payload only; never used for classification or filtering.
     public string Result { get; set; } = "";
     public string SBin { get; set; } = "";
     public string HBin { get; set; } = "";
     private MeasurementCollection? _measurements;
     public MeasurementCollection Measurements { get => _measurements ??= new(); set => _measurements = value; }
-    // A yield-only read retains UUID fields, but still distinguishes an empty row
-    // from a row with measurements in columns outside that projection.
-    internal bool HasNonblankMeasurements { get; set; }
+    // Keep the original row's presence even when a view hides all its measurements.
+    // Parsers set this once while reading. Manually constructed rows use their cells.
+    private bool? _hasNonblankMeasurements;
+    internal bool HasNonblankMeasurements
+    {
+        get => _hasNonblankMeasurements ?? Measurements.Any(pair => !string.IsNullOrWhiteSpace(pair.Value));
+        set => _hasNonblankMeasurements = value;
+    }
+    internal bool IsBlank => !X.HasValue && !Y.HasValue && string.IsNullOrWhiteSpace(ChipSerialNumber) &&
+        string.IsNullOrWhiteSpace(Site) && string.IsNullOrWhiteSpace(SBin) && string.IsNullOrWhiteSpace(HBin) &&
+        !(IsFtIdentity && !UseFtSerialIdentity && !string.IsNullOrWhiteSpace(RetestUuid)) && !HasNonblankMeasurements;
 }

@@ -71,7 +71,7 @@ public static class IntegratedCsvService
             if (ReferenceEquals(values, row.Measurements)) result.Add(row);
             else
             {
-                var copy = DatasetService.CloneRecord(row);
+                var copy = row.Copy();
                 copy.Measurements = values;
                 result.Add(copy);
             }
@@ -326,7 +326,7 @@ public static class IntegratedCsvService
                     IsFtIdentity = ftIdentity, RetestUuid = ftIdentity ? row[15] : null, UuidTestNumbers = ftIdentity ? row[16] : "",
                     UuidEncoding = uuidEncoding ? int.Parse(row[17], CultureInfo.InvariantCulture) : 0,
                     PreferCachedUuid = extended && uuidEncoding,
-                    Site = row[5], Result = row[6], SBin = row[7], HBin = row[8],
+                    Site = row[5].Trim(), Result = row[6], SBin = row[7], HBin = row[8],
                     Product = context ? row[10] : "", Program = context ? row[11] : "", Lot = context ? row[12] : ""
                 };
                 for (int i = 0; i < items.Count; i++)

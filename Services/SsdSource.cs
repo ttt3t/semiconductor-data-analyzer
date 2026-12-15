@@ -9,7 +9,8 @@ namespace SemiconductorCsvAnalyzer.Services;
 // The footer is written last so incomplete snapshots can be discarded before any data is exposed.
 internal static class SsdSource
 {
-    private const long Magic = 0x324352535F414453;
+    // SDA_SRC3 includes the original row's nonblank-measurement flag.
+    private const long Magic = 0x334352535F414453;
     private const int Footer = 4 * sizeof(long);
 
     internal static void Write(string path, CsvParseResult data, CancellationToken token)
@@ -57,6 +58,7 @@ internal static class SsdSource
                 w.Write(r.StdfTestTime.HasValue); if (r.StdfTestTime is DateTime time) w.Write(time.ToBinary());
                 w.Write(r.IsFtIdentity); w.Write(r.UseFtSerialIdentity);
                 Optional(r.RetestUuid); w.Write(r.UuidTestNumbers); w.Write(r.UuidEncoding); w.Write(r.PreferCachedUuid);
+                w.Write(r.HasNonblankMeasurements);
                 r.Measurements.WriteLocation(w);
             }
             long index = stream.Position;
@@ -145,6 +147,7 @@ internal static class SsdSource
                 StdfTestTime = r.ReadBoolean() ? DateTime.FromBinary(r.ReadInt64()) : null,
                 IsFtIdentity = r.ReadBoolean(), UseFtSerialIdentity = r.ReadBoolean(),
                 RetestUuid = Optional(), UuidTestNumbers = Shared(), UuidEncoding = r.ReadInt32(), PreferCachedUuid = r.ReadBoolean(),
+                HasNonblankMeasurements = r.ReadBoolean(),
                 Measurements = MeasurementCollection.ReadLocation(r, schema, raw, nativeStdf ? positions?[i] ?? i : -1)
             });
         }

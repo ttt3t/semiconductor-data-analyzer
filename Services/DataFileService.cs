@@ -134,7 +134,8 @@ public static class DataFileService
         {
             if (SerialNumberService.Normalize(result, !stdf && !integrated && config.SerialNumberColumn <= 0))
                 result.SerialNumberNotice = $"文件“{Path.GetFileName(path)}”：{result.SerialNumberNotice}";
-            result = yieldOnly ? YieldReadProjection.PrepareIdentity(result, config) : RetestIdentityService.Prepare(result, config);
+            result = yieldOnly ? YieldReadProjection.PrepareIdentity(result, config) :
+                RetestIdentityService.Prepare(result, config, freshImport: true);
             ImportProgress.Report(1, true);
             return result;
         }

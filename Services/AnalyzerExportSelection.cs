@@ -30,7 +30,7 @@ internal sealed record AnalyzerExportSelection(CsvParseResult Source, ExportTest
         {
             AnalysisOperation.CheckCancellation();
             if (!selectedWafers.Contains(record.WaferId)) continue;
-            string? site = combineSites ? null : string.IsNullOrWhiteSpace(record.Site) ? "(空)" : record.Site;
+            string? site = combineSites ? null : record.SiteKey;
             string? wafer = combineWafers ? null : record.WaferId;
             if (!testIdsByScope.TryGetValue((site, wafer), out var allowed)) continue;
             if (representedScopes.Add((site, wafer))) tests.UnionWith(allowed);
@@ -38,7 +38,7 @@ internal sealed record AnalyzerExportSelection(CsvParseResult Source, ExportTest
             if (ReferenceEquals(measurements, record.Measurements)) records.Add(record);
             else
             {
-                var copy = DatasetService.CloneRecord(record);
+                var copy = record.Copy();
                 copy.Measurements = measurements;
                 records.Add(copy);
             }

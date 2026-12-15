@@ -35,7 +35,7 @@ public sealed class TestItemData
     public double? HighLimit { get; set; }
     internal string? NonNumericLowLimitText { get; set; }
     internal string? NonNumericHighLimitText { get; set; }
-    public TestValueColumn Values { get; } = new();
+    public TestValueColumn Values { get; internal set; } = new();
     public TestErrorRows Errors { get; } = new();
 }
 

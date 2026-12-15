@@ -25,18 +25,20 @@ public static partial class DatasetService
                 index.Add(id(source.Records[row]), row);
             }
             var rows = new int[records.Count];
+            bool sameOrder = records.Count == source.Records.Count;
             List<int>? changedRows = null;
             for (int row = 0; row < records.Count; row++)
             {
                 if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
                 rows[row] = index[id(records[row])];
+                sameOrder &= rows[row] == row;
                 if (!ReferenceEquals(records[row].Measurements, source.Records[rows[row]].Measurements))
                     (changedRows ??= new()).Add(row);
             }
-            BindColumns(rows, changedRows, index, id);
+            BindColumns(sameOrder && changedRows == null ? null : rows, changedRows, index, id);
         }
 
-        void BindColumns<TKey>(int[] rows, List<int>? changedRows, Dictionary<TKey, int> index, Func<CsvRecord, TKey> id)
+        void BindColumns<TKey>(int[]? rows, List<int>? changedRows, Dictionary<TKey, int> index, Func<CsvRecord, TKey> id)
             where TKey : notnull
         {
             // Once the forward mapping is complete, errors only need the reverse lookup.
@@ -54,7 +56,8 @@ public static partial class DatasetService
                 AnalysisOperation.CheckCancellation();
                 if (testIds != null && !testIds.Contains(original.Id)) continue;
                 var item = CloneItem(original);
-                item.Values.InitializeView(original.Values, records, rows, item.Id, changedRows);
+                if (rows == null) item.Values = original.Values.ShareWithRows(records);
+                else item.Values.InitializeView(original.Values, records, rows, item.Id, changedRows);
                 item.Errors.Reset(item.Values.OnSsd ? records : null);
                 foreach (var error in original.Errors)
                     if (index.TryGetValue(id(error), out int row) && records[row].Measurements.ContainsKey(item.Id))

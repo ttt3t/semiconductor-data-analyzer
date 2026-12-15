@@ -15,7 +15,8 @@ static class Probe
     {
         try
         {
-            string root=Path.GetFullPath(args[0]);Directory.CreateDirectory(root);string logs=Path.Combine(root,"logs");
+            string root=Path.GetFullPath(args[0]);Directory.CreateDirectory(root);
+            string logs=Path.Combine(root,"logs",Guid.NewGuid().ToString("N"));
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, Path.Combine(root, "user"));
             var app=new App();app.InitializeComponent();app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
             var item=new TestItemData{Id="a",Name="Repro_Item",DisplayName="Repro_Item",TestNumber="123",LowLimit=0,HighLimit=1};

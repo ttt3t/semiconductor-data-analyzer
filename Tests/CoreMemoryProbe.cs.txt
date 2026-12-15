@@ -217,6 +217,116 @@ static class Probe
             label + " retains only configured UUID measurements");
         return projected;
     }
+    static void FtIdentityViews()
+    {
+        using var operation = new AnalysisOperation();
+        var config = Config();
+        config.TestMode = TestAnalysisMode.FT;
+        config.UuidTestNumbers = ["101"];
+        var path = WriteCsv("ft-override.csv", "A,0,0,1,5,5,W1,NOID,12\nB,1,0,1,1,1,W1,NOID,1\nC,2,0,2,1,1,W1,00123,bad\n");
+        var source = new CsvImportSource(path, WaferOverride: "W2", LotOverride: "LOT");
+        var data = DatasetService.LoadSources([source], config);
+        var copy = data.Items[0].Values.Single();
+        copy.Site = "other";
+        Check(copy.RawText == "00123" && data.Records[2].Site == "2", "editing a value's identity preserves raw text and leaves the source intact");
+        foreach (var read in new[] { data, DatasetService.LoadSources([source], config) })
+        {
+            var item = read.Items[1];
+            var row = SummaryService.Build([item], ["1", "2"], read.Wafers, true, false, config).Single();
+            Check(row.Wafer == "W2" && row.Count == 2 && row.Fails == 1 && row.Eorr == 1 &&
+                item.Values.SharesRows(read.Records) && item.Values.GetRecordAt(0).Lot == "LOT" &&
+                ReferenceEquals(item.Errors.Single(), read.Records[2]), "FT wafer override binds valid and error rows on initial and repeated reads");
+        }
+        var cp = RetestIdentityService.Prepare(data, Config());
+        var ft = RetestIdentityService.Prepare(cp, config);
+        Check(!cp.Records[0].IsFtIdentity && data.Records[0].IsFtIdentity && ft.Records[0].IsFtIdentity &&
+            ReferenceEquals(cp.Items[1].Values.GetRecordAt(0), cp.Records[0]) &&
+            ReferenceEquals(ft.Items[1].Errors.Single(), ft.Records[2]), "CP/FT switches rebind columns without changing the previous view");
+        var original = data.Items[1].Values;
+        var rebound = ft.Items[1].Values;
+        var numbers = typeof(TestValueColumn).GetField("_numbers", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        Check(original.OnSsd ? ReferenceEquals(original.Storage, rebound.Storage) :
+            ReferenceEquals(numbers.GetValue(original), numbers.GetValue(rebound)),
+            "identity changes share numeric storage directly without chaining intermediate row tables");
+        cp.Items[1].Values[0] = new(cp.Records[0], 8);
+        Check(original[0].Value == 12 && rebound[0].Value == 12 && cp.Items[1].Values[0].Value == 8,
+            "editing a rebound column detaches its numeric storage");
+
+        string partial = P("ft-without-uuid-column.csv");
+        IntegratedCsvService.SaveRows(partial, [data.Items[1]], data.Records);
+        config.MissingTokens.Add("NOID");
+        var reopened = DataFileService.Parse(partial, config);
+        var projected = DataFileService.ReadForYield(partial, config, default);
+        Check(reopened.MissingUuidCount == 2 && projected.MissingUuidCount == 2 &&
+            DatasetService.SelectRetests(reopened, RetestMode.Last).Records.Count == 3 &&
+            reopened.Records[2].RetestUuid == "00123", "cached UUIDs honor new missing tokens without the original column");
+    }
+    static void ChipCounts()
+    {
+        using var operation = new AnalysisOperation();
+        var config = Config();
+        var path = WriteCsv("chip-counts.csv",
+            "A,,,1,5,5,W1,X,12\nA,,,2,1,1,W1,X,1\n,,,,,,,,\nB,,,1,5,5,W1,Y,11\n");
+        var cp = DataFileService.Parse(path, config);
+        var bins = BinStatisticsService.Build(cp.Records, RetestMode.Last, config);
+        var wafer = WaferStatisticsService.Build(cp.Records, RetestMode.Last, config);
+        var export = FailChipXlsxService.Save(P("nonblank-fail.xlsx"), cp, config, cp.Wafers, RetestMode.Last);
+        Check(cp.Records.Count == 4 && cp.Items[1].Errors.Count == 1 && cp.DeviceCount == 2 &&
+            DatasetService.SelectRetests(cp, RetestMode.Last).DeviceCount == 2, "CP device count uses original SN without XY and preserves blank measurement errors");
+        Check(bins.ChipCount == 2 && bins.MissingHBin == 0 && wafer.ChipCounts.Sum() == 2 &&
+            wafer.Wafers.SequenceEqual(["W1"]) && export.FailChips == 1 && export.RetestGoodChips == 1,
+            "empty rows cannot become chips in BIN, wafer statistics or Fail XLSX");
+        var noId = WriteCsv("no-id.csv", ",,,,,,,42,1\n,,,,,,,,\n");
+        foreach (var measured in new[] { DataFileService.Parse(noId, config), DataFileService.Parse(noId, config) })
+            Check(measured.DeviceCount == 1 && BinStatisticsService.Build(measured.Records, RetestMode.Last, config).ChipCount == 1 &&
+                SimulationSnapshot.Build(measured, config, RetestMode.Last, default).Count == 1,
+                "a nonblank measurement without any identity still counts as an independent device on each read");
+
+        var across = WriteCsv("across-wafer.csv",
+            "A,1,1,1,1,1,W1,001,1\nA,2,2,2,5,5,W2,001,11\nB,3,3,1,1,1,W2,002,2\n");
+        config.TestMode = TestAnalysisMode.FT;
+        foreach (bool bySerial in new[] { false, true })
+        {
+            config.UuidTestNumbers = bySerial ? [] : ["101"];
+            var ft = DataFileService.Parse(across, config);
+            foreach (var (mode, prefer, expected) in new[] { (RetestMode.First, false, new[] { 1, 1 }),
+                (RetestMode.Last, false, new[] { 0, 2 }), (RetestMode.Last, true, new[] { 1, 1 }) })
+            {
+                config.PreferGoodRetest = prefer;
+                var byWafer = WaferStatisticsService.Build(ft.Records, mode, config);
+                var total = BinStatisticsService.Build(ft.Records, mode, config);
+                Check(byWafer.ChipCounts.SequenceEqual(expected) && byWafer.ChipCounts.Sum() == total.ChipCount &&
+                    byWafer.HBinRows.Single(row => row.Bin == "1").Counts.Sum() == total.PassCount,
+                    $"FT wafer counts follow whole-chip selection across wafer changes, serial={bySerial}, mode={mode}, prefer={prefer}");
+            }
+        }
+    }
+    static void RetestRanges()
+    {
+        using var operation = new AnalysisOperation();
+        var config = Config();
+        var path = WriteCsv("range-retests.csv", "A,1,1,1,1,1,W1,1,1\nB,1,1, 1 ,5,5,W1,2,12\n" +
+            "C,1,1,1,1,1,W1,3,1\nD,2,2,ALL,5,5,W1,4,13\nE,2,2,ALL,1,1,W1,5,1\n");
+        var data = DataFileService.Parse(path, config);
+        SampleRange fail = new(data.Items[1].Id, 11, null);
+        var matches = SampleFilterService.Apply(data, [fail], RetestMode.OnlyRetests);
+        Check(matches.Records.Select(r => r.SerialNumber).SequenceEqual(["A", "B", "C"]) &&
+            DatasetService.SelectRetests(matches, RetestMode.OnlyRetests).Items[1].Values.Select(v => v.Value).SequenceEqual([12d, 1d]) &&
+            SampleFilterService.Apply(data, [fail], RetestMode.Last).Records.Count == 0,
+            "only-retest filters keep any matching retest and ignore matches limited to the first test");
+        Check(SampleFilterService.Apply(data, [fail, new(data.Items[0].Id, 3, 3)], RetestMode.OnlyRetests).Records.Count == 3,
+            "separate retests can satisfy different range conditions on one chip");
+        var sites = SummaryService.CollectSites(data.Items, data.Records);
+        var rows = SummaryService.Build([data.Items[1]], sites, false, config);
+        Check(rows.Count == 2 && rows.Single(row => row.Site == "1") is { Count: 3, Fails: 1 },
+            "padding around CSV Site does not split counts or hide failures");
+        Check(rows.Single(row => row.Site == "ALL") is { Count: 2, IsCombined: false, SiteSigma: null },
+            "a literal Site named ALL is distinct from the combined row");
+        config.XColumn = 22;
+        Reject<InvalidDataException>(() => DataFileService.Parse(path, config), "invalid X column cannot silently change CP retest matching");
+        config.XColumn = 0; config.SBinColumn = 22;
+        Reject<InvalidDataException>(() => DataFileService.ReadForYield(path, config, default), "yield projection rejects an out-of-range SBIN column");
+    }
     static void Projections()
     {
         var config = Config();
@@ -507,7 +617,7 @@ static class Probe
         Check(marks.CreateMask(ftSeries)[3] && !marks.CreateMask(ftSeries)[4], "missing FT UUID uses unique record identity");
         marks.AddRectangle(ftSeries, 6, 6, 0, 0);
         Check(!marks.CreateMask(ftSeries)[6], "same source SN in a different acquisition does not inherit a mark");
-        var clone = DatasetService.CloneRecord(ft[5]); clone.SerialNumber = "1000";
+        var clone = ft[5].Copy(); clone.SerialNumber = "1000";
         Check(marks.CreateMask(ScatterSeries.Build(new[] { new TestValue(clone, 5) }, null, null, trackChips: true)).Single(), "cloned views preserve acquisition marking after display SN changes");
         marks.AddRectangle(ftSeries, 8, 8, 0, 0);
         Check(marks.CreateMask(ftSeries)[7] && !marks.CreateMask(ftSeries)[8], "missing CP identity does not merge unrelated records");
@@ -626,6 +736,14 @@ static class Probe
         var ft = FailChipXlsxService.Save(ftPath, new CsvParseResult { Items = data.Items, Records = ftRecords }, config, new[] { "W", "W2" }, RetestMode.All);
         using (var book = new ClosedXML.Excel.XLWorkbook(ftPath))
             Check(ft.FailChips == 1 && ft.RetestGoodChips == 1 && book.Worksheet(2).RowsUsed().Skip(7).Count() == 2, "FT UUID follows one chip across wafer and XY changes into correct sheet");
+        var cpRows = records.Where(r => r.X is 3 or 4).Select(r => r.Copy()).ToList();
+        foreach (var row in cpRows) row.RetestUuid = "cached-FT-uuid";
+        var cpPath = P("cp-first-after-ft.xlsx");
+        var cp = FailChipXlsxService.Save(cpPath, new CsvParseResult { Items = data.Items, Records = cpRows }, config, ["W"], RetestMode.First);
+        using (var book = new ClosedXML.Excel.XLWorkbook(cpPath))
+            Check(cp.ReferenceSerial == "other-first" && book.Worksheet(1).Cell("E8").GetString() == cp.ReferenceSerial &&
+                book.Worksheet(1).Cell("E9").GetString() == "f-first",
+                "CP export after FT uses the serial and returns the actual reference row from the chosen round");
         string clippedPath = P("compact-outliers.xlsx");
         FailChipXlsxService.Save(clippedPath, data, config, new[] { "W" }, RetestMode.All, 1);
         using (var book = new ClosedXML.Excel.XLWorkbook(clippedPath))
@@ -762,7 +880,8 @@ static class Probe
             folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
             new SsdStorage(args.Contains("--ssd"), 256).Save();
-            ExactQuantiles(); HistogramLookup(); ScatterReferenceConfig(); Views(); SelectionMatrix(); Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); CompactFailExport();
+            ExactQuantiles(); HistogramLookup(); ScatterReferenceConfig(); Views(); SelectionMatrix(); FtIdentityViews(); ChipCounts(); RetestRanges();
+            Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); CompactFailExport();
             Console.WriteLine($"ALL {checks} CORE MEMORY CHECKS PASSED"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

@@ -16,7 +16,9 @@ public sealed class TestItemSummary : INotifyPropertyChanged
     public string HBin => Data.HBin;
     public string Unit => Data.ShownUnit;
 
-    public string Site { get; set; } = "";
+    // Null is the combined scope. "ALL" is also a valid source label.
+    internal string? SiteFilter { get; set; }
+    public string Site { get => SiteFilter ?? CombinedSite; set => SiteFilter = value; }
     public string Wafer { get; set; } = CombinedWafer;
     // Keep this explicit: a source wafer may itself be named "ALL".
     public bool IsWaferCombined { get; set; } = true;
@@ -63,5 +65,5 @@ public sealed class TestItemSummary : INotifyPropertyChanged
     public double LslSort => NumericText.SortKey(Data?.DisplayLowLimit);
     public double UslSort => NumericText.SortKey(Data?.DisplayHighLimit);
 
-    public bool IsCombined => Site == CombinedSite;
+    public bool IsCombined => SiteFilter == null;
 }

@@ -1,8 +1,8 @@
 # Git Bash 命令行
 
-从 V2.1.13 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.13 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.13) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 V2.1.14 Release 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.14 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.14) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.13 CLI，可通过 `--help` 查看命令。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.14 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -66,7 +66,7 @@ CLI 启动时会读取当前用户在桌面端保存的模式、目录和工作�
 
 ## 筛选并导出
 
-`analyze` 和 `export` 共用 `--filter`，可以按 SBIN、批次／晶圆与测项范围组合筛选。先用 `analyze` 核对样品数和测项，再用相同条件导出。样品筛选完成后，复测选择与 Fail 分类使用筛选范围内的完整芯片历史，`--site`、`--wafer` 和 `--test` 只限制最终输出。`.csv` 是可重新打开的整合 CSV，`.xlsx` 是 Fail 芯片与复测良品工作簿。 [筛选 JSON 和导出参数](../Skills/csv-analyzer/references/cli-workflows.md#筛选和导出)
+`analyze` 和 `export` 共用 `--filter`，可以按 SBIN、批次／晶圆与测项范围组合筛选。先用 `analyze` 核对样品数和测项，再用相同条件导出。使用 `--retest retests` 时，某一测项有任一次复测命中范围即满足该项条件，首测不参与匹配。样品筛选完成后，复测选择与 Fail 分类使用筛选范围内的完整芯片历史，`--site`、`--wafer` 和 `--test` 只限制最终输出。`.csv` 是可重新打开的整合 CSV，`.xlsx` 是 Fail 芯片与复测良品工作簿。 [筛选 JSON 和导出参数](../Skills/csv-analyzer/references/cli-workflows.md#筛选和导出)
 
 ```bash
 "$CLI" analyze --file "$file" --ini "$ini" --filter "$filter_json" --test 101

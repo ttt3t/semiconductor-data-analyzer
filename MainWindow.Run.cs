@@ -166,7 +166,7 @@ public partial class MainWindow
                     ? $"首测 Run {record.SerialNumber} · 第 {_runIndex + 1} / {RunData.RunRecords.Count} 颗复测芯片\n同一芯片的各轮 Value 按行显示，未测留空。"
                     : _data.Temperatures != null
                     ? $"Run {record.SerialNumber} · 第 {_runIndex + 1} / {RunData.RunRecords.Count} 颗芯片\n按芯片身份对齐各步骤的 Value，未测留空。序列号取首个实测步骤。"
-                    : $"Run {record.SerialNumber} · 第 {_runIndex + 1} / {RunData.RunRecords.Count} 条原始记录\n{record.WaferId} · Site {SiteKey(record.Site)}\n输入序列号后回车；上下键或箭头按导入顺序切换。Value 不受复测统计口径影响。";
+                    : $"Run {record.SerialNumber} · 第 {_runIndex + 1} / {RunData.RunRecords.Count} 条原始记录\n{record.WaferId} · Site {record.SiteKey}\n输入序列号后回车；上下键或箭头按导入顺序切换。Value 不受复测统计口径影响。";
             }
             else RunTextBox.ToolTip = "打开数据后，按序列号浏览原始测量值。";
             var current = available ? RunData.RunRecords[_runIndex] : null;
@@ -234,7 +234,7 @@ public partial class MainWindow
             ? $"首测 Run {record.SerialNumber} · 第 {index + 1}/{RunData.RunRecords.Count} 颗复测芯片 · {record.Lot} · {record.WaferId}"
             : _data.Temperatures != null
             ? $"Run {record.SerialNumber} · 第 {index + 1}/{RunData.RunRecords.Count} 颗 · {record.Lot} · {record.WaferId} · 跨温 Value 已对齐"
-            : $"Run {record.SerialNumber} · 第 {index + 1}/{RunData.RunRecords.Count} 条 · {record.WaferId} · Site {SiteKey(record.Site)}";
+            : $"Run {record.SerialNumber} · 第 {index + 1}/{RunData.RunRecords.Count} 条 · {record.WaferId} · Site {record.SiteKey}";
     }
 
     private void RefreshRunValues(bool refreshView = true)
@@ -267,7 +267,7 @@ public partial class MainWindow
 
         void Update(CsvRecord? record, int step)
         {
-            string site = record == null ? "" : SiteKey(record.Site);
+            string site = record?.SiteKey ?? "";
             bool included = record != null && (includedRecords == null || includedRecords.Contains(record));
             var targets = summaries is SummaryService.GroupedSummaries groups
                 ? groups.RunRows(site, included ? record!.WaferId : null, step) : summaries;

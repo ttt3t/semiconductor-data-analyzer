@@ -19,20 +19,7 @@ public struct TestValue
     private CsvRecord EditableIdentity()
     {
         if (_record == null) _record = new CsvRecord { Id = "" };
-        else if (_shared)
-            _record = new CsvRecord
-            {
-                Id = _record.Id, WaferId = _record.WaferId, SerialNumber = _record.SerialNumber,
-                OriginalSerialNumber = _record.OriginalSerialNumber,
-                IsFtIdentity = _record.IsFtIdentity, UseFtSerialIdentity = _record.UseFtSerialIdentity,
-                RetestUuid = _record.RetestUuid, UuidTestNumbers = _record.UuidTestNumbers,
-                UuidEncoding = _record.UuidEncoding,
-                PreferCachedUuid = _record.PreferCachedUuid,
-                Site = _record.Site, Result = _record.Result, SBin = _record.SBin, HBin = _record.HBin,
-                Product = _record.Product, Program = _record.Program, Lot = _record.Lot,
-                StdfTestTime = _record.StdfTestTime,
-                X = _record.X, Y = _record.Y
-            };
+        else if (_shared) _record = _record.Copy();
         _shared = false;
         return _record;
     }
@@ -40,6 +27,7 @@ public struct TestValue
     public string RecordId { get => _record?.Id ?? ""; set => EditableIdentity().Id = value; }
     public string SerialNumber { get => _record?.SerialNumber ?? ""; set => EditableIdentity().SerialNumber = value; }
     public string Site { get => _record?.Site ?? ""; set => EditableIdentity().Site = value; }
+    internal string SiteKey => _record?.SiteKey ?? CsvRecord.EmptySite;
     public string Result { get => _record?.Result ?? ""; set => EditableIdentity().Result = value; }
     public string SBin { get => _record?.SBin ?? ""; set => EditableIdentity().SBin = value; }
     public string HBin { get => _record?.HBin ?? ""; set => EditableIdentity().HBin = value; }

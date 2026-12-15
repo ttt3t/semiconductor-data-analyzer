@@ -206,7 +206,7 @@ public sealed class ScatterSeries
             int wafer = 0;
             if (order == ScatterOrder.Wafer && !wafers.TryGetValue(value.WaferId, out wafer))
                 wafers[value.WaferId] = wafer = wafers.Count;
-            string site = order != ScatterOrder.Site ? "" : string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site;
+            string site = order == ScatterOrder.Site ? value.SiteKey : "";
             keys[i] = new(i, wafer, order == ScatterOrder.Site ? NumericText.SortKey(site) : 0, site,
                 NumericText.SortKey(value.SerialNumber), value.SerialNumber);
         }

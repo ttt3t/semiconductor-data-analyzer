@@ -11,16 +11,15 @@ public static class MapDataService
             data = DatasetService.SelectRetests(data, RetestMode.Last, config);
             item = data.Items.Single(i => i.Id == item.Id);
         }
-        bool IncludeSite(string value) => site == null || (string.IsNullOrWhiteSpace(value) ? "(空)" : value) == site;
         // Pool all wafer measurements once. A wafer switch must not change the meaning of a color.
         // Retain the PF map's existing valid-measurement and Site population.
-        var scale = HeatmapScale.Create(item.Values.Where(v => IncludeSite(v.Site)).Select(v => v.Value * item.DisplayFactor));
+        var scale = HeatmapScale.Create(item.Values.Where(v => site == null || v.SiteKey == site).Select(v => v.Value * item.DisplayFactor));
         return data.Records.GroupBy(r => (Lot: r.Lot.Trim(), r.WaferId)).Select(group =>
         {
             string wafer = group.Key.WaferId;
             var latest = new Dictionary<(int X, int Y), CsvRecord>();
             foreach (var record in group)
-                if (IncludeSite(record.Site) && record.X.HasValue && record.Y.HasValue &&
+                if ((site == null || record.SiteKey == site) && record.X.HasValue && record.Y.HasValue &&
                     record.Measurements.ContainsKey(item.Id)) latest[(record.X.Value, record.Y.Value)] = record;
             var dies = latest.Values.Select(r =>
             {

@@ -89,10 +89,11 @@ public static partial class SampleFilterService
             AnalysisOperation.CheckCancellation();
             var key = DatasetService.ChipKey(record);
             if (!matches.TryGetValue(key, out var flags)) matches[key] = flags = new bool[rules.Count];
+            // OnlyRetests may retain several readings per item. A later miss cannot undo a hit.
             for (int i = 0; i < rules.Count; i++)
-                if (record.Measurements.ContainsKey(rules[i].ItemId))
-                    flags[i] = resolved[i].ForRecord(record) is { } interval && ReadValue(record, rules[i].ItemId) is double value &&
-                        interval.Matches(value, rules[i].Outside);
+                if (!flags[i] && ReadValue(record, rules[i].ItemId) is double value &&
+                    resolved[i].ForRecord(record) is { } interval && interval.Matches(value, rules[i].Outside))
+                    flags[i] = true;
         }
         return row => matches.TryGetValue(DatasetService.ChipKey(data.Records[row]), out var flags) &&
             (union ? flags.Contains(true) : !flags.Contains(false));

@@ -42,15 +42,7 @@ public static class DetailCalculator
     {
         var values = request.Item.Values;
         if (request.Site == null && request.Wafer == null) return values;
-        var filtered = new List<int>();
-        for (int i = 0; i < values.Count; i++)
-        {
-            if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-            var value = values.GetRecordAt(i);
-            if ((request.Site == null || (string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site) == request.Site) &&
-                (request.Wafer == null || value.WaferId == request.Wafer)) filtered.Add(i);
-        }
-        return new IndexedTestValues(values, filtered);
+        return IndexedTestValues.ForScope(values, request.Site, request.Wafer, token);
     }
 
     internal static ScatterSeries BuildScatter(DetailRequest request, IReadOnlyList<TestValue> values, CancellationToken token) =>

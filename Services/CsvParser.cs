@@ -41,7 +41,7 @@ public sealed partial class CsvParseResult
     private List<CsvRecord>? _wafersSource;
     private int _wafersRecordCount = -1;
     private IReadOnlyList<string>? _wafersCache;
-    internal void CacheMergedWafers(IEnumerable<string> wafers)
+    internal void CacheWafers(IEnumerable<string> wafers)
     {
         _wafersSource = Records;
         _wafersRecordCount = Records.Count;
@@ -112,10 +112,21 @@ public static class CsvParser
         stamp.Validate(input);
         if (rowCount < config.DataStartRow)
             throw new InvalidDataException($"CSV 行数不足，需要至少 {config.DataStartRow} 行");
-        if (config.WaferColumn > maxCols)
-            throw new InvalidDataException($"WaferColumn ({config.WaferColumn}) 超出 CSV 实际列数 ({maxCols})");
-        if (new[] { config.ProductColumn, config.ProgramColumn, config.LotColumn, config.HBinColumn }.Any(c => c > maxCols))
-            throw new InvalidDataException("产品 / 程序 / 批次 / HBIN 的配置列号超出 CSV 实际列数。");
+        var identityColumns = new HashSet<int>();
+        foreach (var (name, column) in new[]
+        {
+            (nameof(config.SerialNumberColumn), config.SerialNumberColumn),
+            (nameof(config.XColumn), config.XColumn), (nameof(config.YColumn), config.YColumn),
+            (nameof(config.SiteColumn), config.SiteColumn), (nameof(config.WaferColumn), config.WaferColumn),
+            (nameof(config.SBinColumn), config.SBinColumn), (nameof(config.HBinColumn), config.HBinColumn),
+            (nameof(config.ProductColumn), config.ProductColumn), (nameof(config.ProgramColumn), config.ProgramColumn),
+            (nameof(config.LotColumn), config.LotColumn)
+        })
+        {
+            if (column > maxCols)
+                throw new InvalidDataException($"{name} ({column}) 超出 CSV 实际列数 ({maxCols})，请修正列号或将未使用的列设为 0。");
+            if (column > 0) identityColumns.Add(column);
+        }
         if (maxCols < config.TestItemStartColumn)
             throw new InvalidDataException($"CSV 实际列数 ({maxCols}) 小于配置的 TestItemStartColumn ({config.TestItemStartColumn})");
         if (config.TestItemColumns.Any(c => c < 1 || c > maxCols))
@@ -138,8 +149,6 @@ public static class CsvParser
 
         var items = new List<TestItemData>();
         var nameCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var identityColumns = new[] { config.SerialNumberColumn, config.XColumn, config.YColumn, config.SiteColumn,
-            config.WaferColumn, config.SBinColumn, config.HBinColumn, config.ProductColumn, config.ProgramColumn, config.LotColumn }.ToHashSet();
         var parentNames = new string[nameHeaders.Length];
 
         var measurementColumns = config.TestItemColumns.Count > 0 ? config.TestItemColumns.Select(c => c - 1)
@@ -256,7 +265,7 @@ public static class CsvParser
                 }
 
                 string sn = GetCell(rowCells, config.SerialNumberColumn - 1);
-                string site = config.SiteColumn > 0 ? GetCell(rowCells, config.SiteColumn - 1) : "";
+                string site = GetCell(rowCells, config.SiteColumn - 1).Trim();
                 int? x = config.XColumn > 0 ? ParseIntOrNull(GetCell(rowCells, config.XColumn - 1)) : null;
                 int? y = config.YColumn > 0 ? ParseIntOrNull(GetCell(rowCells, config.YColumn - 1)) : null;
                 string sbin = config.SBinColumn > 0 ? GetCell(rowCells, config.SBinColumn - 1).Trim() : "";

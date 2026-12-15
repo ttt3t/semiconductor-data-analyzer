@@ -28,7 +28,7 @@ public static class FailChipXlsxService
         var selected = IntegratedCsvService.SelectRecords(data, wafers, mode, config, fullHistory);
         var byId = selected.ToDictionary(r => r.Id, StringComparer.Ordinal);
         var classifier = new HBinClassifier(config);
-        var chips = source.GroupBy(DatasetService.ChipKey).Select(g =>
+        var chips = source.Where(r => !r.IsBlank).GroupBy(DatasetService.ChipKey).Select(g =>
         {
             var history = g.ToList();
             var final = history[^1];
@@ -83,9 +83,9 @@ public static class FailChipXlsxService
             if (measured > 0 && (measured > coverage || measured == coverage && score / measured < best))
             { reference = chip; coverage = measured; best = score / measured; }
         }
-        // Keep the existing reference in the Fail comparison sheet only.
-        if (fails.Length == 0) reference = null;
-        var output = (reference == null ? Enumerable.Empty<Chip>() : new[] { reference }).Concat(fails).ToArray();
+        var output = reference == null ? fails : fails.Prepend(reference).ToArray();
+        var absentTokens = config.NotApplicableTokens.Concat(config.MissingTokens).Append(StdfParser.NotApplicableValue)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         void ValidateRows(IReadOnlyList<Chip> sheetChips)
         {
             long totalRows = 7L + sheetChips.Sum(c => (long)c.Rows.Count);
@@ -135,7 +135,8 @@ public static class FailChipXlsxService
                             IEnumerable<(string, double?, uint)> Cells()
                             {
                                 string[] identity = { label, record.WaferId, record.X?.ToString() ?? "", record.Y?.ToString() ?? "",
-                                    record.UseFtSerialIdentity ? record.ChipSerialNumber : record.RetestUuid ?? record.SerialNumber,
+                                    !record.IsFtIdentity ? record.SerialNumber :
+                                        record.UseFtSerialIdentity ? record.ChipSerialNumber : record.RetestUuid ?? "",
                                     record.Site, order[record.Id] == 0 ? "首测" : "复测 " + order[record.Id], record.OriginalSerialNumber ?? record.SerialNumber,
                                     record.SBin, record.HBin, classifier.Classify(record.HBin).ToString(), record.Id };
                                 for (int i = 0; i < identity.Length; i++) yield return T(identity[i], i == 10 ? classifier.Classify(record.HBin) == OriginalDisposition.Pass ? passStyle : failStyle : identityStyle);
@@ -146,8 +147,7 @@ public static class FailChipXlsxService
                                     if (!rows.TryNumber(i, out double number))
                                     {
                                         string raw = rows.Text(i);
-                                        bool absent = config.NotApplicableTokens.Concat(config.MissingTokens).Append(StdfParser.NotApplicableValue).Contains(raw.Trim(), StringComparer.OrdinalIgnoreCase);
-                                        yield return T(raw, absent ? absentStyle : invalidStyle); continue;
+                                        yield return T(raw, absentTokens.Contains(raw.Trim()) ? absentStyle : invalidStyle); continue;
                                     }
                                     if (bounds != null && (number < bounds[i].Lower || number > bounds[i].Upper)) { yield return T("", absentStyle); continue; }
                                     bool failed = item.LowLimit.HasValue && number < item.LowLimit || item.HighLimit.HasValue && number > item.HighLimit;
@@ -163,7 +163,7 @@ public static class FailChipXlsxService
                 workbook.Workbook.Save();
             }
             AnalysisOperation.CheckCancellation(); File.Move(temp, path, overwrite);
-            return new(fails.Length, output.Sum(c => c.Rows.Count) + retestGoods.Sum(c => c.Rows.Count), reference?.History[^1].SerialNumber)
+            return new(fails.Length, output.Sum(c => c.Rows.Count) + retestGoods.Sum(c => c.Rows.Count), reference?.Rows[^1].SerialNumber)
                 { RetestGoodChips = retestGoods.Length };
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

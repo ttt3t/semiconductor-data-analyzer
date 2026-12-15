@@ -101,6 +101,10 @@ def fails(code, *args):
     response = json.loads(process.stdout)
     assert process.returncode == code and not response["ok"], response
 
+def cells(zip_file, sheet):
+    doc = ElementTree.fromstring(zip_file.read(f"xl/worksheets/sheet{sheet}.xml"))
+    return [["".join(c.itertext()) for c in row] for row in doc.findall(".//{*}row")]
+
 created = result("create")
 products = result("products")["products"]
 assert products[0]["id"] == created["id"] and products[0]["steps"][0]["name"] == "常温"
@@ -147,9 +151,9 @@ with ZipFile(workbook, "w") as output:
         rows = [("SN", "X", "Y", "Site", "SBIN", "HBIN", "Wafer", "Voltage"),
                 ("LSL", "", "", "", "", "", "", "0"), ("USL", "", "", "", "", "", "", "10"),
                 ("Test Num", "", "", "", "", "", "", "101"), ("003", "3", "1", "2", "1", "1", "W01", measured)]
-        cells = [f'<row r="{i}">' + ''.join(f'<c r="{chr(65 + j)}{i}" t="inlineStr"><is><t>{v}</t></is></c>'
+        xml_rows = [f'<row r="{i}">' + ''.join(f'<c r="{chr(65 + j)}{i}" t="inlineStr"><is><t>{v}</t></is></c>'
                 for j, v in enumerate(row) if v) + '</row>' for i, row in enumerate(rows, 1)]
-        output.writestr(f"xl/worksheets/{member}.xml", f'<worksheet xmlns="{ns}"><sheetData>' + ''.join(cells) + '</sheetData></worksheet>')
+        output.writestr(f"xl/worksheets/{member}.xml", f'<worksheet xmlns="{ns}"><sheetData>' + ''.join(xml_rows) + '</sheetData></worksheet>')
 assert run("inspect", "--file", workbook)["worksheets"][0]["hidden"]
 sheet = run("register", "--catalog", folder / "catalog.json", "--product", created["id"], "--step", "常温",
             "--lot", "LOT-EXCEL", "--file", workbook)["registrations"][0]
@@ -273,10 +277,19 @@ uuid_file.write_text("SN,X,Y,Site,SBIN,HBIN,Wafer,UUID,Voltage\nLSL,,,,,,,,0\nUS
 identity_catalog = folder / "identity.json"
 identity_product = run("create-product", "--catalog", identity_catalog, "--name", "identity", "--ini", uuid_ini)
 product = ["--catalog", identity_catalog, "--product", identity_product["id"]]
-registration = ["register", *product, "--step", identity_product["steps"][0]["id"], "--lot", "L", "--file", uuid_file, "--ini", file_ini]
+registration = ["register", *product, "--step", identity_product["steps"][0]["id"], "--lot", "L", "--wafer", "W02",
+                "--file", uuid_file, "--ini", file_ini]
 registered = run(*registration)["registrations"][0]
-checked = run("analyze", *product, "--registration", registered["registrationId"], "--test", "102")
-assert checked["selectedRecords"] == 2 and checked["summaries"][0]["fails"] == 1 and checked["warnings"]
+for _ in range(2):
+    checked = run("analyze", *product, "--registration", registered["registrationId"], "--test", "102", "--by-wafer")
+    assert checked["selectedRecords"] == 2 and checked["summaries"][0]["fails"] == 1 and checked["warnings"]
+    assert checked["summaries"][0]["wafer"] == "W02" and checked["summaries"][0]["count"] == 2
+partial = folder / "voltage-only.csv"
+run("export", "--file", uuid_file, "--ini", uuid_ini, "--test", "102", "--retest", "all", "--output", partial)
+strict = folder / "strict.ini"
+strict.write_text(uuid_ini.read_text(encoding="utf-8") + "\n[PredictionContext]\nMissingTokens=NOID\n", encoding="utf-8")
+reopened = run("analyze", "--file", partial, "--ini", strict)
+assert reopened["selectedRecords"] == 2 and reopened["summaries"][0]["fails"] == 1 and reopened["warnings"]
 good = run("yield", *product)
 assert good["yields"][0]["missingIdentity"] == 2 and good["yields"][0]["total"] == 2
 if sys.platform == "win32":
@@ -290,6 +303,22 @@ if sys.platform == "win32":
     assert run(*registration)["failedFiles"] == 0
     assert run("yield", *product)["current"]
 print("PASS cross-site and FT export, UUID sentinels and warnings, stable Cpk, and retry after read failure")
+
+rounds = folder / "rounds.csv"
+rounds.write_text(columns + "A,1,1,1,1,1,W01,2\nA2,1,1, 1 ,5,5,W01,12\nA3,1,1,1,1,1,W01,3\n"
+                  "B,2,2,2,5,5,W01,13\n,,,,,,,\n", encoding="utf-8")
+args = ["--file", rounds, "--ini", layout]
+hits = folder / "hits.json"
+hits.write_text('{"ranges":[{"test":"101","minimum":11}]}', encoding="utf-8")
+matched = run("analyze", *args, "--retest", "retests", "--filter", hits)
+assert (matched["filteredRecords"], matched["selectedRecords"], matched["summaries"][0]["fails"]) == (3, 2, 1)
+assert run("analyze", *args, "--site", "1", "--retest", "all")["summaries"][0]["count"] == 3
+first_book = run("export", *args, "--retest", "first", "--output", folder / "first-only.xlsx")
+with ZipFile(first_book["path"]) as saved:
+    reference = cells(saved, 1)[7]
+    # The blank serial causes display serials to be reassigned. Column H retains the source SN.
+    assert first_book["failChips"] == 1 and first_book["referenceSerial"] == reference[4] == "1" and reference[7] == "A"
+print("PASS earlier retest hit, padded Site, blank row exclusion and exported reference serial")
 
 # The same CP chip can change Site and SN between temperatures. A missing test is not a Fail.
 temp_catalog = folder / "温度目录.json"
@@ -320,9 +349,6 @@ counts = run("temperature-groups",*conditions)
 assert [s["name"] for s in counts["context"]["steps"]] == temps
 assert {g["pattern"]:g["count"] for g in counts["groups"]} == dict(PFF=1,PPF=1,PFM=1,PPU=1,PPP=1),counts
 chosen = ["export-temperature",*conditions,"--pattern","PFF","--pattern","PPF"]
-def cells(zip_file, sheet):
-    doc = ElementTree.fromstring(zip_file.read(f"xl/worksheets/sheet{sheet}.xml"))
-    return [["".join(c.itertext()) for c in row] for row in doc.findall(".//{*}row")]
 for mode,expected in [("chips",2),("all",8),("step",2)]:
     book = folder / ("跨温 " + mode + ".xlsx")
     summary = run(*chosen,"--mode",mode,*(["--step","常温"] if mode=="step" else []),"--output",book)

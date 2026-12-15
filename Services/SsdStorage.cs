@@ -143,7 +143,7 @@ internal sealed record SsdStorage(bool Enabled = false, int BudgetMiB = 512, str
     }
 
     internal string SourcePath(string type, FileStream source, AnalyzerConfig c, StdfImportMode mode,
-        string? member, string? sheet) => CachePath(type, 3, source.Name, source.Length,
+        string? member, string? sheet) => CachePath(type, 4, source.Name, source.Length,
             File.GetLastWriteTimeUtc(source.SafeFileHandle), mode, member, sheet,
             c.EncodingName, c.Delimiter, c.HasQuotedFields, c.TestItemRow, c.TestItemRows, c.TestItemColumns,
             c.SkipRepeatedHeaders, c.LowLimitRow, c.HighLimitRow, c.UnitRow, c.TestNumberRow, c.SBinRow, c.HBinRow,

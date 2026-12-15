@@ -41,11 +41,20 @@ public static class BinStatisticsService
     }
 
     public static BinStatisticsResult Build(IReadOnlyList<CsvRecord> records, RetestMode mode, AnalyzerConfig config)
+        => Summarize(SelectChips(records, mode, config), config, records);
+
+    internal static List<CsvRecord> SelectChips(IReadOnlyList<CsvRecord> records, RetestMode mode, AnalyzerConfig config)
     {
         AnalysisOperation.CheckCancellation();
-        if (mode != RetestMode.First && mode != RetestMode.Last) throw new ArgumentOutOfRangeException(nameof(mode));
         // Bin is a whole-chip result: never mix a partial retest's item values to determine its Bin.
         var chosen = RetestPreference.SelectWhole(records, mode, config);
+        chosen.RemoveAll(r => r.IsBlank);
+        return chosen;
+    }
+
+    internal static BinStatisticsResult Summarize(IReadOnlyList<CsvRecord> chosen, AnalyzerConfig config,
+        IReadOnlyList<CsvRecord>? siteHistory = null)
+    {
         var hbinClassifier = new HBinClassifier(config);
         var sbinClassifier = HBinClassifier.ForSBin(config);
         var sClasses = new Dictionary<string, OriginalDisposition?>();
@@ -55,9 +64,9 @@ public static class BinStatisticsService
         var categoryCounts = config.SBinCategories.Keys.ToDictionary(c => c, _ => 0, StringComparer.OrdinalIgnoreCase);
         var sbins = new Dictionary<string, int>();
         var hbins = new Dictionary<string, int>();
-        static string Site(CsvRecord r) => string.IsNullOrWhiteSpace(r.Site) ? "(空)" : r.Site;
         // Keep columns stable across first/last modes, even when retesting changes Site.
-        var sites = records.Select(Site).Distinct().OrderBy(NumericText.SortKey).ThenBy(s => s, StringComparer.Ordinal).ToList();
+        var sites = (siteHistory ?? chosen).Where(r => !r.IsBlank).Select(r => r.SiteKey).Distinct()
+            .OrderBy(NumericText.SortKey).ThenBy(s => s, StringComparer.Ordinal).ToList();
         var siteTotals = new Dictionary<string, int>();
         var siteBins = new Dictionary<(string Site, string Bin), int>();
         foreach (var record in chosen)
@@ -71,7 +80,7 @@ public static class BinStatisticsService
                 else if (disposition == OriginalDisposition.PartialPass) sPartial++;
                 sClasses[record.SBin] = sClasses.TryGetValue(record.SBin, out var previous) && previous != disposition
                     ? null : disposition;
-                string site = Site(record);
+                string site = record.SiteKey;
                 siteTotals[site] = siteTotals.GetValueOrDefault(site) + 1;
                 var key = (site, record.SBin); siteBins[key] = siteBins.GetValueOrDefault(key) + 1;
             }

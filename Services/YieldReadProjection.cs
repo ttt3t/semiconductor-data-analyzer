@@ -33,6 +33,7 @@ internal sealed class YieldReadProjection
 
     internal void Capture(CsvRecord record, IReadOnlyList<string?> values)
     {
+        record.HasNonblankMeasurements = false;
         for (int i = 0; i < values.Count; i++)
             if (!string.IsNullOrWhiteSpace(values[i])) { record.HasNonblankMeasurements = true; break; }
         foreach (int column in _columns)

@@ -523,6 +523,24 @@ static class Probe
         ToggleCompare();
         Check(table.Items.Count == 0 && ((TextBlock)main.FindName("EmptyTableTitle")).Text.Contains("没有复测芯片"),
             "no singleton appears when a file has no retests");
+        if (!flat)
+        {
+            var labels = Path.Combine(folder, "site-labels.csv");
+            File.WriteAllText(labels, "SN,X,Y,Site,Wafer,A\nLSL,,,,,0\nUSL,,,,,10\nUnit,,,,,V\nTest Num,,,,,1\n" +
+                "1,0,0,ALL,W,8\n2,1,0,1,W,3\n3,2,0, 1 ,W,12\n");
+            Wait(main.OpenManagedFilesAsync([new CsvImportSource(labels)], config, RetestMode.All));
+            var combine = (ToggleButton)main.FindName("BtnCombineSite");
+            combine.IsChecked = false; combine.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while ((bool)Field(main, "_isBusy")! && watch.Elapsed.TotalSeconds < 8) { Pump(); Thread.Sleep(5); }
+            var split = table.Items.Cast<TestItemSummary>().ToList();
+            Select(split.FindIndex(row => row.Site == "ALL"));
+            Check(split.Count == 2 && Series().Points.Single().Value == 8 &&
+                split.Single(row => row.Site == "1") is { Count: 2, Fails: 1 }, "literal ALL Site and padded numeric Site stay separate in table and plot");
+            Call(main, "SelectRun", 1);
+            Check(split.Single(row => row.Site == "ALL").RunValue == null &&
+                split.Single(row => row.Site == "1").RunValue == 3, "Run selection never fills a literal ALL Site from another site");
+        }
         main.Close();
     }
 

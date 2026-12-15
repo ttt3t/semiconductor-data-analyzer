@@ -136,13 +136,21 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         _compact = _completed = false;
     }
 
+    // Share the immutable buffers, but let either side detach on edits. For an identity-only
+    // change this replaces the row table directly, without retaining the previous one.
+    internal TestValueColumn ShareWithRows(IReadOnlyList<CsvRecord> records)
+    {
+        _sharedStorage = true;
+        var copy = (TestValueColumn)MemberwiseClone();
+        copy._records = records;
+        return copy;
+    }
+
     internal void InitializeView(TestValueColumn source, IReadOnlyList<CsvRecord> records, int[] sourceRows, string testId,
         List<int>? changedRows)
     {
         Clear();
-        // Capture storage, not a mutable column object. Either side detaches on edits.
-        source._sharedStorage = true;
-        _source = (TestValueColumn)source.MemberwiseClone();
+        _source = source.ShareWithRows(source._records);
         _sourceRows = sourceRows;
         _records = records;
         _testId = testId;
@@ -349,14 +357,18 @@ public sealed class IndexedTestValues : IReadOnlyList<TestValue>
         => ForScope(source, site, null);
 
     public static IndexedTestValues ForScope(IReadOnlyList<TestValue> source, string? site, string? wafer)
+        => ForScope(source, site, wafer, default);
+
+    internal static IndexedTestValues ForScope(IReadOnlyList<TestValue> source, string? site, string? wafer, CancellationToken token)
     {
         var indices = new List<int>();
         if (source is TestValueColumn col)
         {
             for (int i = 0; i < col.Count; i++)
             {
+                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
                 var record = col.GetRecordAt(i);
-                if ((site == null || (string.IsNullOrWhiteSpace(record.Site) ? "(空)" : record.Site) == site) &&
+                if ((site == null || record.SiteKey == site) &&
                     (wafer == null || record.WaferId == wafer))
                     indices.Add(i);
             }
@@ -364,8 +376,9 @@ public sealed class IndexedTestValues : IReadOnlyList<TestValue>
         }
         for (int i = 0; i < source.Count; i++)
         {
+            if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
             var value = source[i];
-            if ((site == null || (string.IsNullOrWhiteSpace(value.Site) ? "(空)" : value.Site) == site) &&
+            if ((site == null || value.SiteKey == site) &&
                 (wafer == null || value.WaferId == wafer)) indices.Add(i);
         }
         return new(source, indices);

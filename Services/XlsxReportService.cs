@@ -116,9 +116,9 @@ public static class XlsxReportService
             ? IntegratedCsvService.CalculateOutlierBounds(data.Items, records, options.OutlierSigma.Value) : null;
         var rowsById = records.Select((record, index) => (record.Id, index)).ToDictionary(p => p.Id, p => p.index);
         var sites = data.Records.Where(r => options.Wafers.Contains(r.WaferId) && r.Measurements.Count > 0)
-            .Select(r => SiteKey(r.Site)).Distinct()
+            .Select(r => r.SiteKey).Distinct()
             .OrderBy(NumericText.SortKey).ThenBy(s => s, StringComparer.Ordinal).ToArray();
-        if (sites.Length == 0) sites = new[] { "(空)" };
+        if (sites.Length == 0) sites = [CsvRecord.EmptySite];
         var wafers = data.Wafers.Where(options.Wafers.Contains).ToArray();
         var focused = options.FocusedItemIds.ToHashSet(StringComparer.Ordinal);
         bool splitSites = !options.CombineSites && options.TestScopes?.Any(scope => scope.Site != null) == true;
@@ -238,7 +238,6 @@ public static class XlsxReportService
         return item;
     }
 
-    private static string SiteKey(string site) => string.IsNullOrWhiteSpace(site) ? "(空)" : site;
     private static string ModeName(RetestMode mode) => mode switch
     { RetestMode.First => "只保留首测", RetestMode.Last => "复测覆盖首测",
         RetestMode.OnlyRetests => "只保留复测", _ => "首测与复测均保留" };
@@ -352,7 +351,7 @@ public static class XlsxReportService
         int row = 7, index = 0;
         var mode = options.RetestMode == RetestMode.First ? RetestMode.First : RetestMode.Last;
         var history = (options.History ?? data).Records;
-        var retained = RetestPreference.SelectWhole(history, mode, config);
+        var retained = BinStatisticsService.SelectChips(history, mode, config);
         if (options.RetestMode == RetestMode.OnlyRetests)
         {
             var retested = DatasetService.SelectRetestRecords(history, RetestMode.OnlyRetests)
@@ -360,7 +359,7 @@ public static class XlsxReportService
             retained.RemoveAll(r => !retested.Contains(DatasetService.ChipKey(r)));
         }
         var chosenIds = retained.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var group in data.Records.Where(r => options.Wafers.Contains(r.WaferId)).GroupBy(r => (Lot: r.Lot.Trim(), r.WaferId)))
+        foreach (var group in data.Records.Where(r => !r.IsBlank && options.Wafers.Contains(r.WaferId)).GroupBy(r => (Lot: r.Lot.Trim(), r.WaferId)))
         {
             AnalysisOperation.CheckCancellation();
             string wafer = group.Key.WaferId;
@@ -372,7 +371,7 @@ public static class XlsxReportService
                 return new WaferDie { X = r.X!.Value, Y = r.Y!.Value, WaferId = wafer, Lot = group.Key.Lot, Site = r.Site,
                     Category = category, Color = colors[category] };
             }).ToList();
-            var stats = BinStatisticsService.Build(chosen, mode, config);
+            var stats = BinStatisticsService.Summarize(chosen, config);
             sheet.Cell(row, 2).Value = (group.Key.Lot.Length > 0 ? "LOT：" + group.Key.Lot + " · " : "") + "Wafer：" + wafer;
             sheet.Cell(row, 2).Style.Font.Bold = true;
             sheet.Row(row).Height = 27;
