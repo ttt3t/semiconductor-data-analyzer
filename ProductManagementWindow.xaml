@@ -256,7 +256,7 @@
                     <TabControl x:Name="MainTabs" SelectionChanged="MainTabs_SelectionChanged">
                         <TabItem x:Name="YieldTrendTab" Header="良率趋势">
                             <Grid Margin="5">
-                                <controls:ManagementTrendView x:Name="YieldTrend"/>
+                                <controls:ManagementTrendView x:Name="YieldTrend" TableMaxHeight="360"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Height="32">
                                     <TextBlock Text="测试类型" Style="{StaticResource FieldLabel}"/>
                                     <RadioButton x:Name="CpMode" Content="CP" GroupName="Kind" IsChecked="True" Checked="TrendMode_Changed" Style="{StaticResource ModeOption}"/>
@@ -335,7 +335,7 @@
                                         <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="200"/><DataGridTextColumn Header="数量" Binding="{Binding Count}" Width="100"/>
                                         <DataGridTextColumn Header="有效 SBIN" Binding="{Binding Total}" Width="110"/><DataGridTextColumn Header="占比 %" Binding="{Binding Percent, StringFormat='{}{0:F2}%', TargetNullValue=–}" Width="110"/>
                                     </DataGrid.Columns></DataGrid>
-                                <controls:ManagementTrendView x:Name="CategoryTrend" ChartMinHeight="135" TableMaxHeight="160"/>
+                                <controls:ManagementTrendView x:Name="CategoryTrend" ChartMinHeight="135" TableMaxHeight="320"/>
                             </DockPanel>
                         </TabItem>
                         <TabItem x:Name="DefectTab" Header="不良分类">
@@ -346,7 +346,7 @@
                                     </ListBox>
                                     <TextBlock Text="SBIN 分类 · 不良数量" Foreground="#64748B" FontSize="11" Margin="2,0,0,4" ToolTip="按配置中的 SBIN 分类汇总；仅统计按当前 HBIN 良品口径判定的不良芯片，未配置的 SBIN 归入未分类。"/>
                                 </StackPanel>
-                                <controls:ManagementTrendView x:Name="DefectTrend" ChartMinHeight="135" TableMaxHeight="160"/>
+                                <controls:ManagementTrendView x:Name="DefectTrend" ChartMinHeight="135" TableMaxHeight="320"/>
                             </DockPanel>
                         </TabItem>
                         <TabItem Header="测试流程" ToolTip="查看流程、统计规则或删除产品">
