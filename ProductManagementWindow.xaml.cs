@@ -73,6 +73,7 @@ public partial class ProductManagementWindow : Window
         LibraryCount.Text = $"产品库  {rows.Count} / {_store.Catalog.Products.Count}";
         ProductList.ItemsSource = rows;
         ProductList.SelectedItem = rows.FirstOrDefault(p => p.Id == id) ?? rows.FirstOrDefault();
+        if (ProductList.SelectedItem != null) ProductList.ScrollIntoView(ProductList.SelectedItem);
         _refreshing = false;
         SelectProduct(ProductList.SelectedItem as ManagedProduct);
     }
@@ -99,8 +100,9 @@ public partial class ProductManagementWindow : Window
             EmptyCreate.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
             ResetSearch.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
         }
-        TxtProductName.Text = product?.Name ?? "产品数据管理";
-        TxtProductInfo.Text = product?.FlowDescription ?? "";
+        TxtProductName.Text = product?.Name ?? "";
+        TxtProductInfo.Text = product == null ? "" : string.Join(Environment.NewLine, product.Flow.Select(step => step.Label));
+        ProductSteps.ScrollToTop();
         ProductActions.IsEnabled = product != null && !_busy;
         DgFlow.ItemsSource = product?.Flow;
         _refreshing = true;
@@ -141,7 +143,6 @@ public partial class ProductManagementWindow : Window
         if (!cp && ft) FtMode.IsChecked = true;
         if (cp && !ft) CpMode.IsChecked = true;
         CpMetricCard.Visibility = cp ? Visibility.Visible : Visibility.Collapsed; FtMetricCard.Visibility = ft ? Visibility.Visible : Visibility.Collapsed;
-        MetricGrid.Columns = 2 + (cp ? 1 : 0) + (ft ? 1 : 0);
         TxtLots.Text = $"{rows.Select(r => r.Lot).Distinct().Count()} / {rows.Where(r => r.Kind == "CP").Select(r => (r.Lot, r.Wafer)).Distinct().Count()}";
         TxtFiles.Text = $"{product?.Files.Count ?? 0} / {snapshot?.FailedFiles ?? 0}";
         TxtCalculated.Text = snapshot == null ? "尚未计算" : $"上次 {snapshot.CalculatedUtc.ToLocalTime():MM-dd HH:mm}";

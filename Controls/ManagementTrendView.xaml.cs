@@ -59,6 +59,11 @@ public partial class ManagementTrendView : UserControl
         bool restore = _choices.Any(c => previous.ContainsKey(c.Category));
         for (int i = 0; i < _choices.Count; i++)
             _choices[i].IsVisible = restore ? previous.GetValueOrDefault(_choices[i].Category, true) : _data.Mode != ManagementChartMode.YieldBars || i == _choices.Count - 1;
+        // A single-step product has no combined series. If that was the only visible
+        // choice, show the new default without undoing an intentional "hide all".
+        if (restore && _data.Mode == ManagementChartMode.YieldBars &&
+            previous.Values.Any(visible => visible) && !_choices.Any(choice => choice.IsVisible))
+            _choices[^1].IsVisible = true;
         foreach (var choice in _choices) choice.PropertyChanged += Choice_Changed;
         Legend.ItemsSource = _choices;
     }

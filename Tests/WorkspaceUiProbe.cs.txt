@@ -163,13 +163,39 @@ static class WorkspaceUiProbe
         product.Snapshot = ProductYieldService.Calculate(product);
         store.Catalog.Products.Add(product);
         store.Catalog.Products.Add(new() { Name = "MX7320-B", Flow = new() { new() { Kind = "FT" } } });
+        var cpOnly = new ManagedProduct { Name = "MX7205-CP", ConfigText = product.ConfigText,
+            Flow = new() { product.Flow[0] }, Files = new() { product.Files[0] } };
+        cpOnly.Snapshot = ProductYieldService.Calculate(cpOnly);
+        store.Catalog.Products.Add(cpOnly);
+        var manySteps = new ManagedProduct { Name = "MX7205-LONG-FLOW-0123456789", ConfigText = product.ConfigText,
+            Flow = product.Flow.Concat(Enumerable.Range(1, 6).Select(i => new ProductTestStage { Name = $"复核 {i}" })).ToList(),
+            Files = new() { product.Files[0] }, Snapshot = new() { AnalyticsVersion = 1,
+                FailedAttempt = new() { new() { FileId = product.Files[0].Id, Error = "test" } } } };
+        store.Catalog.Products.Add(manySteps);
         var management = new ProductManagementWindow(store);
         Show(management);
         Click(main, "ManagementButton");
         Check(app.Windows.OfType<ProductManagementWindow>().Single() == management, "analyzer reuses the current management window");
         main.Close();
         Save(management, "management", 1440, 850);
+        FrameworkElement Part(string name) => (FrameworkElement)management.FindName(name);
+        Rect Bounds(string name)
+        {
+            var element = Part(name);
+            return element.TransformToAncestor(management).TransformBounds(new Rect(element.RenderSize));
+        }
+        Check(Bounds("TxtProductName").Bottom <= Bounds("TxtProductInfo").Top &&
+            Bounds("TxtProductInfo").Bottom <= Bounds("MetricGrid").Top &&
+            Bounds("MetricGrid").Bottom <= Bounds("ProductLibrary").Top &&
+            Bounds("ProductSummary").Right < Bounds("ManagementToolbar").Left,
+            "name, steps and metrics are above the compact product library and outside the right toolbar");
+        Check(Bounds("ManagementToolbar").Height <= 40 && Bounds("MainTabs").Top < 125,
+            "desktop toolbar fits one row and leaves room for the chart and table");
         Save(management, "management-small", 900, 660);
+        Check(Bounds("ProductList").Height >= 100 && Bounds("ProductLibrary").Top > management.ActualHeight / 2 &&
+            Bounds("ProductActions").Right <= Bounds("ManagementToolbar").Right &&
+            Bounds("ProductActions").Height <= 70 && Bounds("MainTabs").Top < 155,
+            "small window keeps the product list and both rows of management actions visible");
         var trend = (ManagementTrendView)management.FindName("YieldTrend");
         var trendTable = (DataGrid)trend.FindName("Table");
         Check(trendTable.ActualHeight >= 74 && trendTable.TranslatePoint(new Point(0, trendTable.ActualHeight), trend).Y <= trend.ActualHeight + 1,
@@ -203,15 +229,40 @@ static class WorkspaceUiProbe
         Click(management, "ClearFileColumns");
         Check(files.Items.Count == 3, "reset header filters recovers the complete file list");
         var search = (TextBox)management.FindName("TxtProductSearch");
+        var list = (ListBox)management.FindName("ProductList");
+        list.SelectedItem = cpOnly;
+        ((TabItem)management.FindName("YieldTrendTab")).IsSelected = true;
+        Save(management, "management-cp", 1280, 760);
+        Check(Part("CpMetricCard").IsVisible && !Part("FtMetricCard").IsVisible &&
+            ((TextBlock)Part("TxtProductName")).Text == cpOnly.Name && ((TextBlock)Part("TxtFiles")).Text == "1 / 0",
+            "single CP product displays its own data and hides the FT metric");
+        Check(trend.SelectedData.Series.Count == 1 && trend.SelectedData.Series[0].Values.Any(v => v.HasValue),
+            "switching from combined yield to a single-step product keeps the trend visible");
+        var legend = (ItemsControl)trend.FindName("Legend");
+        var choice = (WaferCategoryTrendWindow.CategoryChoice)legend.Items[0];
+        choice.IsVisible = false;
+        trend.SetData(ManagementTrendService.Create(cpOnly, "CP", ""));
+        Check(trend.SelectedData.Series.Count == 0, "an explicit hide-all selection survives a trend refresh");
+        list.SelectedItem = manySteps;
+        Until(() => ((TextBlock)Part("TxtNotice")).Text.Contains("文件失败"));
+        Save(management, "management-steps", 900, 660);
+        var steps = (ScrollViewer)Part("ProductSteps");
+        Check(steps.ScrollableHeight > 0 && steps.ViewportHeight >= 18 && Part("NoticePanel").IsVisible &&
+            Bounds("NoticePanel").Bottom <= Bounds("ProductLibrary").Top && Bounds("ProductList").Height >= 100,
+            "long flows scroll separately and file failures remain visible above the library");
+        double searchTop = Bounds("TxtProductSearch").Top;
         search.Text = "missing";
-        Save(management, "search", 1000, 720);
+        Save(management, "search", 900, 660);
         Check(((FrameworkElement)management.FindName("LibraryEmpty")).IsVisible &&
-            !((FrameworkElement)management.FindName("ProductWorkspace")).IsVisible, "missing product never shows stale metrics");
+            !Part("ProductWorkspace").IsVisible && !Part("ProductSummary").IsVisible && !Part("ProductActions").IsVisible &&
+            Bounds("TxtProductSearch").Top == searchTop, "empty search hides stale product data and keeps search in position");
         Click(management, "ResetSearch");
         Check(search.Text == "" && ((FrameworkElement)management.FindName("ProductWorkspace")).IsVisible, "restore product workspace");
         search.Text = "MX7320";
         Pump();
-        Check(((RadioButton)management.FindName("FtMode")).IsChecked == true, "FT-only product selects the matching trend");
+        Check(((RadioButton)management.FindName("FtMode")).IsChecked == true && Part("FtMetricCard").IsVisible &&
+            !Part("CpMetricCard").IsVisible && Bounds("TxtProductSearch").Top == searchTop,
+            "FT-only product selects the matching trend and keeps library controls in place");
         Click(management, "ClearProductSearch");
         management.Close();
 
