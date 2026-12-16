@@ -126,9 +126,25 @@ public partial class ScatterPlotControl : CachedPlotControl
         (_dataMinY, _dataMaxY) = range;
     }
 
-    private static readonly Color MarkColor = Color.FromRgb(30, 120, 200);
-    private static readonly Brush SelectionFill = Freeze(new SolidColorBrush(Color.FromArgb(48, 30, 120, 200)));
-    private static readonly Pen SelectionPen = Freeze(new Pen(Freeze(new SolidColorBrush(MarkColor)), .5));
+    private ChartColors _colors = ChartColors.Default;
+    private ScatterRaster.Palette _palette = ScatterRaster.Default;
+    private Brush _selectionFill = ChartColors.Default.ScatterMark.ToBrush(48);
+    private Pen _selectionPen = Freeze(new Pen(ChartColors.Default.ScatterMark.ToBrush(), .5));
+    public ChartColors Colors
+    {
+        get => _colors;
+        set
+        {
+            if (_colors == value) return;
+            _colors = value;
+            _palette = new(value);
+            _selectionFill = value.ScatterMark.ToBrush(48);
+            _selectionPen = Freeze(new Pen(value.ScatterMark.ToBrush(), .5));
+            _waterfallImages.Clear();
+            _overlayLayer.InvalidateVisual();
+            InvalidatePlot();
+        }
+    }
 
     private static readonly Brush GridBrush = Freeze(new SolidColorBrush(Color.FromRgb(210, 210, 210)));
     private static readonly Brush CrossBrush = Freeze(new SolidColorBrush(Color.FromRgb(168, 168, 168)));
@@ -814,9 +830,9 @@ public partial class ScatterPlotControl : CachedPlotControl
         uint? color = traceColor is Color tint ? ScatterRaster.Premultiply(tint.R, tint.G, tint.B, 172) : null;
         if (ShowConnections)
             ScatterRaster.DrawConnections(pixels, bmpW, bmpH, series, visMinX, visMaxX, scaleX, biasX, scaleY, biasY,
-                traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 76) : ScatterRaster.Connection);
+                traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 76) : _palette.Connection);
         ScatterRaster.DrawPoints(pixels, coverage, bmpW, bmpH, series, visMinX, visMaxX,
-            scaleX, biasX, scaleY, biasY, _stampRadius, _stampOffsets, markedPoints, color);
+            scaleX, biasX, scaleY, biasY, _stampRadius, _stampOffsets, markedPoints, color, _palette);
     }
 
     private void DrawGroupBoundaries(DrawingContext dc, double min, double max)
@@ -885,10 +901,10 @@ public partial class ScatterPlotControl : CachedPlotControl
                 {
                     selected.Offset(-o._left, -o._top);
                     dc.PushTransform(new MatrixTransform(scene.Layer(o._activeWaterfallLayer)));
-                    dc.DrawRectangle(SelectionFill, SelectionPen, selected);
+                    dc.DrawRectangle(o._selectionFill, o._selectionPen, selected);
                     dc.Pop();
                 }
-                else dc.DrawRectangle(SelectionFill, SelectionPen, selected);
+                else dc.DrawRectangle(o._selectionFill, o._selectionPen, selected);
                 return;
             }
             if (o.HasOverlay) return;

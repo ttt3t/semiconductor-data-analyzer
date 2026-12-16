@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using SemiconductorCsvAnalyzer.Models;
 using SemiconductorCsvAnalyzer.Services;
 
 namespace SemiconductorCsvAnalyzer.Controls;
@@ -9,24 +10,33 @@ internal static class ScatterRaster
 {
     // Pbgra32: RGB channels are premultiplied by alpha, rounded to the nearest byte.
     // Crosses start at 50%; same-color overlaps accumulate in the coverage buffer.
-    internal const uint Pass = 0x800a320a;
-    internal const uint Fail = 0x806e1e1e;
-    internal const uint Mark = 0x800f3c64;
-    // Single-pixel dashed connections use 50% opacity, behind the crosses.
-    internal const uint Connection = 0x800f3c64;
-    private static readonly uint[][] DensityColors = { Colors(20, 100, 20), Colors(220, 60, 60), Colors(30, 120, 200) };
+    internal sealed class PointInk(int priority, Rgb rgb)
+    {
+        internal readonly int Priority = priority;
+        internal readonly uint[] Shades = Colors(rgb);
+        internal uint Single => Shades[1];
+    }
+
+    internal sealed class Palette(ChartColors colors)
+    {
+        internal readonly PointInk Pass = new(16, colors.ScatterPass);
+        internal readonly PointInk Fail = new(32, colors.ScatterFail);
+        internal readonly PointInk Mark = new(48, colors.ScatterMark);
+        internal readonly uint Connection = Premultiply(colors.ScatterLine.R, colors.ScatterLine.G, colors.ScatterLine.B, 128);
+    }
+
+    internal static readonly Palette Default = new(ChartColors.Default);
 
     internal static uint Premultiply(byte r, byte g, byte b, int alpha) => (uint)(alpha << 24 |
         (r * alpha + 127) / 255 << 16 | (g * alpha + 127) / 255 << 8 | (b * alpha + 127) / 255);
 
-    private static uint[] Colors(int r, int g, int b)
+    private static uint[] Colors(Rgb rgb)
     {
         var colors = new uint[10];
         for (int n = 1; n < colors.Length; n++)
         {
             int alpha = (int)Math.Round(255 * (1 - Math.Pow(.5, n)), MidpointRounding.AwayFromZero);
-            colors[n] = (uint)(alpha << 24 | (r * alpha + 127) / 255 << 16 |
-                (g * alpha + 127) / 255 << 8 | (b * alpha + 127) / 255);
+            colors[n] = Premultiply(rgb.R, rgb.G, rgb.B, alpha);
         }
         return colors;
     }
@@ -46,43 +56,43 @@ internal static class ScatterRaster
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void StampCross(uint[] pixels, int width, int height, int x, int y,
-        int radius, (int X, int Y)[] offsets, uint color, byte[]? coverage = null, int layers = 1)
+        int radius, (int X, int Y)[] offsets, PointInk ink, byte[]? coverage = null, int layers = 1, uint? layerColor = null)
     {
-        int kind = color == Mark ? 3 : color == Fail ? 2 : 1;
+        uint color = layerColor ?? ink.Single;
         if (x >= radius && x < width - radius && y >= radius && y < height - radius)
         {
             int center = y * width + x;
-            foreach (var offset in offsets) Pixel(pixels, coverage, center + offset.Y * width + offset.X, color, kind, layers);
+            foreach (var offset in offsets) Pixel(pixels, coverage, center + offset.Y * width + offset.X, color, ink, layers);
         }
         else
         {
             foreach (var offset in offsets)
             {
                 int px = x + offset.X, py = y + offset.Y;
-                if ((uint)px < (uint)width && (uint)py < (uint)height) Pixel(pixels, coverage, py * width + px, color, kind, layers);
+                if ((uint)px < (uint)width && (uint)py < (uint)height) Pixel(pixels, coverage, py * width + px, color, ink, layers);
             }
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Pixel(uint[] pixels, byte[]? coverage, int index, uint color, int kind, int layers)
+    private static void Pixel(uint[] pixels, byte[]? coverage, int index, uint color, PointInk ink, int layers)
     {
         if (coverage == null) { pixels[index] = color; return; }
-        int old = coverage[index], priority = kind << 4;
-        // A byte stores priority plus a capped overlap count. Blue > red > green,
-        // independent of record order; colors never blend into an ambiguous brown.
+        int old = coverage[index], priority = ink.Priority;
+        // Mark > fail > pass, even when two user-selected colors are identical.
         if ((old & 0xf0) > priority) return;
         int count = (old & 0xf0) == priority ? Math.Min(9, (old & 15) + layers) : layers;
         int next = priority | count;
         if (old == next) return; // Nine 50% layers already round to fully opaque.
         coverage[index] = (byte)next;
-        pixels[index] = DensityColors[kind - 1][count];
+        pixels[index] = ink.Shades[count];
     }
 
     internal static void DrawPoints(uint[] pixels, byte[]? coverage, int width, int height, ScatterSeries series,
         double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY,
-        int radius, (int X, int Y)[] offsets, bool[] marked, uint? color)
+        int radius, (int X, int Y)[] offsets, bool[] marked, uint? color, Palette? palette = null)
     {
+        palette ??= Default;
         double edge = scaleX > 0 ? (radius + 1) / scaleX : 1;
         int start = series.RasterStart(visibleMinX - edge);
         // At high density all samples still contribute. Combine identical projected centres in
@@ -107,16 +117,16 @@ internal static class ScatterRaster
                     y < -radius - .5 || y >= height + radius + .5) continue;
                 int px = (int)Math.Round(x), py = (int)Math.Round(y);
                 bool selected = i < marked.Length && marked[i];
+                var ink = selected ? palette.Mark : point.OutOfSpec ? palette.Fail : palette.Pass;
                 if (bins == null)
                 {
-                    uint ink = selected ? Mark : color ?? (point.OutOfSpec ? Fail : Pass);
-                    StampCross(pixels, width, height, px, py, radius, offsets, ink, coverage);
+                    StampCross(pixels, width, height, px, py, radius, offsets, ink, coverage, layerColor: selected ? null : color);
                     continue;
                 }
                 int slot = py + radius;
                 if ((uint)slot >= (uint)length) continue;
                 if (px != column) { Flush(); column = px; }
-                int old = bins[slot], priority = selected ? 48 : point.OutOfSpec ? 32 : 16;
+                int old = bins[slot], priority = ink.Priority;
                 if (old == 0) bins[length + used++] = slot;
                 if (old < priority) bins[slot] = priority + 1;
                 else if (old < priority + 9) bins[slot] = old + 1;
@@ -130,7 +140,7 @@ internal static class ScatterRaster
             for (int j = 0; j < used; j++)
             {
                 int slot = bins![length + j], count = bins[slot];
-                uint ink = count >= 48 ? Mark : count >= 32 ? Fail : Pass;
+                var ink = count >= palette.Mark.Priority ? palette.Mark : count >= palette.Fail.Priority ? palette.Fail : palette.Pass;
                 StampCross(pixels, width, height, column, slot - radius, radius, offsets, ink, coverage, count & 15);
                 bins[slot] = 0;
             }
@@ -139,9 +149,10 @@ internal static class ScatterRaster
     }
 
     internal static void DrawConnections(uint[] pixels, int width, int height, ScatterSeries series,
-        double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY, uint color = Connection)
+        double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY, uint? lineColor = null)
     {
         if (series.RasterCount < 2) return;
+        uint color = lineColor ?? Default.Connection;
         // Include neighbors outside the horizontal viewport so clipped lines reach its edges.
         int start = Math.Max(0, series.RasterStart(visibleMinX) - 1);
         int end = Math.Min(series.RasterCount - 1, series.RasterStart(visibleMaxX));

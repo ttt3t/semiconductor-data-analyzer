@@ -191,6 +191,11 @@ static class WorkspaceUiProbe
             "name, steps and metrics are above the compact product library and outside the right toolbar");
         Check(Bounds("ManagementToolbar").Height <= 40 && Bounds("MainTabs").Top < 125,
             "desktop toolbar fits one row and leaves room for the chart and table");
+        var cpBar = (ProgressBar)Part("CpYieldBar");
+        Check(cpBar.IsVisible && !Part("FtYieldBar").IsVisible &&
+            ((TextBlock)Part("TxtCpYield")).Text == cpBar.Value.ToString("F2") + "%" &&
+            ((ItemsControl)Part("TxtProductInfo")).Items.Count == product.Flow.Count,
+            "step labels, yield bars and unavailable rates match the selected product");
         Save(management, "management-small", 900, 660);
         Check(Bounds("ProductList").Height >= 100 && Bounds("ProductLibrary").Top > management.ActualHeight / 2 &&
             Bounds("ProductActions").Right <= Bounds("ManagementToolbar").Right &&
@@ -250,6 +255,9 @@ static class WorkspaceUiProbe
         Check(steps.ScrollableHeight > 0 && steps.ViewportHeight >= 18 && Part("NoticePanel").IsVisible &&
             Bounds("NoticePanel").Bottom <= Bounds("ProductLibrary").Top && Bounds("ProductList").Height >= 100,
             "long flows scroll separately and file failures remain visible above the library");
+        var selectedRow = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(manySteps);
+        Check(selectedRow != null && selectedRow.TranslatePoint(new(0, selectedRow.ActualHeight), list).Y <= list.ActualHeight,
+            "selected product remains in view after reducing window height");
         double searchTop = Bounds("TxtProductSearch").Top;
         search.Text = "missing";
         Save(management, "search", 900, 660);
@@ -280,13 +288,66 @@ static class WorkspaceUiProbe
         Check(((DataGrid)import.FindName("DgFiles")).ActualHeight >= 90 && ((Button)import.FindName("BtnSave")).IsEnabled,
             "registration table and save action remain available at minimum size");
         import.Close();
+        var legacyPath = Path.Combine(folder, "legacy-ui.json");
+        File.WriteAllText(legacyPath, "{\"FlatStack\":true,\"CompactTable\":false}");
+        var legacy = new UiPreferencesService(legacyPath).Value;
+        Check(legacy.FlatStack && !legacy.CompactTable && legacy.ChartColors == ChartColors.Default,
+            "an existing preferences file keeps its options and receives the default palette");
         var settings = new SettingsWindow(config, _ => Task.CompletedTask, recentFiles: recent, uiPreferences: ui);
         Show(settings);
         Save(settings, "settings", 1000, 735);
+        var colorEditor = (ChartColorEditor)settings.FindName("ColorEditor");
+        ((TabItem)settings.FindName("ChartColorsTab")).IsSelected = true;
+        Save(settings, "chart-colors", 1000, 735);
+        var matrix = (ListBox)colorEditor.FindName("Matrix");
+        var preview = (StackPanel)colorEditor.FindName("Preview");
+        Check(preview.TranslatePoint(new(), colorEditor).X >= matrix.TranslatePoint(new(matrix.ActualWidth, 0), colorEditor).X &&
+            preview.TranslatePoint(new(0,preview.ActualHeight), colorEditor).Y <= colorEditor.ActualHeight,
+            "both previews fit beside the color matrix at 1000px");
+        var cells = matrix.Items.Cast<ListBoxItem>().ToArray();
+        Check(cells.Length == 225 && cells.Select(c => c.Tag).Distinct().Count() == 225 &&
+            cells.All(c => c.ActualWidth > 15 && c.ActualHeight > 15) &&
+            cells.Select(c => c.TranslatePoint(new(), matrix).X).Distinct().Count() == 15 &&
+            cells.Select(c => c.TranslatePoint(new(), matrix).Y).Distinct().Count() == 15, "15 by 15 selectable distinct RGB cells");
+        colorEditor.Colors = ChartColors.Default;
+        foreach (var (target, index) in new[] { ("HistogramPass", 37), ("HistogramFail", 89), ("ScatterPass", 134),
+            ("ScatterFail", 144), ("ScatterMark", 141), ("ScatterLine", 58) })
+        {
+            var button = (RadioButton)colorEditor.FindName(target);
+            button.IsChecked = true;
+            matrix.SelectedIndex = index;
+            Check(Equals(button.Tag, cells[index].Tag), target + " takes the selected RGB");
+        }
+        var selectedColors = colorEditor.Colors;
+        Save(settings, "chart-colors-custom", 1120, 750);
+        ((Button)colorEditor.FindName("ResetCurrent")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(colorEditor.Colors == (selectedColors with { ScatterLine = ChartColors.Default.ScatterLine }), "reset only the active color");
+        ((Button)colorEditor.FindName("ResetColors")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(colorEditor.Colors == ChartColors.Default, "reset all six chart colors");
+        ((RadioButton)colorEditor.FindName("ScatterMark")).IsChecked = true;
+        var hex = (TextBox)colorEditor.FindName("Hex");
+        hex.Text = "#GG0000";
+        Check(((TextBlock)colorEditor.FindName("InputError")).Text.Length > 0 && colorEditor.Colors == ChartColors.Default,
+            "invalid HEX does not replace the previous valid color");
+        hex.Text = "#FE7801";
+        Check(colorEditor.Colors.ScatterMark == new Rgb(254,120,1), "exact hexadecimal entry");
+        var red = (TextBox)colorEditor.FindName("Red");
+        red.Text = "256";
+        Click(settings, "SaveSettingsButton");
+        Check(settings.IsVisible && ((TextBlock)colorEditor.FindName("InputError")).Text.Contains("255"), "invalid RGB cannot be saved");
+        red.Text = "241";
+        Check(hex.Text == "#F17801" && colorEditor.Colors.ScatterMark.R == 241, "RGB entry updates hex and the active swatch");
+        matrix.SelectedIndex = 82;
+        Save(settings, "chart-colors-small", 680, 560);
+        Check(cells.All(c => c.TranslatePoint(new(c.ActualWidth,0),settings).X <= settings.ActualWidth), "the full matrix fits the minimum settings width");
+        colorEditor.Colors = selectedColors;
         var stripes = (CheckBox)settings.FindName("ChkAlternateRows");
         stripes.IsChecked = !stripes.IsChecked;
         Click(settings, "SaveSettingsButton");
         Check(!settings.IsVisible && ui.Value.AlternateRows == stripes.IsChecked, "explicit save writes preferences and closes settings");
+        var reopened = new UiPreferencesService(Path.Combine(folder, "ui.json"));
+        Check(reopened.Value.ChartColors == selectedColors, "all six RGB settings survive a fresh load");
+        reopened.Save(new UiPreferences());
         var export = new ExportDataWindow(new[] { "W01","W02","W03" });
         Show(export);
         Save(export, "export", 490, 605);

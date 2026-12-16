@@ -1,6 +1,6 @@
 # 组合筛选、导出与目录维护
 
-这些功能需要 `--help` 已列出相应命令的 CLI。示例里的 `CLI` 指向实际运行的 EXE，`product`、`step` 和 `registration` 使用 `products`、`files` 返回的 ID。测试或自动化用 `--catalog` 指定独立目录，修改后可用 `files` 和 `yield` 核对；桌面窗口用「刷新产品目录」读取变更。
+这些功能需要 `--help` 已列出相应命令的 CLI。示例里的 `CLI` 指向实际运行的 EXE，`product`、`step` 和 `registration` 使用 `products`、`files` 返回的 ID。测试或自动化用 `--catalog` 指定独立目录，修改后可用 `files` 和 `yield` 核对；桌面窗口用「刷新目录」读取变更。
 
 ## 跨温芯片导出
 

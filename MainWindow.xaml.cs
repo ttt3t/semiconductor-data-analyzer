@@ -193,6 +193,8 @@ public partial class MainWindow : Window
         DgTestItems.AlternatingRowBackground = preferences.AlternateRows
             ? (Brush)new BrushConverter().ConvertFromString("#F7F9FC")! : Brushes.Transparent;
         SetColumnSearchVisibility(preferences.ShowColumnFilters);
+        Histogram.Colors = preferences.ChartColors;
+        ScatterPlot.Colors = preferences.ChartColors;
         Histogram.SetFlatStack(preferences.FlatStack);
         ScatterPlot.SetFlatStack(preferences.FlatStack);
         ChkHistogramStack.ToolTip = ChkScatterStack.ToolTip = preferences.FlatStack
@@ -399,7 +401,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.14 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.15 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -640,6 +642,7 @@ public partial class MainWindow : Window
         var dataName = _currentDataName + (ActiveData.Temperatures != null || Retests != null ? " · " + CurrentStepLabel.Text : "") +
             (SampleFilterCount > 0 || selection.TestScopes != null ? "（已应用筛选）" : "");
         var histogramSize = ReportChartSize(Histogram, _histogramImageSize);
+        var chartColors = _windowPreferences.ChartColors;
         bool histogramShowBinCounts = Histogram.ShowBinCounts;
         bool histogramAutoLogFrequency = Histogram.AutoLogFrequency;
         bool histogramShowPercentage = Histogram.ShowPercentage;
@@ -659,7 +662,7 @@ public partial class MainWindow : Window
             options.CombineWafers, options.ScatterOrder,
             histogramSize, scatterSize,
             options.ScatterUseLimitRange, histogramShowBinCounts, histogramAutoLogFrequency, histogramShowPercentage,
-            selection.TestScopes);
+            selection.TestScopes) { Colors = chartColors };
         var exporting = IndependentOperationWindow.RunAsync("导出 XLSX 报告", async () =>
         {
             var scope = await Task.Run(() => selection.Prepare(report.Wafers.ToArray()));

@@ -1,6 +1,6 @@
 <Window x:Class="SemiconductorCsvAnalyzer.ProductManagementWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="clr-namespace:SemiconductorCsvAnalyzer.Controls"
-        Title="产品良率与数据管理 · CSV Analyzer V2.1.14" Width="1460" Height="860" MinHeight="660" MinWidth="900" UseLayoutRounding="True" KeyDown="Workspace_KeyDown"
+        Title="产品良率与数据管理 · CSV Analyzer V2.1.15" Width="1460" Height="860" MinHeight="660" MinWidth="900" UseLayoutRounding="True" KeyDown="Workspace_KeyDown"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource WorkspaceBackground}" Foreground="{DynamicResource TextPrimary}" FontFamily="Microsoft YaHei UI" FontSize="12">
     <Window.Resources><ResourceDictionary>
             <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Styles/WorkspaceTheme.xaml"/></ResourceDictionary.MergedDictionaries>
@@ -14,23 +14,68 @@
                 <Setter Property="AlternatingRowBackground" Value="#F8FAFC"/><Setter Property="ClipboardCopyMode" Value="IncludeHeader"/>
             </Style>
             <Style x:Key="MetricCard" TargetType="Border">
-                <Setter Property="CornerRadius" Value="7"/>
-                <Setter Property="Padding" Value="9,0"/>
+                <Setter Property="CornerRadius" Value="8"/>
+                <Setter Property="Padding" Value="11,0"/>
                 <Setter Property="Margin" Value="0,0,0,6"/>
             </Style>
             <Style x:Key="MetricValue" TargetType="TextBlock">
                 <Setter Property="FontWeight" Value="SemiBold"/>
-                <Setter Property="FontSize" Value="16"/>
+                <Setter Property="FontFamily" Value="Segoe UI"/>
+                <Setter Property="FontSize" Value="14"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="TextAlignment" Value="Right"/>
                 <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
                 <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
             </Style>
             <Style x:Key="MetricDetail" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="#50657D"/>
+                <Setter Property="Foreground" Value="#536981"/>
                 <Setter Property="FontSize" Value="11"/>
-                <Setter Property="Margin" Value="0,2,0,0"/>
                 <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
                 <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </Style>
+            <Style x:Key="YieldBar" TargetType="ProgressBar">
+                <Setter Property="Height" Value="4"/>
+                <Setter Property="Margin" Value="0,4,0,0"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ProgressBar">
+                            <Grid>
+                                <Border x:Name="PART_Track" CornerRadius="2" Background="{TemplateBinding Background}"/>
+                                <Border x:Name="PART_Indicator" CornerRadius="2" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="ProductRow" TargetType="ListBoxItem">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Foreground" Value="#233B56"/>
+                <Setter Property="Margin" Value="0,1"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="Row" Background="Transparent" CornerRadius="6" Padding="0,6,9,6">
+                                <DockPanel>
+                                    <Border x:Name="Accent" Width="3" CornerRadius="1.5" Margin="0,1,9,1"/>
+                                    <Path x:Name="Selected" DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center"
+                                          Stroke="{StaticResource AccentBrush}" StrokeThickness="1.8" Data="M1,5 L5,9 L13,1" Visibility="Collapsed"/>
+                                    <ContentPresenter VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Row" Property="Background" Value="#F2F6FB"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="Row" Property="Background" Value="#E8F1FF"/>
+                                    <Setter TargetName="Accent" Property="Background" Value="{StaticResource AccentBrush}"/>
+                                    <Setter TargetName="Selected" Property="Visibility" Value="Visible"/>
+                                    <Setter Property="Foreground" Value="#124EA9"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
             <Style x:Key="SmallButton" TargetType="Button" BasedOn="{StaticResource CompactAction}"><Setter Property="Padding" Value="9,3"/><Setter Property="MinHeight" Value="30"/><Setter Property="Margin" Value="0,0,5,2"/></Style>
             <Style x:Key="CompactStage" TargetType="ListBoxItem" BasedOn="{StaticResource SegmentOption}"><Setter Property="Padding" Value="8,3"/><Setter Property="Margin" Value="0,0,3,1"/></Style>
@@ -50,123 +95,175 @@
             </DataTemplate>
         </ResourceDictionary></Window.Resources>
     <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="216"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <Border Background="White" BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,1,0" Padding="11,11,11,9">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="242"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border Background="White" BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,1,0" Padding="14,12,14,9">
             <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="374"/>
+                    <RowDefinition Height="358"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <Grid x:Name="ProductSummary" Visibility="{Binding Visibility, ElementName=ProductWorkspace}">
+                <Grid x:Name="ProductSummary" Visibility="{Binding Visibility, ElementName=ProductWorkspace}" Margin="0,0,0,6">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <TextBlock x:Name="TxtProductName" FontSize="19" FontWeight="SemiBold" Margin="3,0,3,3"
-                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                    <ScrollViewer Grid.Row="1" x:Name="ProductSteps" MaxHeight="72" Margin="3,0,0,8" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="TxtProductInfo" Foreground="{StaticResource TextSecondary}" LineHeight="18"
-                                   LineStackingStrategy="BlockLineHeight" TextTrimming="CharacterEllipsis"
-                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                    </ScrollViewer>
-                    <UniformGrid Grid.Row="2" x:Name="MetricGrid" Columns="1">
-                        <Border x:Name="CpMetricCard" Style="{StaticResource MetricCard}" Background="#EFF5FF">
-                            <StackPanel VerticalAlignment="Center">
-                                <DockPanel>
-                                    <TextBlock Text="CP 综合良率" Style="{StaticResource FieldLabel}"/>
-                                    <TextBlock x:Name="TxtCpYield" Style="{StaticResource MetricValue}" TextAlignment="Right" FontSize="19" Foreground="#155CC5"/>
-                                </DockPanel>
-                                <TextBlock x:Name="TxtCpCount" Style="{StaticResource MetricDetail}"/>
-                            </StackPanel>
+                    <DockPanel Margin="1,0,0,7">
+                        <Border Width="27" Height="27" CornerRadius="7" Margin="0,0,8,0" Background="#E7F0FF">
+                            <controls:ActionIcon Kind="Chip" Stroke="#185BB9" Width="19" Height="19"/>
                         </Border>
-                        <Border x:Name="FtMetricCard" Style="{StaticResource MetricCard}" Background="#EBF8F5">
-                            <StackPanel VerticalAlignment="Center">
-                                <DockPanel>
-                                    <TextBlock Text="FT 综合良率" Style="{StaticResource FieldLabel}"/>
-                                    <TextBlock x:Name="TxtFtYield" Style="{StaticResource MetricValue}" TextAlignment="Right" FontSize="19" Foreground="#0F766E"/>
-                                </DockPanel>
-                                <TextBlock x:Name="TxtFtCount" Style="{StaticResource MetricDetail}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource MetricCard}" Background="#F5F7FA">
-                            <StackPanel VerticalAlignment="Center">
-                                <DockPanel>
-                                    <TextBlock Text="批次 / CP 晶圆" Style="{StaticResource FieldLabel}"/>
-                                    <TextBlock x:Name="TxtLots" Style="{StaticResource MetricValue}" TextAlignment="Right"/>
-                                </DockPanel>
-                                <TextBlock Text="当前统计范围" Style="{StaticResource MetricDetail}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource MetricCard}" Background="#F5F7FA">
-                            <StackPanel VerticalAlignment="Center">
-                                <DockPanel>
-                                    <TextBlock Text="全部登记 / 未覆盖" Style="{StaticResource FieldLabel}"/>
-                                    <TextBlock x:Name="TxtFiles" Style="{StaticResource MetricValue}" TextAlignment="Right"/>
-                                </DockPanel>
-                                <TextBlock x:Name="TxtCalculated" Style="{StaticResource MetricDetail}"/>
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-                    <Border Grid.Row="3" Padding="8,5" x:Name="NoticePanel" Style="{StaticResource MetricCard}" Background="#FFF6E5" Visibility="Collapsed">
-                        <TextBlock x:Name="TxtNotice" Foreground="#815017" TextWrapping="Wrap"/>
-                    </Border>
-                </Grid>
-                <DockPanel x:Name="ProductLibrary" Grid.Row="1">
-                    <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}" Margin="0,0,0,8"/>
-                    <DockPanel DockPanel.Dock="Top" Margin="1,0,0,6">
-                        <Button x:Name="BtnAddProduct" DockPanel.Dock="Right" Content="＋ 创建产品" Click="AddProduct_Click"
-                                Style="{StaticResource CompactAction}" BorderBrush="#B6CFF1" Foreground="#134FA5" Background="{StaticResource AccentSoft}"
-                                Padding="8,3" MinHeight="28" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="LibraryCount" Text="产品库" Style="{StaticResource SectionLabel}" FontSize="13"
+                        <TextBlock x:Name="TxtProductName" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     </DockPanel>
-                    <Grid DockPanel.Dock="Top" Margin="0,0,0,7">
-                        <TextBox x:Name="TxtProductSearch" Style="{StaticResource SearchInput}" TextChanged="ProductSearch_Changed"
-                                 AutomationProperties.Name="搜索产品" ToolTip="搜索产品 (Ctrl+F)"/>
-                        <DockPanel IsHitTestVisible="False" Margin="8,0" VerticalAlignment="Center">
-                            <DockPanel.Style>
-                                <Style TargetType="DockPanel">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Text, ElementName=TxtProductSearch}" Value="">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </DockPanel.Style>
-                            <TextBlock DockPanel.Dock="Right" Text="Ctrl+F" Foreground="#64748B"/>
-                            <TextBlock Text="搜索产品" Foreground="#64748B"/>
-                        </DockPanel>
-                        <Button x:Name="ClearProductSearch" Tag="{Binding ElementName=TxtProductSearch}" Click="ClearInput_Click"
-                                Style="{StaticResource ClearSearch}" AutomationProperties.Name="清空产品搜索"/>
+                    <ScrollViewer Grid.Row="1" x:Name="ProductSteps" MaxHeight="84" Margin="1,0,0,8"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="TxtProductInfo">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Height="21" ToolTip="{Binding Label}">
+                                        <Border CornerRadius="4" Width="28" Height="17" Margin="0,0,9,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#EAF2FF"/>
+                                                    <Setter Property="TextElement.Foreground" Value="#1859AF"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Kind}" Value="FT">
+                                                            <Setter Property="Background" Value="#DDF6F1"/>
+                                                            <Setter Property="TextElement.Foreground" Value="#086C61"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding Kind}" FontFamily="Segoe UI" FontWeight="SemiBold"
+                                                       FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Temperature, StringFormat={}{0:g} °C}"
+                                                   VerticalAlignment="Center" Margin="6,0,5,0" Foreground="#526782"/>
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <Grid Grid.Row="2" x:Name="MetricGrid">
+                        <Grid.RowDefinitions><RowDefinition Height="2*" MaxHeight="154"/><RowDefinition Height="*" MinHeight="71"/></Grid.RowDefinitions>
+                        <UniformGrid Columns="1">
+                            <Border x:Name="CpMetricCard" Style="{StaticResource MetricCard}" Background="#EFF5FF">
+                                <StackPanel VerticalAlignment="Center">
+                                    <DockPanel>
+                                        <TextBlock x:Name="CpYieldLabel" Text="CP 综合良率" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#234F8B"/>
+                                        <TextBlock x:Name="TxtCpYield" Style="{StaticResource MetricValue}" Foreground="#155CC5"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="TxtCpCount" Style="{StaticResource MetricDetail}"/>
+                                    <ProgressBar x:Name="CpYieldBar" Style="{StaticResource YieldBar}" Background="#D7E6FC" Foreground="#357BE2"
+                                                 AutomationProperties.Name="CP 综合良率"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="FtMetricCard" Style="{StaticResource MetricCard}" Background="#EAF8F5">
+                                <StackPanel VerticalAlignment="Center">
+                                    <DockPanel>
+                                        <TextBlock x:Name="FtYieldLabel" Text="FT 综合良率" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#14645C"/>
+                                        <TextBlock x:Name="TxtFtYield" Style="{StaticResource MetricValue}" Foreground="#087468"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="TxtFtCount" Style="{StaticResource MetricDetail}"/>
+                                    <ProgressBar x:Name="FtYieldBar" Style="{StaticResource YieldBar}" Background="#CFEDE8" Foreground="#169786"
+                                                 AutomationProperties.Name="FT 综合良率"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <UniformGrid Grid.Row="1" Margin="3,0,3,0" Columns="1">
+                            <DockPanel ToolTip="当前筛选范围内的批次和 CP 晶圆数">
+                                <TextBlock Text="批次 / CP 晶圆" Style="{StaticResource FieldLabel}"/>
+                                <TextBlock x:Name="TxtLots" Style="{StaticResource MetricValue}"/>
+                            </DockPanel>
+                            <DockPanel ToolTip="当前产品的全部登记数和未参与计算的文件数">
+                                <TextBlock Text="全部登记 / 未覆盖" Style="{StaticResource FieldLabel}"/>
+                                <TextBlock x:Name="TxtFiles" Style="{StaticResource MetricValue}"/>
+                            </DockPanel>
+                            <DockPanel>
+                                <TextBlock Text="上次计算" Style="{StaticResource FieldLabel}"/>
+                                <TextBlock x:Name="TxtCalculated" Style="{StaticResource MetricDetail}" VerticalAlignment="Center" TextAlignment="Right" FontSize="12"/>
+                            </DockPanel>
+                        </UniformGrid>
                     </Grid>
-                    <Grid DockPanel.Dock="Bottom" Margin="0,7,0,0">
-                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <Button Content="刷新产品目录" Click="ReloadCatalog_Click" Style="{StaticResource ToolAction}" Padding="5,3"/>
-                        <Button Grid.Column="1" Click="Storage_Click" Style="{StaticResource CompactAction}" Padding="6,3">
+                    <Border Grid.Row="3" x:Name="NoticePanel" Visibility="Collapsed" Background="#FFF4DE" Margin="0,3,0,0"
+                            CornerRadius="6" Padding="8,5" ToolTip="{Binding Text, ElementName=TxtNotice}">
+                        <TextBlock x:Name="TxtNotice" Foreground="#84500E" TextWrapping="Wrap" LineHeight="16"
+                                   LineStackingStrategy="BlockLineHeight" MaxHeight="32" TextTrimming="CharacterEllipsis"/>
+                    </Border>
+                </Grid>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding Visibility, ElementName=LibraryEmpty}">
+                    <controls:ActionIcon Kind="Chip" Width="54" Height="54" Stroke="#C0D0E6" Margin="0,0,0,12"/>
+                    <TextBlock Text="尚未选择产品" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Center"/>
+                </StackPanel>
+                <DockPanel x:Name="ProductLibrary" Grid.Row="1">
+                    <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}" Margin="0,0,0,9"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="1,0,0,8">
+                        <Button x:Name="BtnAddProduct" DockPanel.Dock="Right" Content="＋ 创建产品" Click="AddProduct_Click"
+                                Style="{StaticResource CompactAction}" BorderBrush="#B8D1F5" Foreground="#1559B4" Background="#F4F8FF"
+                                Padding="9,3" MinHeight="28" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="LibraryCount" Text="产品库" Style="{StaticResource SectionLabel}" FontSize="14"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    </DockPanel>
+                    <Border DockPanel.Dock="Top" Margin="0,0,0,6" Background="#F6F8FC" CornerRadius="6" BorderThickness="1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="#DAE3EF"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <TextBox x:Name="TxtProductSearch" Style="{StaticResource SearchInput}" TextChanged="ProductSearch_Changed"
+                                     BorderThickness="0" Padding="28,3,28,3" Background="Transparent" MinHeight="30"
+                                     AutomationProperties.Name="搜索产品" ToolTip="搜索产品 (Ctrl+F)"/>
+                            <Path IsHitTestVisible="False" Data="M11,6 A5,5 0 1 1 1,6 A5,5 0 1 1 11,6 M10,10 L14,14" Stroke="#607691"
+                                  StrokeThickness="1.4" Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                            <DockPanel IsHitTestVisible="False" Margin="30,0,9,0" VerticalAlignment="Center">
+                                <DockPanel.Style>
+                                    <Style TargetType="DockPanel">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=TxtProductSearch}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DockPanel.Style>
+                                <TextBlock DockPanel.Dock="Right" Text="Ctrl+F" FontSize="11" Foreground="#6A7F97"/>
+                                <TextBlock Text="搜索产品" Foreground="#61738B"/>
+                            </DockPanel>
+                            <Button x:Name="ClearProductSearch" Tag="{Binding ElementName=TxtProductSearch}" Click="ClearInput_Click"
+                                    Style="{StaticResource ClearSearch}" AutomationProperties.Name="清空产品搜索"/>
+                        </Grid>
+                    </Border>
+                    <UniformGrid DockPanel.Dock="Bottom" Columns="2" Margin="0,7,0,0">
+                        <Button Click="ReloadCatalog_Click" Style="{StaticResource CompactAction}" Padding="5,3" Margin="0,0,3,0" ToolTip="刷新产品目录">
                             <StackPanel Orientation="Horizontal">
-                                <controls:ActionIcon Kind="Settings" Width="14" Height="14" Margin="0,0,4,0"/>
-                                <TextBlock Text="数据缓存设置" VerticalAlignment="Center"/>
+                                <Path Data="M13,6 A6,6 0 1 0 12,11 M13,1 L13,6 L8,6" Stroke="#557294" StrokeThickness="1.4" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="刷新目录" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                    </Grid>
+                        <Button Click="Storage_Click" Style="{StaticResource CompactAction}" Padding="5,3" Margin="3,0,0,0" ToolTip="数据缓存设置">
+                            <StackPanel Orientation="Horizontal">
+                                <controls:ActionIcon Kind="Settings" Width="15" Height="15" Stroke="#557294" Margin="0,0,5,0"/>
+                                <TextBlock Text="缓存设置" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </UniformGrid>
                     <ListBox x:Name="ProductList" AutomationProperties.Name="产品库" SelectionChanged="Product_Changed"
                              BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.VirtualizationMode="Recycling">
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentOption}">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                <Setter Property="Margin" Value="0,0,0,3"/>
-                                <Setter Property="Padding" Value="8,4"/>
-                            </Style>
-                        </ListBox.ItemContainerStyle>
+                             ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.VirtualizationMode="Recycling"
+                             ItemContainerStyle="{StaticResource ProductRow}">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel>
                                     <TextBlock Text="{Binding Name}" FontSize="13" ToolTip="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding FileSummary}" FontSize="11" Foreground="#64748B" ToolTip="{Binding FileSummary}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding FileSummary}" FontSize="11" Margin="0,2,0,0" Foreground="#5D728C" ToolTip="{Binding FileSummary}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

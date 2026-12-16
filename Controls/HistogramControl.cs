@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using SemiconductorCsvAnalyzer.Models;
 using SemiconductorCsvAnalyzer.Services;
 
 namespace SemiconductorCsvAnalyzer.Controls;
@@ -76,10 +77,21 @@ public partial class HistogramControl : CachedPlotControl
         DependencyProperty.Register(nameof(ShowCumulativePercentage), typeof(bool), typeof(HistogramControl),
             new FrameworkPropertyMetadata(false, InvalidateIfIdle));
 
-    private static readonly Brush InSpecBrush = Freeze(new SolidColorBrush(Color.FromRgb(70, 130, 180)));
-    private static readonly Brush OutSpecBrush = Freeze(new SolidColorBrush(Color.FromRgb(220, 90, 90)));
-    private static readonly Pen InSpecPointPen = Freeze(new Pen(InSpecBrush, 3));
-    private static readonly Pen OutOfSpecPointPen = Freeze(new Pen(OutSpecBrush, 3));
+    private ChartColors _colors = ChartColors.Default;
+    private Pen _pass = Freeze(new Pen(ChartColors.Default.HistogramPass.ToBrush(), 3));
+    private Pen _fail = Freeze(new Pen(ChartColors.Default.HistogramFail.ToBrush(), 3));
+    public ChartColors Colors
+    {
+        get => _colors;
+        set
+        {
+            if (_colors == value) return;
+            _colors = value;
+            _pass = Freeze(new Pen(value.HistogramPass.ToBrush(), 3));
+            _fail = Freeze(new Pen(value.HistogramFail.ToBrush(), 3));
+            InvalidatePlot();
+        }
+    }
     private static readonly Pen CumulativePen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(124, 58, 175))), 1.8));
     private static readonly Pen AxisPen = Freeze(new Pen(Brushes.Black, 1.2));
     private static readonly Pen GridPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(230, 230, 230))), 1));
@@ -370,7 +382,7 @@ public partial class HistogramControl : CachedPlotControl
             double gap = Math.Min(0.5, width / 4);
             if (!bin.IsOutOfSpec) gap = Math.Min(gap, Math.Max(0, (width - scale.MinimumBarWidth) / 2));
             double barTop = MapY(bin.Count);
-            dc.DrawRectangle(bin.IsOutOfSpec ? OutSpecBrush : InSpecBrush, null,
+            dc.DrawRectangle(bin.IsOutOfSpec ? _fail.Brush : _pass.Brush, null,
                 new Rect(x + gap, barTop, width - 2 * gap, top + plotH - barTop));
         }
         void ReferenceLine(double? position, Pen pen)
@@ -391,7 +403,7 @@ public partial class HistogramControl : CachedPlotControl
             if (bin.Count == 0) continue;
             var (x, endX) = scale.MapBin(bin);
             if (x != endX) continue;
-            dc.DrawLine(bin.IsOutOfSpec ? OutOfSpecPointPen : InSpecPointPen,
+            dc.DrawLine(bin.IsOutOfSpec ? _fail : _pass,
                 new Point(x, MapY(bin.Count)), new Point(x, top + plotH));
         }
         if (showCumulative) DrawCumulativeLine(dc, bins, scale, PlotBounds, visibleCount);
@@ -495,10 +507,10 @@ public partial class HistogramControl : CachedPlotControl
         const double swatch = 10, gap = 4, between = 12;
         double x = right - (swatch + gap) * 2 - between - inSpec.Width - outSpec.Width;
         double left = x;
-        dc.DrawRectangle(InSpecBrush, null, new Rect(x, 5 + headerOffset, swatch, swatch));
+        dc.DrawRectangle(_pass.Brush, null, new Rect(x, 5 + headerOffset, swatch, swatch));
         dc.DrawText(inSpec, new Point(x + swatch + gap, 3 + headerOffset));
         x += swatch + gap + inSpec.Width + between;
-        dc.DrawRectangle(OutSpecBrush, null, new Rect(x, 5 + headerOffset, swatch, swatch));
+        dc.DrawRectangle(_fail.Brush, null, new Rect(x, 5 + headerOffset, swatch, swatch));
         dc.DrawText(outSpec, new Point(x + swatch + gap, 3 + headerOffset));
         return left;
     }

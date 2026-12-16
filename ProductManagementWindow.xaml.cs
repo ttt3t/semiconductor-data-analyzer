@@ -39,6 +39,11 @@ public partial class ProductManagementWindow : Window
         _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _filterTimer.Tick += (_, _) => { _filterTimer.Stop(); RefreshDetails(); };
         InitializeComponent();
+        ProductList.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Height < e.PreviousSize.Height && ProductList.SelectedItem != null)
+                ProductList.ScrollIntoView(ProductList.SelectedItem);
+        };
         var filterHeader = (DataTemplate)FindResource("ManagedFilterHeader");
         _yieldFilters = new(DgYields, filterHeader); _fileFilters = new(DgFiles, filterHeader); _categoryFilters = new(DgCategories, filterHeader);
         _memoryReclaimer = new IdleMemoryReclaimer(Dispatcher, () => !_closed && !_busy && _gate.CurrentCount == 1 &&
@@ -73,7 +78,6 @@ public partial class ProductManagementWindow : Window
         LibraryCount.Text = $"产品库  {rows.Count} / {_store.Catalog.Products.Count}";
         ProductList.ItemsSource = rows;
         ProductList.SelectedItem = rows.FirstOrDefault(p => p.Id == id) ?? rows.FirstOrDefault();
-        if (ProductList.SelectedItem != null) ProductList.ScrollIntoView(ProductList.SelectedItem);
         _refreshing = false;
         SelectProduct(ProductList.SelectedItem as ManagedProduct);
     }
@@ -101,7 +105,8 @@ public partial class ProductManagementWindow : Window
             ResetSearch.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
         }
         TxtProductName.Text = product?.Name ?? "";
-        TxtProductInfo.Text = product == null ? "" : string.Join(Environment.NewLine, product.Flow.Select(step => step.Label));
+        if (product != null) ProductList.ScrollIntoView(product);
+        TxtProductInfo.ItemsSource = product?.Flow;
         ProductSteps.ScrollToTop();
         ProductActions.IsEnabled = product != null && !_busy;
         DgFlow.ItemsSource = product?.Flow;
@@ -128,24 +133,30 @@ public partial class ProductManagementWindow : Window
         string filter = TxtFilter.Text.Trim();
         var product = _product; var snapshot = product?.Snapshot;
         var rows = snapshot?.Yields.Where(r => ManagementTrendService.Matches(r.Lot, r.Wafer, filter)).ToArray() ?? Array.Empty<ManagedYieldRow>();
-        void Metric(string kind, TextBlock yield, TextBlock count)
+        void Metric(string kind, TextBlock yield, TextBlock count, ProgressBar bar)
         {
-            if (product != null && !product.Flow.Any(s => s.Kind == kind)) { yield.Text = "未启用"; count.Text = "产品未包含 " + kind + " 流程"; return; }
             var combined = rows.Where(r => r.Kind == kind && r.IsCombined).ToArray(); int total = combined.Sum(r => r.Total), good = combined.Sum(r => r.Good);
             double? rate = ProductYieldService.AggregateYield(combined);
+            bar.Visibility = rate.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            bar.Value = rate ?? 0;
             yield.Text = rate.HasValue ? rate.Value.ToString("F2") + "%" : combined.Any(r => !r.CanCalculateYield || !r.HasSampleCount) ? "无法计算" : "–";
             count.Text = combined.Length == 0 ? "待登记对应步骤数据" : combined.Any(r => !r.HasSampleCount) ? "未提供样本数或无法自动综合" : $"{good:N0} / {total:N0} 颗 · 未完成 {combined.Sum(r => r.Pending):N0}";
         }
-        Metric("CP", TxtCpYield, TxtCpCount); Metric("FT", TxtFtYield, TxtFtCount);
+        Metric("CP", TxtCpYield, TxtCpCount, CpYieldBar); Metric("FT", TxtFtYield, TxtFtCount, FtYieldBar);
         bool cp = product == null || product.Flow.Any(s => s.Kind == "CP"), ft = product == null || product.Flow.Any(s => s.Kind == "FT");
         CpMode.IsEnabled = cp;
         FtMode.IsEnabled = ft;
         if (!cp && ft) FtMode.IsChecked = true;
         if (cp && !ft) CpMode.IsChecked = true;
         CpMetricCard.Visibility = cp ? Visibility.Visible : Visibility.Collapsed; FtMetricCard.Visibility = ft ? Visibility.Visible : Visibility.Collapsed;
+        bool single = cp != ft;
+        DockPanel.SetDock(CpYieldLabel, single ? Dock.Top : Dock.Left);
+        DockPanel.SetDock(FtYieldLabel, single ? Dock.Top : Dock.Left);
+        TxtCpYield.FontSize = TxtFtYield.FontSize = single ? 30 : 20;
+        TxtCpYield.TextAlignment = TxtFtYield.TextAlignment = single ? TextAlignment.Left : TextAlignment.Right;
         TxtLots.Text = $"{rows.Select(r => r.Lot).Distinct().Count()} / {rows.Where(r => r.Kind == "CP").Select(r => (r.Lot, r.Wafer)).Distinct().Count()}";
         TxtFiles.Text = $"{product?.Files.Count ?? 0} / {snapshot?.FailedFiles ?? 0}";
-        TxtCalculated.Text = snapshot == null ? "尚未计算" : $"上次 {snapshot.CalculatedUtc.ToLocalTime():MM-dd HH:mm}";
+        TxtCalculated.Text = snapshot == null ? "尚未计算" : snapshot.CalculatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         RefreshFileNotice();
         _pendingTabs.UnionWith(new[] { YieldTrendTab, YieldDetailsTab, FilesTab, CategoryTab, DefectTab });
         RefreshTab(MainTabs.SelectedItem as TabItem);
@@ -156,10 +167,10 @@ public partial class ProductManagementWindow : Window
         var snapshot = _product?.Snapshot;
         TxtNotice.Text = snapshot == null ? "" :
             _sourceStatus == null ? "正在后台核对源文件，当前显示上次统计。" :
-            snapshot.FailedAttempt != null ? $"上次重算有 {snapshot.FailedFiles} 个文件失败，当前保留 {snapshot.CalculatedUtc.ToLocalTime():g} 的完整结果，请在数据文件页核对后重算。" :
-            snapshot.FailedFiles > 0 ? $"{snapshot.FailedFiles} 个文件未参与计算，统计仅覆盖成功读取的数据。请在数据文件页查看原因。" :
-            !_sourceStatus.Current ? "原文件、路径或测试配置已变化，当前显示上次统计，请重新计算。" :
-            snapshot.Files.Any(f => f.Warning.Length > 0) ? $"{snapshot.Files.Count(f => f.Warning.Length > 0)} 个文件带警告，已保留可读数据参与计算；缺少 HBIN 的记录按未完成处理。请在数据文件页查看详情。" : "";
+            snapshot.FailedAttempt != null ? $"重算有 {snapshot.FailedFiles} 个文件失败，已保留上次完整结果。请核对数据文件。" :
+            snapshot.FailedFiles > 0 ? $"{snapshot.FailedFiles} 个文件未参与统计，请在数据文件页查看原因。" :
+            !_sourceStatus.Current ? "数据来源或配置已变化，请重新计算。当前显示上次结果。" :
+            snapshot.Files.Any(f => f.Warning.Length > 0) ? $"{snapshot.Files.Count(f => f.Warning.Length > 0)} 个文件带警告，已统计可读数据。请在数据文件页核对。" : "";
         NoticePanel.Visibility = TxtNotice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 

@@ -48,7 +48,11 @@ static class Probe
             var bounds = toggle.TransformToAncestor(row).TransformBounds(new Rect(toggle.RenderSize));
             var search = input.TransformToAncestor(row).TransformBounds(new Rect(input.RenderSize));
             var glyph = (Border)toggle.Template.FindName("Glyph", toggle);
-            Check(glyph.ActualWidth == 10 && glyph.ActualHeight == 10 && bounds.Right + 3 <= search.Left, "small checkbox has its own space before a long search input at row width " + width);
+            // WPF rounds a 10-DIP glyph to 12 physical pixels at 125% scaling.
+            var dpi = VisualTreeHelper.GetDpi(glyph);
+            Check(Math.Round(glyph.ActualWidth * dpi.DpiScaleX) == Math.Round(10 * dpi.DpiScaleX) &&
+                Math.Round(glyph.ActualHeight * dpi.DpiScaleY) == Math.Round(10 * dpi.DpiScaleY) &&
+                bounds.Right + 3 <= search.Left, "small checkbox has its own space before a long search input at row width " + width);
             toggle.IsChecked = true;
             Check(((FrameworkElement)toggle.Template.FindName("CheckMark", toggle)).Visibility == Visibility.Visible, "small checkbox displays its checked state at row width " + width);
             toggle.IsChecked = null; toggle.IsEnabled = false;

@@ -1,0 +1,163 @@
+<UserControl x:Class="SemiconductorCsvAnalyzer.Controls.ChartColorEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="#172B45" FontWeight="Normal" UseLayoutRounding="True">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Styles/WorkspaceTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource SectionLabel}">
+                <Setter Property="Margin" Value="0,0,0,10"/>
+            </Style>
+            <Style x:Key="Target" TargetType="RadioButton">
+                <Setter Property="GroupName" Value="ChartElement"/>
+                <Setter Property="Height" Value="44"/>
+                <Setter Property="Margin" Value="0,0,0,5"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Border x:Name="Frame" CornerRadius="6" Padding="11,0" BorderThickness="1"
+                                    BorderBrush="{StaticResource BorderSoft}" Background="White">
+                                <DockPanel VerticalAlignment="Center">
+                                    <Border Width="22" Height="22" CornerRadius="4" Margin="0,0,10,0"
+                                            Background="{TemplateBinding Background}" BorderBrush="#240D2642" BorderThickness="1"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontFamily="Consolas"
+                                               VerticalAlignment="Center" Foreground="#50657D" FontSize="13"/>
+                                    <ContentPresenter VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Frame" Property="Background" Value="#F4F8FE"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                    <Setter TargetName="Frame" Property="Background" Value="{StaticResource AccentSoft}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+                <EventSetter Event="Checked" Handler="TargetChanged"/>
+            </Style>
+            <Style x:Key="Swatch" TargetType="ListBoxItem">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="Ring" BorderThickness="1" CornerRadius="4" Background="White">
+                                <Border Background="{TemplateBinding Background}" BorderBrush="#14082144" BorderThickness="1" CornerRadius="3">
+                                    <Path x:Name="Check" Data="M1,6 L5,10 L12,2" StrokeThickness="2" Stroke="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                </Border>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Ring" Property="BorderBrush" Value="#172B45"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="Ring" Property="BorderBrush" Value="#172B45"/>
+                                    <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="Ring" Property="BorderBrush" Value="#155CC5"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="Channel" TargetType="TextBox">
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="Height" Value="32"/>
+                <Setter Property="FontFamily" Value="Consolas"/>
+                <Setter Property="BorderBrush" Value="#C0CEE0"/>
+                <Setter Property="FontSize" Value="14"/>
+                <Setter Property="Margin" Value="0,4,7,0"/>
+                <Setter Property="MaxLength" Value="3"/>
+                <EventSetter Event="TextChanged" Handler="ChannelChanged"/>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="884" Margin="18,16">
+            <DockPanel Margin="0,0,0,16">
+                <Button x:Name="ResetColors" DockPanel.Dock="Right" Content="全部恢复默认" Style="{StaticResource CompactAction}" Click="ResetAll"/>
+                <TextBlock Text="选择左侧项目，再点选色块或输入色值。" Foreground="#50657D" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+            <WrapPanel>
+                <StackPanel Width="204" Margin="0,0,22,0">
+                    <TextBlock Text="直方图" Style="{StaticResource Heading}"/>
+                    <RadioButton x:Name="HistogramPass" Style="{StaticResource Target}" Content="良品" AutomationProperties.Name="直方图良品"/>
+                    <RadioButton x:Name="HistogramFail" Style="{StaticResource Target}" Content="不良品" AutomationProperties.Name="直方图不良品"/>
+                    <TextBlock Text="散点图" Style="{StaticResource Heading}" Margin="0,15,0,10"/>
+                    <RadioButton x:Name="ScatterPass" Style="{StaticResource Target}" Content="良品" AutomationProperties.Name="散点图良品"/>
+                    <RadioButton x:Name="ScatterFail" Style="{StaticResource Target}" Content="不良品" AutomationProperties.Name="散点图不良品"/>
+                    <RadioButton x:Name="ScatterMark" Style="{StaticResource Target}" Content="标记点" AutomationProperties.Name="散点图标记点"/>
+                    <RadioButton x:Name="ScatterLine" Style="{StaticResource Target}" Content="连线" AutomationProperties.Name="散点图连线"/>
+                    <Button x:Name="ResetCurrent" Content="恢复所选项默认色" Style="{StaticResource QuietButton}" Margin="0,3,0,0" Click="ResetSelected"/>
+                </StackPanel>
+                <StackPanel Width="315" Margin="0,0,22,0">
+                    <DockPanel Margin="0,0,0,10">
+                        <TextBlock DockPanel.Dock="Right" Text="15 × 15" Foreground="#617792" VerticalAlignment="Center"/>
+                        <TextBlock Text="RGB 色板" Style="{StaticResource SectionLabel}"/>
+                    </DockPanel>
+                    <ListBox x:Name="Matrix" BorderThickness="0" Padding="0" Width="315" Height="315" Background="White"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                             ItemContainerStyle="{StaticResource Swatch}" AutomationProperties.Name="15 乘 15 RGB 色板"
+                             SelectionChanged="SwatchChanged" Loaded="LoadMatrix">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate><UniformGrid Columns="15" Rows="15"/></ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                    <Grid Margin="0,11,0,0" TextElement.Foreground="#52667D">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="105"/></Grid.ColumnDefinitions>
+                        <StackPanel><TextBlock Text="R"/><TextBox x:Name="Red" Style="{StaticResource Channel}" AutomationProperties.Name="红色 R"/></StackPanel>
+                        <StackPanel Grid.Column="1"><TextBlock Text="G"/><TextBox x:Name="Green" Style="{StaticResource Channel}" AutomationProperties.Name="绿色 G"/></StackPanel>
+                        <StackPanel Grid.Column="2"><TextBlock Text="B"/><TextBox x:Name="Blue" Style="{StaticResource Channel}" AutomationProperties.Name="蓝色 B"/></StackPanel>
+                        <StackPanel Grid.Column="3"><TextBlock Text="HEX"/><TextBox x:Name="Hex" Style="{StaticResource Channel}" MaxLength="7" Margin="0,4,0,0" AutomationProperties.Name="十六进制色值"/></StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="InputError" Foreground="#B42318" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+                <StackPanel x:Name="Preview" Width="306">
+                    <TextBlock Text="效果预览" Style="{StaticResource Heading}"/>
+                    <Border CornerRadius="8" BorderBrush="{StaticResource BorderSoft}" BorderThickness="1" Padding="14,12">
+                        <StackPanel>
+                            <TextBlock Text="直方图" Foreground="{StaticResource TextSecondary}"/>
+                            <Viewbox Margin="0,10,0,0">
+                                <Canvas Width="272" Height="109">
+                                    <Path Data="M0,10 H272 M0,42 H272 M0,74 H272 M0,106 H272" Stroke="#E6EDF5"/>
+                                    <Path Fill="{Binding Background,ElementName=HistogramPass}"
+                                          Data="M46,106 v-37 h16 v37 Z M64,106 v-48 h16 v48 Z M82,106 v-69 h16 v69 Z M100,106 v-84 h16 v84 Z M118,106 v-98 h16 v98 Z M136,106 v-90 h16 v90 Z M154,106 v-81 h16 v81 Z M172,106 v-71 h16 v71 Z M190,106 v-54 h16 v54 Z M208,106 v-34 h16 v34 Z"/>
+                                    <Path Fill="{Binding Background,ElementName=HistogramFail}"
+                                          Data="M10,106 v-10 h16 v10 Z M28,106 v-21 h16 v21 Z M226,106 v-24 h16 v24 Z M244,106 v-13 h16 v13 Z"/>
+                                </Canvas>
+                            </Viewbox>
+                            <Border Height="1" Background="{StaticResource BorderSoft}" Margin="0,14"/>
+                            <TextBlock Text="散点图" Foreground="{StaticResource TextSecondary}"/>
+                            <Viewbox Margin="0,9,0,2">
+                                <Canvas Width="272" Height="106">
+                                    <Path Data="M0,5 H272 M0,37 H272 M0,69 H272 M0,101 H272" Stroke="#E6EDF5"/>
+                                    <Path Stroke="{Binding Background,ElementName=ScatterLine}" StrokeDashArray="3,3" StrokeThickness="1.4"
+                                          Data="M10,65 L35,48 L60,74 L85,41 L110,15 L135,56 L160,37 L185,71 L210,53 L235,19 L260,64"/>
+                                    <Path Stroke="{Binding Background,ElementName=ScatterPass}" StrokeThickness="2.3"
+                                          Data="M6,61 l8,8 m0,-8 l-8,8 M31,44 l8,8 m0,-8 l-8,8 M56,70 l8,8 m0,-8 l-8,8 M81,37 l8,8 m0,-8 l-8,8 M131,52 l8,8 m0,-8 l-8,8 M206,49 l8,8 m0,-8 l-8,8 M256,60 l8,8 m0,-8 l-8,8"/>
+                                    <Path Stroke="{Binding Background,ElementName=ScatterFail}" StrokeThickness="2.3" Data="M106,11 l8,8 m0,-8 l-8,8 M231,15 l8,8 m0,-8 l-8,8"/>
+                                    <Path Stroke="{Binding Background,ElementName=ScatterMark}" StrokeThickness="2.3" Data="M156,33 l8,8 m0,-8 l-8,8 M181,67 l8,8 m0,-8 l-8,8"/>
+                                </Canvas>
+                            </Viewbox>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="12" Foreground="#50657D" Margin="0,11,0,0"
+                               Text="良品与不良品按当前测项的规格限区分。堆叠图保留各测项的图层色，标记点使用所选颜色。"/>
+                </StackPanel>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

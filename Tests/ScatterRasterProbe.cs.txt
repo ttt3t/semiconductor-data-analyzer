@@ -19,45 +19,46 @@ static class Probe
     {
         try
         {
+            var palette = ScatterRaster.Default;
             uint Premultiplied(int alpha, int r, int g, int b) => (uint)(alpha << 24 |
                 (r * alpha + 127) / 255 << 16 | (g * alpha + 127) / 255 << 8 | (b * alpha + 127) / 255);
-            Check(ScatterRaster.Pass == Premultiplied(128, 20, 100, 20) &&
-                ScatterRaster.Fail == Premultiplied(128, 220, 60, 60) &&
-                ScatterRaster.Mark == Premultiplied(128, 30, 120, 200), "green/red/blue crosses use 50% alpha and correctly premultiplied RGB");
-            Check(ScatterRaster.Connection == Premultiplied(128, 30, 120, 200), "connections use blue with 50% alpha");
+            Check(palette.Pass.Single == Premultiplied(128, 20, 100, 20) &&
+                palette.Fail.Single == Premultiplied(128, 220, 60, 60) &&
+                palette.Mark.Single == Premultiplied(128, 30, 120, 200), "green/red/blue crosses use 50% alpha and correctly premultiplied RGB");
+            Check(palette.Connection == Premultiplied(128, 30, 120, 200), "connections use blue with 50% alpha");
             const int w = 128, h = 100;
             var pixels = new uint[w * h + 16];
             foreach (double dpi in new[] { 1.0, 1.5, 2.0, 3.0 })
             {
                 var offsets = ScatterRaster.CrossOffsets(dpi, out int radius);
                 Array.Clear(pixels);
-                ScatterRaster.StampCross(pixels, w, h, 30, 30, radius, offsets, ScatterRaster.Pass);
+                ScatterRaster.StampCross(pixels, w, h, 30, 30, radius, offsets, palette.Pass);
                 bool exact = true;
                 for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
                 {
                     bool on = Math.Abs(x - 30) == Math.Abs(y - 30) && Math.Abs(x - 30) <= radius;
-                    exact &= pixels[y * w + x] == (on ? ScatterRaster.Pass : 0);
+                    exact &= pixels[y * w + x] == (on ? palette.Pass.Single : 0);
                 }
                 Check(exact && offsets.Length == radius * 4 + 1, "X has exactly two one-pixel diagonals at DPI " + dpi);
-                foreach (uint color in new[] { ScatterRaster.Fail, ScatterRaster.Mark })
+                foreach (var color in new[] { palette.Fail, palette.Mark })
                 {
                     ScatterRaster.StampCross(pixels, w, h, 30, 30, radius, offsets, color);
-                    Check(pixels[30 * w + 30] == color, "translucent red/blue override is exact at DPI " + dpi);
+                    Check(pixels[30 * w + 30] == color.Single, "translucent red/blue override is exact at DPI " + dpi);
                 }
                 foreach (var point in new[] { (-radius, 0), (0, 0), (w - 1, h - 1), (w + radius - 1, h - 1) })
-                    ScatterRaster.StampCross(pixels, w, h, point.Item1, point.Item2, radius, offsets, ScatterRaster.Pass);
+                    ScatterRaster.StampCross(pixels, w, h, point.Item1, point.Item2, radius, offsets, palette.Pass);
                 Check(pixels.AsSpan(w * h).ToArray().All(p => p == 0), "edge crosses never write outside the active raster at DPI " + dpi);
             }
 
             Array.Clear(pixels);
             Connections(pixels, w, h, Series(new[] { 20.0, 20 }), 100, -100);
-            Check(Enumerable.Range(0, w * h).All(i => pixels[i] == (i / w == 20 && i % w <= 100 && i % w % 6 < 3 ? ScatterRaster.Connection : 0)), "horizontal blue connector has one-pixel width and three-on/three-off dashes");
+            Check(Enumerable.Range(0, w * h).All(i => pixels[i] == (i / w == 20 && i % w <= 100 && i % w % 6 < 3 ? palette.Connection : 0)), "horizontal blue connector has one-pixel width and three-on/three-off dashes");
             Array.Clear(pixels);
             Connections(pixels, w, h, Series(new[] { -1e9, 1e9 }), 0, 30);
-            Check(Enumerable.Range(0, w * h).All(i => pixels[i] == (i % w == 30 && i / w % 6 < 3 ? ScatterRaster.Connection : 0)), "vertical connector clips huge offscreen endpoints and stays one pixel wide");
+            Check(Enumerable.Range(0, w * h).All(i => pixels[i] == (i % w == 30 && i / w % 6 < 3 ? palette.Connection : 0)), "vertical connector clips huge offscreen endpoints and stays one pixel wide");
             Array.Clear(pixels);
             Connections(pixels, w, h, Series(new[] { 20.0, 20 }), 300, -400, min: 1.4, max: 1.9);
-            Check(Enumerable.Range(0, w).All(x => pixels[20 * w + x] == (x % 6 < 3 ? ScatterRaster.Connection : 0)), "neighbors outside horizontal view connect to both clipped viewport edges");
+            Check(Enumerable.Range(0, w).All(x => pixels[20 * w + x] == (x % 6 < 3 ? palette.Connection : 0)), "neighbors outside horizontal view connect to both clipped viewport edges");
             Array.Clear(pixels);
             Connections(pixels, w, h, Series(new[] { 20.0, double.NaN, 20 }), 40, -40);
             Check(pixels.All(p => p == 0), "missing measurements break connectivity");
@@ -89,10 +90,30 @@ static class Probe
             var expected = new uint[pixels.Length]; Connections(expected, w, h, Series(new[] { 10.0, 90 }), 0, 30);
             Check(pixels.SequenceEqual(expected), "30,000 repeated vertical segments collapse without changing dashed pixels or opacity");
             var cross = ScatterRaster.CrossOffsets(1, out int r);
-            ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, ScatterRaster.Pass);
-            ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, ScatterRaster.Fail);
-            ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, ScatterRaster.Mark);
-            Check(pixels[60 * w + 30] == ScatterRaster.Mark, "points cover connectors and blue marking overrides red/green at overlaps");
+            ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, palette.Pass);
+            ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, palette.Fail);
+            ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, palette.Mark);
+            Check(pixels[60 * w + 30] == palette.Mark.Single, "points cover connectors and blue marking overrides red/green at overlaps");
+
+            var custom = new ScatterRaster.Palette(new ChartColors
+            {
+                ScatterPass = new(220, 60, 60), ScatterFail = new(30, 120, 200),
+                ScatterMark = new(20, 100, 20), ScatterLine = new(250, 115, 1)
+            });
+            Check(custom.Connection == Premultiplied(128, 250, 115, 1), "custom line uses its own premultiplied RGB");
+            var depth = new byte[pixels.Length];
+            Array.Clear(pixels);
+            foreach (var ink in new[] { custom.Mark, custom.Fail, custom.Pass, custom.Mark })
+                ScatterRaster.StampCross(pixels, w, h, 30, 60, r, cross, ink, depth);
+            Check(pixels[60 * w + 30] == Premultiplied(191, 20, 100, 20), "swapping mark, pass and fail colors preserves priority and depth");
+            var same = new ScatterRaster.Palette(new ChartColors { ScatterFail = ChartColors.Default.ScatterPass });
+            ScatterRaster.StampCross(pixels, w, h, 16, 40, r, cross, same.Pass, depth);
+            ScatterRaster.StampCross(pixels, w, h, 16, 40, r, cross, same.Fail, depth);
+            Check(depth[40 * w + 16] == same.Fail.Priority + 1, "equal RGB values do not merge pass and fail counts");
+            Array.Clear(pixels);
+            ScatterRaster.DrawPoints(pixels, null, w, h, Series([30, 40]), 1, 2, 30, 0, 1, 0, r, cross, [true, false], 0xAC042390, custom);
+            Check(pixels[30 * w + 30] == custom.Mark.Single && pixels[40 * w + 60] == 0xAC042390,
+                "stacked traces keep their layer color while selected points take the custom mark color");
 
             // Dense columns must match stamping every measurement, including depth and priority.
             var crowded = ScatterSeries.Build(Enumerable.Range(0, 90000).Select(i =>
@@ -109,10 +130,10 @@ static class Probe
                 {
                     int x = (int)Math.Round(Math.FusedMultiplyAdd(point.Index, scale, -from * scale));
                     int y = (int)Math.Round(point.Value);
-                    uint ink = marked[point.SourceIndex] ? ScatterRaster.Mark : point.OutOfSpec ? ScatterRaster.Fail : ScatterRaster.Pass;
+                    var ink = marked[point.SourceIndex] ? custom.Mark : point.OutOfSpec ? custom.Fail : custom.Pass;
                     ScatterRaster.StampCross(reference, w, h, x, y, radius, offsets, ink, mask);
                 }
-                ScatterRaster.DrawPoints(drawn, counts, w, h, crowded, from, to, scale, -from * scale, 1, 0, radius, offsets, marked, null);
+                ScatterRaster.DrawPoints(drawn, counts, w, h, crowded, from, to, scale, -from * scale, 1, 0, radius, offsets, marked, null, custom);
                 Check(drawn.SequenceEqual(reference) && counts.SequenceEqual(mask), $"all centres, marks and density match individual stamps at {dpi} DPI, scale {scale}");
             }
 
@@ -130,7 +151,7 @@ static class Probe
                 {
                     int pointLayer = p.Index % 37 == 0 ? 2 : p.Value > 250 ? 1 : 0;
                     if (pointLayer != layer) continue;
-                    uint color = pointLayer == 2 ? ScatterRaster.Mark : pointLayer == 1 ? ScatterRaster.Fail : ScatterRaster.Pass;
+                    var color = pointLayer == 2 ? palette.Mark : pointLayer == 1 ? palette.Fail : palette.Pass;
                     ScatterRaster.StampCross(preview, pw, ph, (int)Math.Round(Math.FusedMultiplyAdd(p.Index, sx, 10 - sx)),
                         (int)Math.Round(p.Value), r, cross, color);
                 }

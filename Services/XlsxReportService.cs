@@ -18,6 +18,7 @@ public sealed record XlsxReportOptions(IReadOnlyCollection<string> Wafers, Retes
     IReadOnlyList<ExportTestScope>? TestScopes = null)
 {
     internal CsvParseResult? History { get; init; }
+    public ChartColors Colors { get; init; } = ChartColors.Default;
 }
 
 public static class XlsxReportService
@@ -177,7 +178,7 @@ public static class XlsxReportService
                         config.IncludeOutOfLimitData, config.ShowLowLimit, config.ShowHighLimit, config.ShowMean, config.ShowThreeSigma,
                         ScatterOrder: options.ScatterOrder, WaferOrder: wafers), AnalysisOperation.Token);
                     progress.At("绘制关注项直方图", item, i);
-                    var histogram = new HistogramControl { Title = item.DisplayName, ShowBinCounts = options.HistogramShowBinCounts,
+                    var histogram = new HistogramControl { Colors = options.Colors, Title = item.DisplayName, ShowBinCounts = options.HistogramShowBinCounts,
                         AutoLogFrequency = options.HistogramAutoLogFrequency, ShowPercentage = options.HistogramShowPercentage,
                         ShowCumulativePercentage = config.ShowCumulativePercentage };
                     histogram.Apply(detail.Bins, item.DisplayLowLimit, item.DisplayHighLimit, detail.Mean, detail.Sigma,
@@ -186,7 +187,7 @@ public static class XlsxReportService
                         item.StdfHighLimitDisplay == null ? null : combined.UslText, view: detail.HistogramView);
                     Plot(favorites, focusRow + 3, 2, histogram, "Histogram_" + i, histogramSize);
                     progress.At("绘制关注项散点图", item, i);
-                    var scatter = new ScatterPlotControl { Title = item.DisplayName, UseLimitRange = options.ScatterUseLimitRange,
+                    var scatter = new ScatterPlotControl { Colors = options.Colors, Title = item.DisplayName, UseLimitRange = options.ScatterUseLimitRange,
                         ShowConnections = config.ScatterShowConnections };
                     scatter.SetSeries(detail.Scatter, item.DisplayLowLimit, item.DisplayHighLimit, item.ShownUnit);
                     scatter.SetReferenceLines(detail.Statistics.Count > 0 ? detail.Statistics.Mean * item.DisplayFactor : null,

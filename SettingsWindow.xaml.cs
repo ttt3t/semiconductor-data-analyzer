@@ -62,6 +62,7 @@ public partial class SettingsWindow : Window
         {
             Title = "产品默认解析配置";
             PreferencesPanel.Visibility = Visibility.Collapsed;
+            ChartColorsTab.Visibility = Visibility.Collapsed;
         }
         ShowConfig(config);
         ShowPreferences(_savedPreferences);
@@ -283,6 +284,7 @@ public partial class SettingsWindow : Window
 
     private bool HasChanges()
     {
+        if (ColorEditor.HasInputError) return true;
         try
         {
             var draft = ReadDraft();
@@ -367,9 +369,16 @@ public partial class SettingsWindow : Window
 
     private async Task<bool> SaveChangesAsync()
     {
+        if (ColorEditor.HasInputError)
+        {
+            SettingsTabs.SelectedItem = ChartColorsTab;
+            ColorEditor.BringIntoView();
+            return false;
+        }
         SetApplying(true);
         try
         {
+            var preferences = ReadPreferences();
             var draft = ReadDraft();
             var sources = SourceChanges(draft.Sources);
             if (draft.Config.IniText != _savedText || sources.Count > 0)
@@ -378,7 +387,6 @@ public partial class SettingsWindow : Window
                 _savedText = draft.Config.IniText!;
                 _savedSources = draft.Sources;
             }
-            var preferences = ReadPreferences();
             if (PreferenceValues(preferences) != PreferenceValues(_savedPreferences))
             {
                 _uiPreferences.Save(preferences);

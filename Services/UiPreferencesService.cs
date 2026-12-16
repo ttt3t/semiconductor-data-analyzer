@@ -30,6 +30,7 @@ public sealed class UiPreferencesService
                 : new();
             if (!Enum.IsDefined(_value.DefaultStdfMode)) _value = new();
             if (!Enum.IsDefined(_value.RunSelection)) _value.RunSelection = RunSelectionMode.SerialNumber;
+            _value.ChartColors ??= ChartColors.Default;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         { _value = new(); }
