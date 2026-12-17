@@ -20,6 +20,7 @@ public partial class MainWindow
             _config = config;
             _managedConfigLoaded = true;
             LstRetestMode.SelectedIndex = (int)_retestMode;
+            ResetColumnFilters();
             CommitAnalysis(data, prepared);
             _currentDataName = name;
             UpdateConfigInfo();

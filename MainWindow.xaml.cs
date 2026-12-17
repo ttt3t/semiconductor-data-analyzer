@@ -401,7 +401,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.15 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.16 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -501,8 +501,7 @@ public partial class MainWindow : Window
             var result = await ReadImportAsync(() => DataFileService.Parse(path, _config, stdfMode: mode,
                 archiveEntry: selected.ArchiveEntry, worksheet: selected.Worksheet));
             var prepared = await PrepareAnalysisAsync(result, _config);
-            _columnValueFilters.Clear();
-            UpdateValueFilterHeaders();
+            ResetColumnFilters();
             CommitAnalysis(result, prepared);
             if (_managedConfiguration != null) DetachManagedConfiguration();
             _sources = new List<CsvImportSource> { selected };
@@ -548,7 +547,7 @@ public partial class MainWindow : Window
             catch { _retestMode = oldRetestMode; throw; }
             _config = activeConfig; _managedConfigLoaded = true;
             LstRetestMode.SelectedIndex = (int)retestMode;
-            _columnValueFilters.Clear(); UpdateValueFilterHeaders();
+            ResetColumnFilters();
             CommitAnalysis(result, prepared);
             _sources = sources.ToList(); _currentCsvPath = sources[0].Path;
             _currentDataName = sources.Count == 1 ? ImportContainerService.DisplayName(sources[0]) : $"整合数据（{sources.Count} 个文件 / {result.Wafers.Count} 个 wafer）";
@@ -600,30 +599,32 @@ public partial class MainWindow : Window
         var selection = CaptureExportSelection();
         var availableWafers = selection.Wafers();
         if (availableWafers.Length == 0)
-        { MessageBox.Show("没有可导出的数据，请先取消或调整数据筛选。", "导出数据", MessageBoxButton.OK, MessageBoxImage.Information); return; }
+        { MessageBox.Show("没有可导出的数据，请先清除列筛选或调整样品筛选。", "导出数据", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         var config = ConfigLoader.Parse(ConfigLoader.Serialize(_config));
         using var lease = new DatasetLease(_runLookup.Stores);
         var options = new ExportDataWindow(availableWafers, config.OutlierSigma, retestMode: ActiveStepMode);
+        options.ShowTestScope(selection);
         if (ActiveData.Temperatures != null || Retests != null) options.Title += " · " + CurrentStepLabel.Text;
         if (!await IndependentWindow.ShowAsync(options, keepOpenOnAccept: true)) return;
         var wafers = options.SelectedWafers;
         var mode = options.Mode;
         var outlierSigma = options.OutlierSigma;
         bool failOnly = options.FailChipsOnly;
+        bool includeAllTests = options.IncludeAllCsvTests;
         var file = new SaveFileDialog { Filter = failOnly ? "Excel 文件 (*.xlsx)|*.xlsx" : "CSV 文件 (*.csv)|*.csv",
             DefaultExt = failOnly ? ".xlsx" : ".csv", AddExtension = true,
             FileName = failOnly ? "Fail芯片数据.xlsx" : "integrated.csv", Title = "导出数据" };
         if (file.ShowDialog(options) != true) { options.Close(); return; }
         var exporting = IndependentOperationWindow.RunAsync("导出数据", async () =>
         {
-            var scope = await Task.Run(() => selection.Prepare(wafers));
+            var scope = await Task.Run(() => selection.Prepare(wafers, includeAllTests));
             if (failOnly)
             {
                 var exported = await Task.Run(() => FailChipXlsxService.Save(file.FileName, scope.Data, config, scope.Wafers, mode, outlierSigma, fullHistory: selection.Source));
-                return $"已导出 2 个工作表：{exported.FailChips} 颗 Fail 芯片、{exported.RetestGoodChips} 颗复测良品芯片，共 {exported.Records} 条记录。\n{file.FileName}";
+                return $"已导出 2 个工作表，{scope.Data.Items.Count:N0} 个测项，{exported.FailChips} 颗 Fail 芯片、{exported.RetestGoodChips} 颗复测良品芯片，共 {exported.Records} 条记录。\n{file.FileName}";
             }
             int count = await Task.Run(() => IntegratedCsvService.Save(file.FileName, scope.Data, scope.Wafers, mode, outlierSigma, config, history: selection.Source));
-            return $"已导出 {scope.Wafers.Length} 个 wafer、{count} 条测试记录（含异常原文），可直接重新打开。\n{file.FileName}";
+            return $"已导出 {scope.Data.Items.Count:N0} / {selection.Source.Items.Count:N0} 个测项，{scope.Wafers.Length} 个 wafer，{count:N0} 条测试记录（含异常原文）。\n{file.FileName}";
         });
         options.Close();
         await exporting;
@@ -652,6 +653,7 @@ public partial class MainWindow : Window
             histogramMode: _binMode, combineSites: _combineSites, focusedCount: focused.Length,
             combineWafers: _combineWafers, scatterOrder: _scatterOrder,
             scatterUseLimitRange: ScatterPlot.UseLimitRange, retestMode: ActiveStepMode);
+        options.ShowTestScope(selection);
         if (ActiveData.Temperatures != null || Retests != null) options.Title += " · " + CurrentStepLabel.Text;
         if (!await IndependentWindow.ShowAsync(options, keepOpenOnAccept: true)) return;
         var file = new SaveFileDialog { Filter = "Excel 报告 (*.xlsx)|*.xlsx", DefaultExt = ".xlsx", AddExtension = true,

@@ -23,6 +23,7 @@ public partial class ExportDataWindow : Window
         public WaferChoice(string name) => Name = name;
     }
     private readonly List<WaferChoice> _wafers;
+    private readonly bool _report;
     public string[] SelectedWafers { get; private set; } = Array.Empty<string>();
     public double? OutlierSigma { get; private set; }
     public int HistogramMode => ReportHistogramMode.SelectedIndex;
@@ -35,6 +36,8 @@ public partial class ExportDataWindow : Window
     public bool ShowBinNumbers => ReportBinNumbers.IsChecked == true;
     public bool ShowSiteBorders => ReportSiteBorders.IsChecked == true;
     public bool FailChipsOnly => ChkFailChips.IsChecked == true;
+    private bool IsCsv => !_report && !FailChipsOnly;
+    public bool IncludeAllCsvTests => IsCsv && AllCsvTests.IsChecked == true;
     public RetestMode Mode => KeepFirst.IsChecked == true ? RetestMode.First : KeepLast.IsChecked == true ? RetestMode.Last
         : KeepRetests.IsChecked == true ? RetestMode.OnlyRetests : RetestMode.All;
     public ExportDataWindow(IEnumerable<string> wafers, double defaultOutlierSigma = 6,
@@ -42,6 +45,7 @@ public partial class ExportDataWindow : Window
         ScatterOrder scatterOrder = ScatterOrder.SerialNumber, bool scatterUseLimitRange = false, RetestMode retestMode = RetestMode.All)
     {
         InitializeComponent();
+        _report = report;
         (retestMode switch
         {
             RetestMode.First => KeepFirst,
@@ -72,6 +76,28 @@ public partial class ExportDataWindow : Window
         WaferList.ItemsSource = new ListCollectionView(_wafers);
         Closed += (_, _) => { WaferList.ItemsSource = null; _wafers.Clear(); HistogramModeChanged = null; ScatterModeChanged = null; };
     }
+
+    internal void ShowTestScope(AnalyzerExportSelection selection)
+    {
+        if (selection.TestScopes == null) return;
+        int total = selection.Source.Items.Count;
+        int matched = selection.TestScopes.Select(scope => scope.ItemId).Distinct(StringComparer.Ordinal).Count();
+        TestScopePanel.Visibility = Visibility.Visible;
+        TestScopeInfo.Text = $"主表列筛选命中 {matched:N0} / {total:N0} 个测项";
+        AllCsvTests.Content = $"全部测项（{total:N0} 项）";
+        FilteredCsvTests.Content = $"仅导出列筛选结果（{matched:N0} 项）";
+        void UpdateFormat()
+        {
+            CsvTestScope.Visibility = IsCsv ? Visibility.Visible : Visibility.Collapsed;
+            TestScopeNote.Text = IsCsv
+                ? "两种范围均保留样品筛选、入选的 Site 和晶圆。"
+                : "XLSX 沿用主表列筛选。如需全部测项，请先清除列筛选再打开导出。";
+        }
+        ChkFailChips.Checked += (_, _) => UpdateFormat();
+        ChkFailChips.Unchecked += (_, _) => UpdateFormat();
+        UpdateFormat();
+    }
+
     private void ReportHistogramMode_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (ReportHistogramMode?.SelectedIndex is >= 0 and <= 2)

@@ -34,7 +34,7 @@ public partial class MainWindow
         {
             var result = await ReadImportAsync(() => DatasetService.LoadSources(sources, _config));
             var prepared = await PrepareAnalysisAsync(result, _config);
-            _columnValueFilters.Clear(); UpdateValueFilterHeaders();
+            ResetColumnFilters();
             CommitAnalysis(result, prepared);
             DetachManagedConfiguration();
             _sources = sources.ToList(); _currentCsvPath = sources[0].Path;

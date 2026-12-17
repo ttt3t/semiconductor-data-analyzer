@@ -39,6 +39,12 @@ public partial class MainWindow
 
     private void ClearColumns_Click(object sender, RoutedEventArgs e)
     {
+        ResetColumnFilters(clearText: true);
+        ApplySearchFilter(_currentItem?.DisplayName, _currentSite, _currentWafer);
+    }
+
+    private void ResetColumnFilters(bool clearText = false)
+    {
         CloseValueFilter();
         _filterTimer.Stop();
         _columnValueFilters.Clear();
@@ -46,10 +52,9 @@ public partial class MainWindow
         {
             if (FilterBox(column) is not { Tag: string key } box) continue;
             ColumnSearch(key).Enable(false);
-            box.Clear();
+            if (clearText) box.Clear();
         }
         UpdateValueFilterHeaders();
-        ApplySearchFilter(_currentItem?.DisplayName, _currentSite, _currentWafer);
     }
 
     private void ColumnFilter_Changed(object sender, TextChangedEventArgs e)

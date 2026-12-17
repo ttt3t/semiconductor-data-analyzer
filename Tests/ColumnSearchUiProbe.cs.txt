@@ -158,14 +158,31 @@ static class Probe
         var options = Application.Current.Windows.OfType<ExportDataWindow>().Single();
         Check(options.Mode == RetestMode.Last && ((TextBlock)options.FindName("ReportFocusInfo")).Text.Contains("1"),
             "the real report dialog inherits current retest mode and only counts visible focused tests");
+        Check(!options.IncludeAllCsvTests && !((FrameworkElement)options.FindName("CsvTestScope")).IsVisible,
+            "the report keeps the original visible test scope");
         options.Close(); Pump();
         Call(main, "BtnExportData_Click", main, new RoutedEventArgs()); Pump();
         options = Application.Current.Windows.OfType<ExportDataWindow>().Single();
         Check(options.Mode == RetestMode.Last, "the real data dialog also inherits the current retest mode");
+        Check(options.IncludeAllCsvTests && ((TextBlock)options.FindName("TestScopeInfo")).Text.Contains("2 / 3"),
+            "CSV defaults to all tests and shows the number of distinct filtered tests");
+        var full = ((CsvParseResult Data, string[] Wafers))snapshot.GetType().GetMethod("Prepare")!
+            .Invoke(snapshot, [new[] { "W1", "W2" }, options.IncludeAllCsvTests])!;
+        Check(full.Data.Items.Count == 3 && full.Data.Records.All(r => r.Measurements.Count == 3) &&
+            full.Data.Records.Select(r => r.SerialNumber).SequenceEqual(new[] { "1", "2" }),
+            "restoring test columns keeps sample filters and the matching Site/Wafer pairs");
+        var failOnly = (CheckBox)options.FindName("ChkFailChips");
+        failOnly.IsChecked = true; Pump();
+        Check(!options.IncludeAllCsvTests && !((FrameworkElement)options.FindName("CsvTestScope")).IsVisible,
+            "Fail XLSX retains the visible test subset");
+        failOnly.IsChecked = false; Pump();
+        ((RadioButton)options.FindName("FilteredCsvTests")).IsChecked = true;
+        bool allTests = options.IncludeAllCsvTests;
+        Check(!allTests, "a filtered CSV export is still available");
         options.Close(); Pump();
         Enable(grid, "Mean", false); Refresh(main);
         var scope = ((CsvParseResult Data, string[] Wafers))snapshot.GetType().GetMethod("Prepare")!
-            .Invoke(snapshot, new object[] { new[] { "W1", "W2" } })!;
+            .Invoke(snapshot, new object[] { new[] { "W1", "W2" }, allTests })!;
         Check(scope.Data.Records.Select(row => row.SerialNumber).SequenceEqual(new[] { "1", "2" }) &&
             scope.Data.Records.All(row => row.Measurements.Count == 1) && original.Records.All(row => row.Measurements.Count == 3),
             "the frozen export scope preserves the earlier filters without modifying the source");
@@ -195,6 +212,51 @@ static class Probe
                 sheet.Cell(10, 4).IsEmpty() && book.Worksheet("关注测项").Pictures.Count() == 2,
                 "the XLSX report writes exactly the visible strata and draws only the retained focused test");
         }
+    }
+
+    static void CheckWideCsvExport(MainWindow main, DataGrid grid, AnalyzerConfig config, string folder)
+    {
+        foreach (string field in new[] { "_combineSites", "_combineWafers" })
+            typeof(MainWindow).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(main, true);
+        config.TestMode = TestAnalysisMode.FT;
+        var tests = Enumerable.Range(1, 700).ToArray();
+        string input = Path.Combine(folder, "wide-input.csv");
+        using (var writer = new StreamWriter(input))
+        {
+            writer.WriteLine("SN,X,Y,Site,Wafer," + string.Join(",", tests.Select(n => (n <= 40 ? "Main.SLT.NV" : "Other") + n)));
+            foreach (var value in new[] { "0", "1000", "V" })
+                writer.WriteLine(",,,," + string.Concat(tests.Select(_ => "," + value)));
+            writer.WriteLine("Test Num,,,,," + string.Join(",", tests));
+            for (int row = 1; row <= 3; row++)
+                writer.WriteLine($"{row},{row},0,1,W{row}," + string.Join(",", tests.Select(n => n + row)));
+        }
+        Wait(main.OpenManagedFilesAsync([new CsvImportSource(input)], config, RetestMode.Last));
+        Box(grid, "DisplayName").Text = "Main.SLT.NV"; Enable(grid, "DisplayName", true); Refresh(main);
+        var snapshot = Call(main, "CaptureExportSelection")!;
+        var history = (CsvParseResult)snapshot.GetType().GetProperty("Source")!.GetValue(snapshot)!;
+        Call(main, "BtnExportData_Click", main, new RoutedEventArgs()); Pump();
+        var options = Application.Current.Windows.OfType<ExportDataWindow>().Single();
+        Check(grid.Items.Count == 40 && options.IncludeAllCsvTests && ((TextBlock)options.FindName("TestScopeInfo")).Text.Contains("40 / 700"),
+            "wide FT export distinguishes 40 matching test names from 700 source items");
+        foreach (bool full in new[] { true, false })
+        {
+            if (!full) ((RadioButton)options.FindName("FilteredCsvTests")).IsChecked = true;
+            var scope = ((CsvParseResult Data, string[] Wafers))snapshot.GetType().GetMethod("Prepare")!
+                .Invoke(snapshot, [history.Wafers.ToArray(), options.IncludeAllCsvTests])!;
+            string path = Path.Combine(folder, $"wide-{full}.csv");
+            int rows = IntegratedCsvService.Save(path, scope.Data, scope.Wafers, options.Mode, config: config, history: history);
+            var read = IntegratedCsvService.Load(path);
+            using var lease = new DatasetLease(read.Records);
+            int count = full ? 700 : 40;
+            Check(rows == 3 && read.Wafers.Count == 3 && read.Items.Count == count && read.Items[^1].Values[^1].Value == count + 3 &&
+                read.Records.All(r => r.Measurements.Count == count) && grid.Items.Count == 40, $"CSV contains {count} complete columns and leaves the original search active");
+        }
+        options.Close(); Pump();
+        Wait(main.OpenManagedFileAsync(Path.Combine(folder, "wide-True.csv"), config, StdfImportMode.Standard, RetestMode.Last));
+        Refresh(main);
+        Check(grid.Items.Count == 700 && Toggle(grid, "DisplayName").IsChecked == false &&
+            ((Button)main.FindName("ClearColumnsButton")).Visibility == Visibility.Collapsed,
+            "reopening a full integrated CSV never carries over the previous active text filter");
     }
 
     public sealed record ChecklistRow(string Value);
@@ -626,6 +688,7 @@ static class Probe
             Enable(grid, "TestNumber", false); Refresh(main);
             Check(grid.Items.Count == 5 && failures.Count == 0, "disabling an invalid query restores rows without dispatcher errors");
             CheckFilteredExports(main, grid, ConfigLoader.Parse(ConfigLoader.Serialize(config)), folder);
+            CheckWideCsvExport(main, grid, ConfigLoader.Parse(ConfigLoader.Serialize(config)), folder);
             Check(failures.Count == 0, "filtered report and data export raise no dispatcher exceptions");
             main.Close();
             CheckRetestComparison(folder, config, flat: false);
