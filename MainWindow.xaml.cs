@@ -197,9 +197,12 @@ public partial class MainWindow : Window
         ScatterPlot.Colors = preferences.ChartColors;
         Histogram.SetFlatStack(preferences.FlatStack);
         ScatterPlot.SetFlatStack(preferences.FlatStack);
-        ChkHistogramStack.ToolTip = ChkScatterStack.ToolTip = preferences.FlatStack
+        ChkHistogramStack.ToolTip = preferences.FlatStack
             ? "依次选择测项，在同一坐标轴上用半透明颜色叠加。可在设置中切换三维堆叠。"
             : "依次选择测项，左键拖动旋转三维瀑布图。可在设置中切换二维堆叠。";
+        ChkScatterStack.ToolTip = preferences.FlatStack
+            ? "二维堆叠两个不同测项时，首项用左轴、第二项用右轴，两个中位数对齐在中线。其他情况共用纵轴。"
+            : ChkHistogramStack.ToolTip;
         ApplyRunSelectionMode(preferences.RunSelection);
     }
 

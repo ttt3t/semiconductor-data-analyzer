@@ -3,7 +3,11 @@ using System.Windows.Media;
 
 namespace SemiconductorCsvAnalyzer.Controls;
 
-internal sealed record PlotOverlay<T>(string Label, string Unit, Color Color, T Data);
+internal sealed record PlotOverlay<T>(string Label, string Unit, Color Color, T Data)
+{
+    internal double? Median { get; init; }
+    internal (double Min, double Max)? Limits { get; init; }
+}
 
 internal static class PlotOverlay
 {

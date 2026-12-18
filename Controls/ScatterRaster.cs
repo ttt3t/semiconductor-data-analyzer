@@ -90,7 +90,7 @@ internal static class ScatterRaster
 
     internal static void DrawPoints(uint[] pixels, byte[]? coverage, int width, int height, ScatterSeries series,
         double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY,
-        int radius, (int X, int Y)[] offsets, bool[] marked, uint? color, Palette? palette = null)
+        int radius, (int X, int Y)[] offsets, bool[] marked, uint? color, Palette? palette = null, double originY = 0)
     {
         palette ??= Default;
         double edge = scaleX > 0 ? (radius + 1) / scaleX : 1;
@@ -112,7 +112,7 @@ internal static class ScatterRaster
                 var point = series.RasterPoint(i);
                 if (point.Index > visibleMaxX + edge) break;
                 double x = Math.FusedMultiplyAdd(point.Index, scaleX, biasX);
-                double y = Math.FusedMultiplyAdd(point.Value, scaleY, biasY);
+                double y = Math.FusedMultiplyAdd(point.Value - originY, scaleY, biasY);
                 if (!double.IsFinite(x) || !double.IsFinite(y) || x < -radius - .5 || x >= width + radius + .5 ||
                     y < -radius - .5 || y >= height + radius + .5) continue;
                 int px = (int)Math.Round(x), py = (int)Math.Round(y);
@@ -149,7 +149,8 @@ internal static class ScatterRaster
     }
 
     internal static void DrawConnections(uint[] pixels, int width, int height, ScatterSeries series,
-        double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY, uint? lineColor = null)
+        double visibleMinX, double visibleMaxX, double scaleX, double biasX, double scaleY, double biasY, uint? lineColor = null,
+        double originY = 0)
     {
         if (series.RasterCount < 2) return;
         uint color = lineColor ?? Default.Connection;
@@ -178,9 +179,9 @@ internal static class ScatterRaster
             // Missing measurements and different Site/Wafer groups have no implied continuity.
             if (boundary || b.Index != a.Index + 1) { FlushVertical(); continue; }
             double x0 = Math.FusedMultiplyAdd(a.Index, scaleX, biasX);
-            double y0 = Math.FusedMultiplyAdd(a.Value, scaleY, biasY);
+            double y0 = Math.FusedMultiplyAdd(a.Value - originY, scaleY, biasY);
             double x1 = Math.FusedMultiplyAdd(b.Index, scaleX, biasX);
-            double y1 = Math.FusedMultiplyAdd(b.Value, scaleY, biasY);
+            double y1 = Math.FusedMultiplyAdd(b.Value - originY, scaleY, biasY);
             if (!Clip(ref x0, ref y0, ref x1, ref y1, width - 1, height - 1)) { FlushVertical(); continue; }
             int ax = (int)Math.Round(x0), ay = (int)Math.Round(y0);
             int bx = (int)Math.Round(x1), by = (int)Math.Round(y1);

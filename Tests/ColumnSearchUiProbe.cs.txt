@@ -529,6 +529,7 @@ static class Probe
             main.UpdateLayout(); Pump();
         }
         ScatterSeries Series() => (ScatterSeries)Field(scatter, "_series")!;
+        bool Dual() => (bool)typeof(ScatterPlotControl).GetProperty("DualAxis", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scatter)!;
         sort.SelectedIndex = 3; Select(0);
         Check(compare.IsEnabled && Series().Order == ScatterOrder.ValueDescending &&
             Series().Points.Select(p => p.Value).SequenceEqual(new[] {999d, 201, 100, 55, 3}),
@@ -574,7 +575,9 @@ static class Probe
             "re0 is the descending baseline, missing readings retain an empty position");
         ((CheckBox)main.FindName("ChkHistogramStack")).IsChecked = true;
         ((CheckBox)main.FindName("ChkScatterStack")).IsChecked = true;
-        Select(1); Select(2);
+        Select(1);
+        Check(!Dual(), "different rounds of a single test keep a common scale");
+        Select(2);
         Check(Series().SampleCount == 4 && Series().Points.Single().Index == 2 && Series().Points.Single().Value == 201,
             "sparse re2 stays at the second physical chip, without compacting the x axis");
         var selection = Call(main, "CaptureExportSelection")!;
@@ -635,12 +638,76 @@ static class Probe
             "dense opposite trends retain the same acquisition at every X including repeated chips");
         using (var png = ChartImage.Png(ChartImage.Capture(scatter, ChartImage.SizeOf(scatter))))
             File.WriteAllBytes(Path.Combine(folder, flat ? "aligned-2d.png" : "aligned-3d.png"), png.ToArray());
+        Check(Dual() == flat, "two different items use independent axes in 2D only");
         stack.IsChecked = false;
+        if (flat)
+        {
+            string paired = Path.Combine(folder, "dual-axis.csv");
+            int[] volts = [1850,1830,1820,1815,1810,1800,1790,1785,1775,1765,1690];
+            int[] leakage = [12,35,52,9,64,7,22,34,16,45,80];
+            File.WriteAllText(paired, "SN,X,Y,Site,Wafer,VREF,Leakage,Constant,Sparse\nLSL,,,,,1650,0,,\nUSL,,,,,1875,65,,\n" +
+                "Unit,,,,,mV,nA,V,A\nTest Num,,,,,11,12,13,14\n" +
+                string.Concat(volts.Select((v,i) => $"{i+1},{i},0,1,W1,{v},{leakage[i]},5,{(i==0 ? "bad" : i.ToString())}\n")));
+            Wait(main.OpenManagedFilesAsync([new CsvImportSource(paired)], config, RetestMode.All));
+            Select(0); stack.IsChecked = true; Select(0);
+            Check(!Dual(), "single layer retains standard axis");
+            Select(1);
+            var pair = (Array)Field(scatter,"_overlay")!;
+            var images = (IDictionary)Field(scatter,"_waterfallImages")!;
+            double Y(double value) => (double)Call(scatter,"MapY",value)! - (double)Field(scatter,"_top")!;
+            double height = (double)Field(scatter,"_plotH")!;
+            Check(Dual() && Math.Abs(Y(34) - height/2) < 1e-8 && images.Count == 2, "right scale is centered on its own median despite different units");
+            foreach (var (layer, rank) in new[] { (0,6), (1,8) })
+            {
+                var bitmap = (System.Windows.Media.Imaging.BitmapSource)images[pair.GetValue(layer)!]!;
+                int w = bitmap.PixelWidth, h = bitmap.PixelHeight;
+                var pixels = new uint[w*h];
+                bitmap.CopyPixels(pixels, w*4, 0);
+                int x = (int)Math.Round((rank-.5)*w/11);
+                Check(Enumerable.Range(h/2-2,5).Any(y => Enumerable.Range(x-2,5).Any(px => (pixels[y*w+px] >> 24) == 224)),
+                    "median cross in the rendered layer sits on the centerline " + layer);
+            }
+            using (var png = ChartImage.Png(ChartImage.Capture(scatter, ChartImage.SizeOf(scatter))))
+                File.WriteAllBytes(Path.Combine(folder, "dual-axis.png"), png.ToArray());
+            var scene = Field(scatter,"_waterfallProjection")!;
+            var local = new Point((double)Call(scatter,"MapX",8d)! - (double)Field(scatter,"_left")!, height/2);
+            var center = (Point)Call(scene,"Project",local,1)!;
+            var start = (Point)Call(scatter,"ActiveFacePoint",center - new Vector(3,3))!;
+            typeof(ScatterPlotControl).GetField("_rightStart",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(scatter,start);
+            Call(scatter,"BeginBoxSelection");
+            Call(scatter,"CompleteRightGesture",center + new Vector(3,3)); Pump();
+            Check(scatter.ChipMarkCount == 1 && ((bool[])Field(scatter,"_markedPoints")!)[7], "right-axis rectangle selects the original chip");
+            scatter.ClearChipMarks();
+            Call(scatter,"ZoomAt",new Point(150,60),120); Pump();
+            Check(Math.Abs(Y(34) - height/2) < 1e-8 && (double)Field(scatter,"_scaleY")! > 1, "off-center wheel zoom keeps both medians centered");
+            scatter.IsYAxisLocked = true;
+            double zoom = (double)Field(scatter,"_scaleY")!;
+            Select(0); Call(scatter,"ZoomAt",new Point(150,60),120); Pump();
+            Check((double)Field(scatter,"_scaleY")! == zoom && Math.Abs(Y(1800) - height/2) < 1e-8,
+                "locking the dual axes preserves vertical zoom on active-layer changes");
+            scatter.IsYAxisLocked = false; Select(1);
+            Call(scatter,"ResetZoom"); scatter.UseLimitRange = true; Pump();
+            Check(Math.Abs(Y(34) - height/2) < 1e-8 && Math.Abs(Y(97.5) - height * (.5 - 63.5/133)) < 1e-7,
+                "spec zoom uses the right test limits with symmetric padding");
+            scatter.UseLimitRange = false; Select(0);
+            Check(Math.Abs(Y(1800) - height/2) < 1e-8 && (int)Field(scatter,"_activeWaterfallLayer")! == 0,
+                "revisiting the first item keeps the original left and right roles");
+            Call(scatter,"SetFlatStack",false); Pump();
+            Check(!Dual(), "switching to 3D restores a shared Y range");
+            Call(scatter,"SetFlatStack",true); Pump();
+            Check(Dual() && Math.Abs(Y(1800) - height/2) < 1e-8, "switching back to 2D restores the median axes");
+            Select(2);
+            Check(!Dual() && ((Array)Field(scatter,"_overlay")!).Length == 3, "third test restores the ordinary flat overlay");
+            stack.IsChecked = false; Select(2); stack.IsChecked = true; Select(3);
+            Check(Dual() && Math.Abs(Y(5.5)-height/2) < 1e-8, "even median ignores invalid and missing readings");
+            Select(2);
+            Check(Math.Abs(Y(5)-height/2) < 1e-8 && double.IsFinite(Y(5.01)), "constant series has a finite centered scale");
+            stack.IsChecked = false;
+        }
         Wait(main.OpenManagedFilesAsync(new[] { new CsvImportSource(Path.Combine(folder,"search.csv")) }, config, RetestMode.All));
         ToggleCompare();
         Check(table.Items.Count == 0 && ((TextBlock)main.FindName("EmptyTableTitle")).Text.Contains("没有复测芯片"),
             "no singleton appears when a file has no retests");
-        if (!flat)
         {
             var labels = Path.Combine(folder, "site-labels.csv");
             File.WriteAllText(labels, "SN,X,Y,Site,Wafer,A\nLSL,,,,,0\nUSL,,,,,10\nUnit,,,,,V\nTest Num,,,,,1\n" +
@@ -657,6 +724,11 @@ static class Probe
             Call(main, "SelectRun", 1);
             Check(split.Single(row => row.Site == "ALL").RunValue == null &&
                 split.Single(row => row.Site == "1").RunValue == 3, "Run selection never fills a literal ALL Site from another site");
+            stack.IsChecked = true;
+            Select(split.FindIndex(row => row.Site == "1"));
+            Check(!Dual() && ((Array)Field(scatter, "_overlay")!).Length == 2,
+                "two sites of the same measurement do not activate the dual axis");
+            stack.IsChecked = false;
         }
         main.Close();
     }

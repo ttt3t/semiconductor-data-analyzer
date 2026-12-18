@@ -78,7 +78,7 @@
                                 <ComboBox x:Name="StackStyle" Grid.Row="2" Grid.Column="1" Margin="0,10,0,0" Padding="8,6"
                                           AutomationProperties.Name="图表堆叠" ToolTip="同时应用于直方图和散点图的堆叠显示">
                                     <ComboBoxItem Content="三维堆叠（可旋转）"/>
-                                    <ComboBoxItem Content="二维堆叠（同轴叠加）"/>
+                                    <ComboBoxItem Content="二维堆叠（双测项双轴）" ToolTip="散点图恰好有两个不同测项时，左右双轴按中位数对齐。"/>
                                 </ComboBox>
                             </Grid>
                             <WrapPanel>

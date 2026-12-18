@@ -7,7 +7,7 @@ namespace SemiconductorCsvAnalyzer;
 
 public partial class MainWindow
 {
-    private readonly record struct PlotSelection(TestItemData Item, string? Site, string? Wafer);
+    private readonly record struct PlotSelection(TestItemData Item, string? Site, string? Wafer, double? Median);
     private sealed record OverlayCacheEntry(DetailRequest Request, bool Histogram, bool Scatter, DetailResult Result);
     private readonly List<PlotSelection> _histogramSelections = new(), _scatterSelections = new();
     private ScatterStackOrder? _descendingStack;
@@ -37,8 +37,8 @@ public partial class MainWindow
 
     private void RememberPlotSelection()
     {
-        if (_currentItem == null) return;
-        var selection = new PlotSelection(_currentItem, _currentSite, _currentWafer);
+        if (_currentItem == null || DgTestItems.SelectedItem is not TestItemSummary summary) return;
+        var selection = new PlotSelection(summary.Data, summary.SiteFilter, summary.IsWaferCombined ? null : summary.Wafer, summary.Median);
         if (ChkHistogramStack?.IsChecked == true && !_histogramSelections.Contains(selection)) _histogramSelections.Add(selection);
         if (ChkScatterStack?.IsChecked == true && !_scatterSelections.Contains(selection)) _scatterSelections.Add(selection);
     }
@@ -54,7 +54,7 @@ public partial class MainWindow
         foreach (var stale in cache.Keys.Where(key => !histogramKeys.Contains(key) && !scatterKeys.Contains(key)).ToArray())
             cache.Remove(stale);
 
-        var active = new PlotSelection(request.Item, request.Site, request.Wafer);
+        bool IsActive(PlotSelection key) => key.Item == request.Item && key.Site == request.Site && key.Wafer == request.Wafer;
         foreach (var key in histogram.Concat(scatter).Distinct())
         {
             token.ThrowIfCancellationRequested();
@@ -66,7 +66,7 @@ public partial class MainWindow
             if (cache.TryGetValue(key, out var entry) && entry.Request == layerRequest &&
                 entry.Histogram == needsHistogram && entry.Scatter == needsScatter) continue;
 
-            var result = key == active && (!needsHistogram || (request.HistogramRangeScale == 1 && request.HistogramCenterOffset == 0))
+            var result = IsActive(key) && (!needsHistogram || (request.HistogramRangeScale == 1 && request.HistogramCenterOffset == 0))
                 ? current : DetailCalculator.CalculateOverlay(layerRequest, needsHistogram, needsScatter, token);
             result = result with { Scatter = needsScatter ? result.Scatter.ForWaterfall(key.Item.DisplayFactor) : ScatterSeries.Empty };
             cache[key] = new(layerRequest, needsHistogram, needsScatter, result);
@@ -81,12 +81,16 @@ public partial class MainWindow
                 var key = selections[i];
                 var result = cache[key].Result;
                 if (!hasData(result)) continue;
-                if (key == active) currentIndex = layers.Count;
+                if (IsActive(key)) currentIndex = layers.Count;
                 string unit = key.Item.ShownUnit;
                 string name = key.Item.RetestAxis is { } axis ? $"re{key.Item.StepIndex} · {axis.TestName}" : key.Item.AnalysisLabel;
                 string label = name + (key.Site == null ? "" : $" · Site {key.Site}") +
                     (key.Wafer == null ? "" : $" · Wafer {key.Wafer}") + (string.IsNullOrEmpty(unit) ? "" : $" ({unit})");
-                layers.Add(new PlotOverlay<T>(label, unit, PlotOverlay.ColorAt(i), data(result)));
+                var layer = new PlotOverlay<T>(label, unit, PlotOverlay.ColorAt(i), data(result));
+                // The summary already has the median for this exact Site, wafer and display unit.
+                if (selections == scatter && scatter.Length == 2 && scatter[0].Item.Id != scatter[1].Item.Id)
+                    layer = layer with { Median = key.Median, Limits = ScatterPlotControl.LimitRange(key.Item.DisplayLowLimit, key.Item.DisplayHighLimit) };
+                layers.Add(layer);
             }
             return (layers.ToArray(), currentIndex);
         }

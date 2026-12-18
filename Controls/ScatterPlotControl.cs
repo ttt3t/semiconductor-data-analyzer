@@ -96,6 +96,13 @@ public partial class ScatterPlotControl : CachedPlotControl
 
     private void UpdateYAxisLock()
     {
+        // The two axes have independent units. Lock their common zoom, never a
+        // single absolute range that would leak into the next ordinary chart.
+        if (DualAxis)
+        {
+            _lockedYRange = null;
+            return;
+        }
         if (IsYAxisLocked && _pointCount > 0)
         {
             double min = _dataMinY, max = _dataMaxY;
@@ -110,6 +117,12 @@ public partial class ScatterPlotControl : CachedPlotControl
 
     private void UpdateVerticalRange()
     {
+        if (DualAxis)
+        {
+            if (!IsYAxisLocked) _scaleY = 1;
+            _offsetY = 0;
+            return;
+        }
         _scaleY = 1; _offsetY = 0;
         if (_pointCount == 0) return; // Keep the lock across the temporary empty series while loading another item.
         double min = HasOverlay ? _overlay.Min(layer => layer.Data.Minimum) : _series.Minimum;
@@ -428,7 +441,7 @@ public partial class ScatterPlotControl : CachedPlotControl
         {
             double nextScaleY = Math.Clamp(_scaleY * zoomFactor, 0.001, 100000);
             double originY = _top + _plotH;
-            _offsetY = originY - mouse.Y - (originY - mouse.Y - _offsetY) * (nextScaleY / _scaleY);
+            _offsetY = DualAxis ? 0 : originY - mouse.Y - (originY - mouse.Y - _offsetY) * (nextScaleY / _scaleY);
             _scaleY = nextScaleY;
         }
         _scaleX = nextScale;
@@ -563,7 +576,7 @@ public partial class ScatterPlotControl : CachedPlotControl
         {
             _hover = current;
             _offsetX += current.X - _dragStart.Value.X;
-            if (!IsYAxisLocked) _offsetY -= current.Y - _dragStart.Value.Y;
+            if (!IsYAxisLocked && !DualAxis) _offsetY -= current.Y - _dragStart.Value.Y;
             _dragStart = current;
             InvalidatePlot();
             _overlayLayer.InvalidateVisual();
@@ -589,6 +602,7 @@ public partial class ScatterPlotControl : CachedPlotControl
 
     private double MapY(double dataY)
     {
+        if (DualAxis) return _top + LayerAxis(Math.Max(0, _activeWaterfallLayer)).Offset(dataY, _plotH);
         double norm = (_dataMaxY == _dataMinY) ? 0.5 : (dataY - _dataMinY) / (_dataMaxY - _dataMinY);
         return _top + _plotH - (norm * _plotH * _scaleY + _offsetY);
     }
@@ -601,7 +615,9 @@ public partial class ScatterPlotControl : CachedPlotControl
         double normX = (screen.X - _left - _offsetX) / (_plotW * _scaleX);
         double normY = (_top + _plotH - screen.Y - _offsetY) / (_plotH * _scaleY);
         dataX = _dataMinX + normX * (_dataMaxX - _dataMinX);
-        dataY = _dataMinY + normY * (_dataMaxY - _dataMinY);
+        dataY = DualAxis
+            ? LayerAxis(Math.Max(0, _activeWaterfallLayer)).ValueAt(1 - 2 * (screen.Y - _top) / _plotH)
+            : _dataMinY + normY * (_dataMaxY - _dataMinY);
         return true;
     }
 
@@ -612,7 +628,7 @@ public partial class ScatterPlotControl : CachedPlotControl
         if (minX > maxX) (minX, maxX) = (maxX, minX);
         if (minY > maxY) (minY, maxY) = (maxY, minY);
         if (Math.Abs(maxX - minX) < 1e-15) { minX -= 1; maxX += 1; }
-        if (Math.Abs(maxY - minY) < 1e-15) { minY -= 1; maxY += 1; }
+        if (!DualAxis && Math.Abs(maxY - minY) < 1e-15) { minY -= 1; maxY += 1; }
     }
 
     private void RebuildPointCache()
@@ -634,8 +650,8 @@ public partial class ScatterPlotControl : CachedPlotControl
         _hover = null;
         _dragStart = null;
         if (IsMouseCaptured) ReleaseMouseCapture();
-        _scaleX = _scaleY = 1;
-        _offsetX = _offsetY = 0;
+        _scaleX = 1;
+        _offsetX = 0;
         UpdatePlotRanges();
         UpdateInteractionHelp();
         InvalidatePlot();
@@ -654,7 +670,7 @@ public partial class ScatterPlotControl : CachedPlotControl
     }
 
     private void UpdateInteractionHelp() => AutomationProperties.SetHelpText(this,
-        HasOverlay ? (_waterfall.Flat ? "二维同轴堆叠 · 滚轮缩放" : PlotWaterfall.Controls) + " · 右键框选当前测项" : "横轴：" + HorizontalAxisTitle +
+        HasOverlay ? (DualAxis ? "双纵轴 · 中位数对齐 · 滚轮缩放" : _waterfall.Flat ? "二维同轴堆叠 · 滚轮缩放" : PlotWaterfall.Controls) + " · 右键框选当前测项" : "横轴：" + HorizontalAxisTitle +
         (_series.Order is ScatterOrder.Site or ScatterOrder.Wafer ? "分组，组内按 SN 排序；" : "（从 1 开始）；") +
         "纵轴：测量值。绘制视野内全部有效测量点，不抽样、不聚合。" + InteractionHelp);
 
@@ -797,7 +813,7 @@ public partial class ScatterPlotControl : CachedPlotControl
     }
 
     private void RasterizePoints(ScatterSeries series, uint[] pixels, byte[]? coverage, bool[] markedPoints,
-        Color? traceColor, int bmpW, int bmpH, double visMinX, double visMaxX)
+        Color? traceColor, int bmpW, int bmpH, double visMinX, double visMaxX, CenteredAxis? axis = null)
     {
         double pxPerDipX = bmpW / _plotW;
         double pxPerDipY = bmpH / _plotH;
@@ -816,7 +832,12 @@ public partial class ScatterPlotControl : CachedPlotControl
         }
 
         double scaleY, biasY;
-        if (_dataMaxY == _dataMinY)
+        if (axis is { } centered)
+        {
+            scaleY = -0.5 * bmpH / centered.Radius;
+            biasY = 0.5 * bmpH;
+        }
+        else if (_dataMaxY == _dataMinY)
         {
             scaleY = 0;
             biasY = (_plotH - (0.5 * _plotH * _scaleY + _offsetY)) * pxPerDipY;
@@ -828,12 +849,12 @@ public partial class ScatterPlotControl : CachedPlotControl
             biasY = (_plotH - _offsetY + _dataMinY * _plotH * _scaleY * invSpanY) * pxPerDipY;
         }
 
-        uint? color = traceColor is Color tint ? ScatterRaster.Premultiply(tint.R, tint.G, tint.B, 172) : null;
+        uint? color = traceColor is Color tint ? ScatterRaster.Premultiply(tint.R, tint.G, tint.B, axis.HasValue ? 224 : 172) : null;
         if (ShowConnections)
             ScatterRaster.DrawConnections(pixels, bmpW, bmpH, series, visMinX, visMaxX, scaleX, biasX, scaleY, biasY,
-                traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, 76) : _palette.Connection);
+                traceColor is Color line ? ScatterRaster.Premultiply(line.R, line.G, line.B, axis.HasValue ? 145 : 76) : _palette.Connection, axis?.Median ?? 0);
         ScatterRaster.DrawPoints(pixels, coverage, bmpW, bmpH, series, visMinX, visMaxX,
-            scaleX, biasX, scaleY, biasY, _stampRadius, _stampOffsets, markedPoints, color, _palette);
+            scaleX, biasX, scaleY, biasY, _stampRadius, _stampOffsets, markedPoints, color, _palette, axis?.Median ?? 0);
     }
 
     private void DrawGroupBoundaries(DrawingContext dc, double min, double max)

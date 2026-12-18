@@ -110,6 +110,7 @@ internal static class PlotWaterfall
     private static readonly Pen Grid = MakePen(Color.FromArgb(126, 162, 165, 170), .85);
     private static readonly Pen LayerGrid = MakePen(Color.FromArgb(80, 162, 165, 170), .75);
     private static readonly Pen Edge = MakePen(Color.FromRgb(101, 116, 134), 1.15);
+    private static readonly Pen Midline = MakePen(Color.FromRgb(102, 119, 142), 1.2);
     private static readonly Pen Cumulative = MakePen(Color.FromRgb(124, 58, 175), .8);
     private static readonly Brush Floor = Brushes.AliceBlue;
 
@@ -123,7 +124,7 @@ internal static class PlotWaterfall
     internal static void Draw<T>(DrawingContext dc, FrameworkElement owner, Size size, WaterfallProjection scene,
         IReadOnlyList<PlotOverlay<T>> layers, string heading, string xTitle, string yTitle,
         (double Offset, string Label)[] xTicks, (double Offset, string Label)[] yTicks,
-        Action<DrawingContext, int> drawLayer, bool cumulative = false, int activeLayer = -1)
+        Action<DrawingContext, int> drawLayer, bool cumulative = false, int activeLayer = -1, string[]? rightLabels = null)
     {
         var face = scene.Face;
         int back = scene.Flat ? 0 : layers.Count - 1;
@@ -148,8 +149,11 @@ internal static class PlotWaterfall
             var pen = i == back ? Grid : LayerGrid;
             foreach (var tick in xTicks)
                 dc.DrawLine(pen, At(tick.Offset, 0, i), At(tick.Offset, face.Height, i));
-            foreach (var tick in yTicks)
-                dc.DrawLine(pen, At(0, tick.Offset, i), At(face.Width, tick.Offset, i));
+            for (int t = 0; t < yTicks.Length; t++)
+            {
+                var y = yTicks[t].Offset;
+                dc.DrawLine(rightLabels != null && t == yTicks.Length / 2 ? Midline : pen, At(0, y, i), At(face.Width, y, i));
+            }
         }
         if (back > 0)
         {
@@ -187,7 +191,7 @@ internal static class PlotWaterfall
             dc.DrawLine(ink, At(0, face.Height, i), At(face.Width, face.Height, i));
         }
 
-        dc.DrawLine(Edge, At(0, 0), left);
+        if (rightLabels == null) dc.DrawLine(Edge, At(0, 0), left);
         if (scene.Flat) dc.DrawLine(Edge, left, right);
         if (back > 0) dc.DrawLine(Edge, right, backRight);
         var xLabelsRight = double.NegativeInfinity;
@@ -201,15 +205,25 @@ internal static class PlotWaterfall
             dc.DrawText(label, new Point(x, p.Y + 6));
             xLabelsRight = x + label.Width;
         }
-        double lastYLabel = double.PositiveInfinity;
-        foreach (var tick in yTicks.OrderByDescending(tick => tick.Offset))
+        if (rightLabels != null)
         {
-            Point p = At(0, tick.Offset);
-            dc.DrawLine(Edge, p, p + new Vector(-4, 0));
-            if (lastYLabel - p.Y < 14) continue;
-            var label = ChartAxis.Text(owner, tick.Label, 10);
-            dc.DrawText(label, new Point(Math.Max(1, p.X - label.Width - 7), p.Y - label.Height / 2));
-            lastYLabel = p.Y;
+            DrawMedianAxes(dc, owner, scene, layers, activeLayer, yTicks, rightLabels);
+        }
+        else
+        {
+            double lastYLabel = double.PositiveInfinity;
+            foreach (var tick in yTicks.OrderByDescending(tick => tick.Offset))
+            {
+                Point p = At(0, tick.Offset);
+                dc.DrawLine(Edge, p, p + new Vector(-4, 0));
+                if (lastYLabel - p.Y < 14) continue;
+                var label = ChartAxis.Text(owner, tick.Label, 10);
+                dc.DrawText(label, new Point(Math.Max(1, p.X - label.Width - 7), p.Y - label.Height / 2));
+                lastYLabel = p.Y;
+            }
+            ChartAxis.DrawTitle(dc, owner, yTitle, new Rect(8, 3, Math.Min(180, size.Width / 3), 20));
+            ChartAxis.DrawHeading(dc, owner, heading, Math.Min(195, size.Width / 3 + 13), size.Width - 14);
+            PlotOverlay.DrawLegend(dc, owner, layers, 38, size.Width - 24, 24);
         }
         if (cumulative)
         {
@@ -221,10 +235,55 @@ internal static class PlotWaterfall
                 dc.DrawText(ChartAxis.Text(owner, value + "%", 10, Cumulative.Brush), p + new Vector(6, -7));
             }
         }
-        ChartAxis.DrawTitle(dc, owner, yTitle, new Rect(8, 3, Math.Min(180, size.Width / 3), 20));
-        ChartAxis.DrawHeading(dc, owner, heading, Math.Min(195, size.Width / 3 + 13), size.Width - 14);
-        PlotOverlay.DrawLegend(dc, owner, layers, 38, size.Width - 24, 24);
         var title = ChartAxis.Text(owner, xTitle);
         dc.DrawText(title, new Point((size.Width - title.Width) / 2, size.Height - 19));
+    }
+
+    private static void DrawMedianAxes<T>(DrawingContext dc, FrameworkElement owner, WaterfallProjection scene,
+        IReadOnlyList<PlotOverlay<T>> layers, int activeLayer, (double Offset, string Label)[] yTicks, string[] rightLabels)
+    {
+        var size = owner.RenderSize;
+        double top = scene.Project(new Point(), 0).Y;
+        var left = scene.Project(scene.Face.BottomLeft, 0);
+        var right = scene.Project(scene.Face.BottomRight, 0);
+        DrawSide(0, left.X, -1, "左轴");
+        DrawSide(1, right.X, 1, "右轴");
+        void DrawSide(int index, double x, int direction, string side)
+        {
+            var layer = layers[index];
+            var pen = MakePen(layer.Color, 1.25);
+            dc.DrawLine(pen, new Point(x, left.Y), new Point(x, top));
+            double space = (index == 0 ? x : size.Width - x) - 9;
+            for (int t = 0; t < yTicks.Length; t++)
+            {
+                bool middle = t == yTicks.Length / 2;
+                if (!middle && left.Y - top < 38) continue;
+                double y = scene.Project(new Point(0, yTicks[t].Offset), 0).Y;
+                dc.DrawLine(pen, new Point(x, y), new Point(x + direction * 4, y));
+                var label = ChartAxis.Text(owner, index == 0 ? yTicks[t].Label : rightLabels[t], middle ? 11 : 10, pen.Brush);
+                double scale = Math.Min(1, space / label.Width);
+                double start = index == 0 ? x - 7 - label.Width * scale : x + 7;
+                if (middle) dc.DrawRoundedRectangle(pen.Brush, null, new Rect(start - 3, y - 9, label.Width * scale + 6, 18), 3, 3);
+                if (middle) label.SetForegroundBrush(Brushes.White);
+                dc.PushTransform(new MatrixTransform(scale, 0, 0, 1, start, y - label.Height / 2));
+                dc.DrawText(label, new Point());
+                dc.Pop();
+            }
+            string unit = string.IsNullOrWhiteSpace(layer.Unit) ? "" : $" ({layer.Unit})";
+            var caption = ChartAxis.Text(owner, side + unit + (activeLayer == index ? " · 当前" : ""), 11, pen.Brush);
+            if (activeLayer == index) caption.SetFontWeight(FontWeights.SemiBold);
+            var name = ChartAxis.Text(owner, unit.Length != 0 && layer.Label.EndsWith(unit, StringComparison.Ordinal)
+                ? layer.Label[..^unit.Length] : layer.Label, 11, pen.Brush);
+            caption.MaxTextWidth = Math.Max(1, size.Width * .27);
+            name.MaxTextWidth = size.Width / 2 - 14;
+            caption.MaxLineCount = name.MaxLineCount = 1;
+            caption.Trimming = name.Trimming = TextTrimming.CharacterEllipsis;
+            caption.TextAlignment = name.TextAlignment = index == 0 ? TextAlignment.Left : TextAlignment.Right;
+            dc.DrawText(caption, new Point(index == 0 ? 7 : size.Width - 7 - caption.MaxTextWidth, 3));
+            dc.DrawText(name, new Point(index == 0 ? 7 : size.Width - 7 - name.MaxTextWidth, 23));
+        }
+        var headingText = ChartAxis.Text(owner, "双 Y 轴 · 中位数对齐", 11, Midline.Brush);
+        if (headingText.Width < size.Width * .42)
+            dc.DrawText(headingText, new Point((size.Width - headingText.Width) / 2, 3));
     }
 }
