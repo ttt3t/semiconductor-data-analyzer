@@ -163,7 +163,8 @@ public partial class ScatterPlotControl : CachedPlotControl
     public string Unit { get; private set; } = "";
     public string HorizontalAxisTitle => _series.Order switch
     {
-        ScatterOrder.ValueDescending => _series.IsRetest ? "芯片序号（按 re0 值降序）" : "样本序号（值降序）",
+        ScatterOrder.ValueDescending => _series.IsRetest ? "芯片序号（按 re0 值降序）" :
+            HasOverlay ? "芯片序号（按首层值降序）" : "样本序号（值降序）",
         ScatterOrder.Site => _series.IsRetest ? "首测 Site" : "Site",
         ScatterOrder.Wafer => "Wafer",
         _ => _series.IsRetest ? "芯片序号（首测 SN）" : "样本序号"
@@ -319,7 +320,7 @@ public partial class ScatterPlotControl : CachedPlotControl
         {
             _overlay = layers;
             _waterfallProjection = null;
-            bool align = layers.Length > 0 && layers[0].Data.IsRetest;
+            bool align = layers.Length > 0 && (layers[0].Data.IsRetest || layers[0].Data.Order == ScatterOrder.ValueDescending);
             if (align != _waterfall.AlignChips)
             {
                 _waterfall.AlignChips = align;

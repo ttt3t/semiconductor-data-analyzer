@@ -10,6 +10,7 @@ public partial class MainWindow
     private readonly record struct PlotSelection(TestItemData Item, string? Site, string? Wafer);
     private sealed record OverlayCacheEntry(DetailRequest Request, bool Histogram, bool Scatter, DetailResult Result);
     private readonly List<PlotSelection> _histogramSelections = new(), _scatterSelections = new();
+    private ScatterStackOrder? _descendingStack;
     private Dictionary<PlotSelection, OverlayCacheEntry> _overlayCache = new();
 
     private void PlotStack_Changed(object sender, RoutedEventArgs e)
@@ -27,6 +28,7 @@ public partial class MainWindow
         else if (ChkScatterStack.IsChecked != true)
         {
             _scatterSelections.Clear();
+            _descendingStack = null;
             ScatterPlot.SetOverlay([]);
         }
         if (_histogramSelections.Count == 0 && _scatterSelections.Count == 0) _overlayCache = new();

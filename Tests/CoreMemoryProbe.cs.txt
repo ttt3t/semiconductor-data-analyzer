@@ -643,6 +643,70 @@ static class Probe
         var otherRetest = ScatterSeries.Build(new[] { new TestValue(data.Records[0], 3) }, null, null, trackChips: true);
         Check(!marks.CreateMask(otherRetest).Single(), "sparse-column marking excludes a different partial-retest record");
     }
+    static void DescendingStacks()
+    {
+        using var operation = new AnalysisOperation();
+        var rows = new List<CsvRecord>
+        {
+            Record("a1", 1, ("a","3"), ("b","10")),
+            Record("a2", 2, ("a","9"), ("b","2")),
+            Record("a3", 1, ("a","9"), ("b","1")),
+            Record("a4", 3, ("a","bad"), ("b","15")),
+            Record("a5", 1, ("a","1"), ("b","20")),
+            Record("late", 1, ("b","7"))
+        };
+        rows[2].WaferId = "W2";
+        rows[4].Lot = "L2";
+        rows[5].Site = "2";
+        var data = DatasetService.Build([new() { Id = "a" }, new() { Id = "b", HighLimit = 12, DisplayFactor = 10 }], rows);
+        var cache = new DetailCache();
+        ScatterSeries Plot(TestItemData item, ScatterStackOrder? ranks, string? site = null, string? wafer = null) =>
+            cache.Calculate(new(item, site, 0, 10, true, false, false, false, false, wafer, ScatterOrder.ValueDescending)
+                { IncludeHistogram = false, StackOrder = ranks }, default).Scatter;
+
+        var last = DatasetService.SelectRetests(data, RetestMode.Last);
+        var stack = new ScatterStackOrder(byRecord: false);
+        foreach (var item in last.Items) stack.Append(item.Values, null, null, default);
+        var a = Plot(last.Items[0], stack);
+        var b = Plot(last.Items[1], stack);
+        Check(a.SampleCount == 5 && a.Points.Select(p => p.Value).SequenceEqual([9d,9,3,1]) &&
+            b.Points.Select(p => p.Value).SequenceEqual([20d,10,70,200,150]) &&
+            b.Points.Count(p => p.OutOfSpec) == 2, "stable descending ties, LOT and wafer boundaries, missing baseline last and scaled limits");
+        Check(a.RecordAtPoint(2)!.Id == "a1" && b.RecordAtPoint(2)!.Id == "late",
+            "per-item partial retests use one chip position despite different acquisition rows");
+        var compact = b.ForWaterfall(10);
+        var marks = new ScatterChipMarks();
+        Check(marks.AddRectangle(b, 3, 3, 70, 70) && compact.RasterPoint(2).Value == 70 &&
+            marks.CreateMask(compact).SequenceEqual([false,false,true,false,false]) &&
+            !marks.CreateMask(a).Any(x => x), "aligned compact layers keep original acquisition marks and unit conversion");
+        Check(Plot(last.Items[1], null).Points.Select(p => p.Value).SequenceEqual([200d,150,70,20,10]),
+            "same active item drops stack order when disabled");
+
+        var all = new ScatterStackOrder(byRecord: true);
+        foreach (var item in data.Items) all.Append(item.Values, null, null, default);
+        Check(Plot(data.Items[1], all).Points.Select(p => p.Value).SequenceEqual([20d,10,100,200,150,70]),
+            "keeping all measurements preserves separate slots for repeated acquisitions");
+        var scoped = new ScatterStackOrder(byRecord: false);
+        scoped.Append(last.Items[0].Values, "1", "W", default);
+        scoped.Append(last.Items[1].Values, "2", "W", default);
+        Check(scoped.Count == 3 && Plot(last.Items[1], scoped, "2", "W").Points.Single().Index == 2,
+            "the baseline respects its own Site and wafer when the next layer changes Site");
+
+        var ft = new List<CsvRecord>
+        {
+            Record("first", 1, ("a","1")),
+            Record("other", 2, ("a","5"), ("b","7")),
+            Record("again", 3, ("b","30"))
+        };
+        foreach (var row in ft) { row.IsFtIdentity = true; row.RetestUuid = "001"; }
+        ft[1].Lot = "other";
+        ft[2].WaferId = "W2";
+        var byUuid = DatasetService.Build([new() { Id = "a" }, new() { Id = "b" }], ft);
+        var ids = new ScatterStackOrder(byRecord: false);
+        foreach (var item in byUuid.Items) ids.Append(item.Values, null, null, default);
+        Check(ids.Count == 2 && Plot(byUuid.Items[1], ids).Points.Select(p => p.Value).SequenceEqual([7d,30]),
+            "FT UUID aligns across changed serials, wafers and XY within each lot");
+    }
     static void CompactFailExport()
     {
         var config = Config(); config.PassHBins = new() { "1" }; config.PartialPassHBins = new() { "3" };
@@ -881,7 +945,7 @@ static class Probe
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
             new SsdStorage(args.Contains("--ssd"), 256).Save();
             ExactQuantiles(); HistogramLookup(); ScatterReferenceConfig(); Views(); SelectionMatrix(); FtIdentityViews(); ChipCounts(); RetestRanges();
-            Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); CompactFailExport();
+            Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); DescendingStacks(); CompactFailExport();
             Console.WriteLine($"ALL {checks} CORE MEMORY CHECKS PASSED"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

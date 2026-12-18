@@ -444,6 +444,14 @@ static class Probe
             Check(labels.Length == 3 && product.Flow.All(step => labels.Any(l => l.Contains(step.Label))),
                 chart + " overlay legends identify each temperature: " + string.Join(" | ", labels));
         }
+        ((ListBox)analyzer.FindName("ScatterSortMode")).SelectedIndex = 3;
+        Wait((Task)Call(analyzer, "UpdateDetailAsync")!);
+        var plot = (ScatterPlotControl)analyzer.FindName("ScatterPlot");
+        var temperatureLayers = ((Array)Field(plot, "_overlay")!).Cast<object>()
+            .Select(layer => (ScatterSeries)layer.GetType().GetProperty("Data")!.GetValue(layer)!).ToArray();
+        Check(temperatureLayers[1].Points.Select(p => (p.Index,p.Value)).SequenceEqual(new[] { (2,12d), (3,51d) }) &&
+            ((ScatterSeries)Field(plot, "_series")!).Points.Select(p => p.Value).SequenceEqual(new[] { -33d,-32,-31 }),
+            "switching a temperature stack to descending uses room-temperature chip order across missing steps and reordered files");
         Box(table, "StepTemperature").Text = "Hot"; Enable(table, "StepTemperature", true); Refresh(analyzer);
         Check(table.Items.Count == 1 && ReferenceEquals(table.Items[0], summaries[1]), "step text search narrows identical test names");
         table.SelectedItem = summaries[1];
@@ -525,6 +533,31 @@ static class Probe
         Check(compare.IsEnabled && Series().Order == ScatterOrder.ValueDescending &&
             Series().Points.Select(p => p.Value).SequenceEqual(new[] {999d, 201, 100, 55, 3}),
             "ordinary plot sorts valid numeric values descending");
+        var stack = (CheckBox)main.FindName("ChkScatterStack");
+        stack.IsChecked = true;
+        Select(1);
+        // A's second-highest chip has no B. The rest must stay at A's ranks.
+        var expectedB = new (int, double)[] { (1, 999), (3, 8), (4, 5), (5, 7) };
+        Check(Series().SampleCount == 5 && Series().Points.Select(p => (p.Index, p.Value)).SequenceEqual(expectedB),
+            "ordinary descending stack follows the first test and keeps a gap for its missing second reading");
+        var stackedB = ((Array)Field(scatter, "_overlay")!).Cast<object>().Last();
+        var bSeries = (ScatterSeries)stackedB.GetType().GetProperty("Data")!.GetValue(stackedB)!;
+        Check(Enumerable.Range(0, 4).Select(i => (ScatterPoint)Call(bSeries, "RasterPoint", i)!)
+            .Select(p => (p.Index, p.Value)).SequenceEqual(expectedB), "rendered B layer follows the same positions as the active plot");
+        var standardProjection = Field(scatter, "_waterfallProjection")!;
+        Check(((Vector)standardProjection.GetType().GetProperty("Step")!.GetValue(standardProjection)!).X == 0,
+            "ordinary descending layers start aligned in both stack styles");
+        sort.SelectedIndex = 0; Select(1);
+        sort.SelectedIndex = 3; Select(1);
+        Check(Series().Points.Select(p => (p.Index, p.Value)).SequenceEqual(expectedB),
+            "switching back to descending order keeps the original first layer");
+        stack.IsChecked = false; Select(1);
+        Check(Series().Points.Select(p => p.Value).SequenceEqual(new[] {999d,8,7,5}),
+            "leaving the stack restores the current test's own descending order");
+        stack.IsChecked = true; Select(0);
+        Check(Series().Points.Select(p => p.Value).SequenceEqual(new[] {999d,100,3,55,201}),
+            "restarting with B changes the anchor and appends chips missing in B");
+        stack.IsChecked = false; Select(0);
         ToggleCompare();
         var summaries = table.Items.Cast<TestItemSummary>().ToArray();
         Check(summaries.Select(s => s.DisplayName).SequenceEqual(new[] {"A-re0","A-re1","A-re2","B-re0","B-re1","B-re2"}) &&
@@ -585,6 +618,24 @@ static class Probe
         ToggleCompare();
         Check(table.Items.Count == 2 && ((ListBox)main.FindName("LstRetestMode")).SelectedIndex == 2 &&
             ((CsvParseResult)Field(main, "_data")!).Records.Count == 10, "leaving comparison restores original retest mode and source");
+        string inverse = Path.Combine(folder, "inverse.csv");
+        File.WriteAllText(inverse, "SN,X,Y,Site,Wafer,A,B\nLSL,,,,,0,0\nUSL,,,,,25,25\nUnit,,,,,V,V\nTest Num,,,,,1,2\n" +
+            string.Concat(Enumerable.Range(0,24).Select(i => $"{i+1},{i%12},0,1,W1,{i*7%24+1},{24-i*7%24}\n")));
+        Wait(main.OpenManagedFilesAsync([new CsvImportSource(inverse)], config, RetestMode.All));
+        sort.SelectedIndex = 3; Select(0);
+        stack.IsChecked = true;
+        Select(1);
+        var traces = ((Array)Field(scatter, "_overlay")!).Cast<object>()
+            .Select(layer => (ScatterSeries)layer.GetType().GetProperty("Data")!.GetValue(layer)!).ToArray();
+        Check(traces.Length == 2 && traces.All(trace => trace.SampleCount == 24 && trace.Points.Length == 0) &&
+            Enumerable.Range(0,24).All(i =>
+                ((ScatterPoint)Call(traces[0], "RasterPoint", i)!).Value == 24 - i &&
+                ((ScatterPoint)Call(traces[1], "RasterPoint", i)!).Value == i + 1 &&
+                ReferenceEquals(Call(traces[0], "RecordAtPoint", i), Call(traces[1], "RecordAtPoint", i))),
+            "dense opposite trends retain the same acquisition at every X including repeated chips");
+        using (var png = ChartImage.Png(ChartImage.Capture(scatter, ChartImage.SizeOf(scatter))))
+            File.WriteAllBytes(Path.Combine(folder, flat ? "aligned-2d.png" : "aligned-3d.png"), png.ToArray());
+        stack.IsChecked = false;
         Wait(main.OpenManagedFilesAsync(new[] { new CsvImportSource(Path.Combine(folder,"search.csv")) }, config, RetestMode.All));
         ToggleCompare();
         Check(table.Items.Count == 0 && ((TextBlock)main.FindName("EmptyTableTitle")).Text.Contains("没有复测芯片"),

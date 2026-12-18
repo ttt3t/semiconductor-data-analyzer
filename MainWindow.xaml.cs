@@ -401,7 +401,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.16 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.17 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -1240,6 +1240,7 @@ public partial class MainWindow : Window
         var order = (ScatterOrder)ScatterSortMode.SelectedIndex;
         if (_scatterOrder == order) return;
         _scatterOrder = order;
+        _descendingStack = null;
         ScheduleDetail();
     }
 
@@ -1272,6 +1273,10 @@ public partial class MainWindow : Window
     {
         if (_currentItem == null || Histogram == null || _closing || DgTestItems.IsScrollActive) return;
         long version = _detailVersion;
+        bool descending = _scatterOrder == ScatterOrder.ValueDescending && _scatterSelections.Count > 0 && _plotView != "Histogram";
+        var retestAxis = descending ? _scatterSelections[0].Item.RetestAxis : null;
+        if (descending && retestAxis == null)
+            _descendingStack ??= new(byRecord: ActiveData.Temperatures == null && _retestMode is RetestMode.All or RetestMode.OnlyRetests);
         var request = new DetailRequest(_currentItem,
             _currentSite,
             _binMode, _config.HistogramBinCount(_binMode), _config.IncludeOutOfLimitData,
@@ -1279,7 +1284,8 @@ public partial class MainWindow : Window
             _currentWafer, _scatterOrder, _data.Wafers, _histogramRangeScale, _histogramCenterOffset)
         {
             IncludeHistogram = _plotView != "Scatter",
-            StackAxis = _scatterOrder == ScatterOrder.ValueDescending ? _scatterSelections.FirstOrDefault().Item?.RetestAxis : null,
+            StackAxis = retestAxis,
+            StackOrder = descending ? _descendingStack : null,
             IncludeScatter = _plotView != "Histogram"
         };
         var histogramSelections = request.IncludeHistogram ? _histogramSelections.ToArray() : [];
@@ -1305,6 +1311,12 @@ public partial class MainWindow : Window
             var cache = _detailCache;
             var (result, overlays) = await Task.Run(() =>
             {
+                if (request.StackOrder is { } order)
+                    while (order.LayerCount < scatterSelections.Length)
+                    {
+                        var layer = scatterSelections[order.LayerCount];
+                        order.Append(layer.Item.Values, layer.Site, layer.Wafer, cancellation.Token);
+                    }
                 var detail = cache.Calculate(request, cancellation.Token);
                 return (detail, BuildPlotOverlays(request, detail, histogramSelections, scatterSelections, overlayCache, cancellation.Token));
             }, cancellation.Token);
@@ -1401,6 +1413,7 @@ public partial class MainWindow : Window
         _detailCache = new DetailCache();
         _histogramSelections.Clear();
         _scatterSelections.Clear();
+        _descendingStack = null;
         _overlayCache = new();
         Histogram?.SetOverlay([], 1, 0);
         ScatterPlot?.SetOverlay([]);
