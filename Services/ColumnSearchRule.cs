@@ -10,6 +10,7 @@ public sealed class ColumnSearchRule
     public const string Help = "勾选后搜索。数字：X、>X、<X、X..Y（含边界）、%X（整数整除）、?（一位数字）、NAN / ***（无有效数值）、!NAN / !***（有效数值）。文本：关键字；main*test 同时包含 main 和 test（不限顺序）；?、[abc]。";
     private enum Kind { All, Text, ExactText, Pattern, Keywords, Equal, Greater, GreaterOrEqual, Less, LessOrEqual, NotEqual, Range, Modulo, Missing, Present, Invalid }
     private Kind _kind;
+    internal bool NeedsText => _kind is Kind.Text or Kind.ExactText or Kind.Keywords or Kind.Pattern;
     private string _text = "";
     private double _first, _last;
     private Regex? _pattern;

@@ -779,7 +779,15 @@ static class Probe
             Enable(grid, "TestNumber", false); Refresh(main);
             Box(grid, "Mean").Text = "NAN"; Enable(grid, "Mean", true); Refresh(main);
             Check(grid.Items.Count == 1 && ((TestItemSummary)grid.Items[0]).DisplayName == "Missing", "NAN uses missing statistics rather than a rendered dash or zero");
-            Enable(grid, "Mean", false); Refresh(main);
+            var a = summaries.Single(s => s.DisplayName == "A");
+            double savedMean = a.Mean;
+            a.Mean = 1.00000001;
+            Box(grid, "Mean").Text = ">1"; Box(grid, "TestNumber").Text = "10?"; Enable(grid, "TestNumber", true); Refresh(main);
+            Check(grid.Items.Count == 2 && grid.Items.Contains(a), "unrounded numeric comparison and digit wildcard are both applied");
+            Box(grid, "Mean").Text = "1*"; Refresh(main);
+            Check(grid.Items.Count == 2, "numeric wildcard still matches displayed text");
+            a.Mean = savedMean;
+            Enable(grid, "TestNumber", false); Enable(grid, "Mean", false); Refresh(main);
             Box(grid, "DisplayName").Text = "A"; Enable(grid, "DisplayName", true); Refresh(main);
             Checklist(main, grid, "DisplayName", "B");
             Check(grid.Items.Count == 1 && ((TestItemSummary)grid.Items[0]).DisplayName == "B" && !Box(grid, "DisplayName").IsEnabled && !Toggle(grid, "DisplayName").IsEnabled && Toggle(grid, "DisplayName").IsChecked == null && Box(grid, "DisplayName").Text == "A", "real checklist takes over, preserves query, disables entry and displays dash");

@@ -157,13 +157,14 @@ internal sealed class SsdColumns
         bool refill = column < 0 && _rowBatch != first;
         if (!refill && values != null && (Scanning || _previous == page)) return values;
         int size = count * _cellBytes * (column < 0 ? _width : 1);
+        long offset = _start + ((long)first * _width + (long)Math.Max(0, column) * count) * _cellBytes;
         if (Scanning && column >= 0)
         {
             // A full summary scan must not evict interactive pages, or fill RAM with one-use columns.
             if (_lastScan == page) return _scratch!;
             _lastScan = null;
             if (_scratch == null || _scratch.Length < size) _scratch = new byte[size];
-            Read(_scratch);
+            ReadBlock(offset, _scratch.AsSpan(0, size));
             _lastScan = page;
             return _scratch;
         }
@@ -175,7 +176,7 @@ internal sealed class SsdColumns
             {
                 if (values == null || values.Length != size) values = new byte[size];
                 if (column < 0) _rowBatch = -1;
-                Read(values);
+                ReadBlock(offset, values);
                 if (column < 0) _rowBatch = first;
             }
             lock (Hot)
@@ -199,19 +200,44 @@ internal sealed class SsdColumns
             }
             return values;
         }
+    }
 
-        void Read(byte[] buffer)
+    private void ReadBlock(long offset, Span<byte> bytes)
+    {
+        while (!bytes.IsEmpty)
         {
-            long offset = _start + ((long)first * _width + (long)Math.Max(0, column) * count) * _cellBytes;
-            var bytes = buffer.AsSpan(0, size);
-            while (!bytes.IsEmpty)
-            {
-                int read = RandomAccess.Read(_file.SafeFileHandle, bytes, offset);
-                if (read == 0) throw new EndOfStreamException("SSD 数值缓存不完整，请清理缓存并重新打开。");
-                bytes = bytes[read..];
-                offset += read;
-            }
+            int read = RandomAccess.Read(_file.SafeFileHandle, bytes, offset);
+            if (read == 0) throw new EndOfStreamException("SSD 数值缓存不完整，请清理缓存并重新打开。");
+            bytes = bytes[read..];
+            offset += read;
         }
+    }
+
+    // A merge visits whole text sources in order. Keep just one transposed
+    // batch for the operation, without populating the interactive page cache.
+    internal sealed class CsvBatchReader
+    {
+        private SsdColumns? _source;
+        private double[] _buffer = [];
+        private int _first, _count, _index;
+
+        internal void Seek(SsdColumns source, int row)
+        {
+            int first = row / source._stride * source._stride;
+            if (source != _source || first != _first)
+            {
+                _source = source;
+                _first = first;
+                _count = Math.Min(source._stride, source._rows - first);
+                int size = _count * source._width;
+                if (_buffer.Length < size) _buffer = new double[size];
+                source.ReadBlock(source._start + (long)first * source._width * sizeof(double),
+                    MemoryMarshal.AsBytes(_buffer.AsSpan(0, size)));
+            }
+            _index = row - first;
+        }
+
+        internal double this[int column] => _buffer[column * _count + _index];
     }
 
     internal double Get(int column, int row)
@@ -279,6 +305,15 @@ internal sealed class SsdValidity
     internal void Mark(int row) => _bits[row / 64] |= 1UL << (row % 64);
     internal void Unmark(int row) => _bits[row / 64] &= ~(1UL << (row % 64));
     internal bool Contains(int row) => (_bits[row / 64] & (1UL << (row % 64))) != 0;
+    // Inverse of Row: shared group indexes contain physical rows, while the
+    // summary buffer contains only valid readings in acquisition order.
+    internal int Ordinal(int row)
+    {
+        int block = row / 64;
+        ulong bit = 1UL << (row % 64);
+        ulong word = _bits[block];
+        return (word & bit) == 0 ? -1 : _ends[block] - BitOperations.PopCount(word & ~(bit - 1));
+    }
     internal int Finish()
     {
         _ends = new int[_bits.Length];
@@ -313,10 +348,26 @@ internal sealed class SsdValidity
     {
         var mask = new SsdValidity(rows, 0);
         for (int i = 0; i < mask._bits.Length; i++) mask._bits[i] = reader.ReadUInt64();
-        if (positions == null) return mask;
+        return positions == null ? mask : mask.SelectRows(positions);
+    }
+
+    // Build one word at a time. Positions are in view order, not necessarily contiguous.
+    internal SsdValidity SelectRows(int[] positions)
+    {
         var selected = new SsdValidity(positions.Length, 0);
-        for (int i = 0; i < positions.Length; i++)
-            if (mask.Contains(positions[i])) selected.Mark(i);
+        for (int block = 0; block < selected._bits.Length; block++)
+        {
+            if ((block & 63) == 0) AnalysisOperation.CheckCancellation();
+            int first = block * 64;
+            int length = Math.Min(64, positions.Length - first);
+            ulong word = 0;
+            for (int bit = 0; bit < length; bit++)
+            {
+                int row = positions[first + bit];
+                word |= ((_bits[row / 64] >> (row % 64)) & 1UL) << bit;
+            }
+            selected._bits[block] = word;
+        }
         return selected;
     }
 }

@@ -19,6 +19,7 @@ public sealed class ColumnSearchState
     public bool CanSearch => !HasValueFilter;
     public bool? IsChecked => HasValueFilter ? null : _enabled;
     public bool IsSearchActive => _enabled && CanSearch && !string.IsNullOrWhiteSpace(_text);
+    internal ColumnSearchRule Rule => _rule;
     public string? Error => IsSearchActive ? _rule.Error : null;
     public void Enable(bool enabled) => _enabled = enabled && CanSearch;
     public void SetValueFilterActive(bool active)

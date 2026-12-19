@@ -31,13 +31,13 @@ internal sealed class YieldReadProjection
             numbers.Contains(number.ToString(CultureInfo.InvariantCulture))).ToArray();
     }
 
-    internal void Capture(CsvRecord record, IReadOnlyList<string?> values)
+    internal void Capture(CsvRecord record, MeasurementText values)
     {
         record.HasNonblankMeasurements = false;
         for (int i = 0; i < values.Count; i++)
-            if (!string.IsNullOrWhiteSpace(values[i])) { record.HasNonblankMeasurements = true; break; }
+            if (!values[i].IsWhiteSpace()) { record.HasNonblankMeasurements = true; break; }
         foreach (int column in _columns)
-            if (values[column] is { } value) record.Measurements.Add(_items[column].Id, value);
+            if (values.Present(column)) record.Measurements.Add(_items[column].Id, values[column].ToString());
         if (_emit != null) Emit(record);
     }
 

@@ -58,7 +58,7 @@ internal static class CsvText
             physicalLine++;
             if (line.Length + (joined?.Length ?? 0) > maxRecordCharacters)
                 throw new InvalidDataException($"CSV 第 {physicalLine} 行记录过长，请检查引号是否闭合。");
-            if (quoted)
+            if (quoted && line.Contains('"'))
                 for (int i = 0; i < line.Length; i++)
                     if (line[i] == '"')
                     {

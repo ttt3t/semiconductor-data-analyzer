@@ -131,7 +131,8 @@ public static partial class DatasetService
 
     // Only the parser's unmodified native schema can share R4 storage. Merged, converted
     // and text inputs use the ordinary double path even if an item originated in STDF.
-    internal static CsvParseResult Build(List<TestItemData> items, List<CsvRecord> records, RawMeasurementStore? nativeStdf)
+    internal static CsvParseResult Build(List<TestItemData> items, List<CsvRecord> records, RawMeasurementStore? nativeStdf,
+        Dictionary<RawMeasurementStore, (SsdColumns Columns, int Start)>? cachedSources = null)
     {
         AnalysisOperation.CheckCancellation();
         var byId = new Dictionary<string, TestItemData>(items.Count, StringComparer.Ordinal);
@@ -153,7 +154,7 @@ public static partial class DatasetService
                     tempValues ??= new string?[fallbackSchema.Keys.Length];
                     for (int i = 0; i < fallbackSchema.Keys.Length; i++)
                         tempValues[i] = record.Measurements.TryGetValue(fallbackSchema.Keys[i], out var text) ? text : null;
-                    record.Measurements = rawStore.Append(fallbackSchema, tempValues);
+                    record.Measurements = rawStore.Append(fallbackSchema, new MeasurementText(tempValues));
                 }
             rawStore?.Seal();
         }
@@ -179,6 +180,7 @@ public static partial class DatasetService
         TestItemData[]? lastSchemaItems = null;
         Dictionary<MeasurementSchema, TestItemData[]>? schemaCache = null;
         byte[]? rowBuffer = null;
+        var cachedRow = cachedSources == null ? null : new SsdColumns.CsvBatchReader();
 
         try
         {
@@ -238,13 +240,37 @@ public static partial class DatasetService
                         }
                     }
 
+                    var schemaItems = lastSchemaItems!;
+                    // Whole CSV sources retain acquisition order and physical field order.
+                    // Resolve the mapped item as usual. Converted units still use raw text.
+                    if (cachedSources != null && recordSchema.UnitFactors == null &&
+                        cachedSources.TryGetValue(measurements.RawStore!, out var cached))
+                    {
+                        cachedRow!.Seek(cached.Columns, row - cached.Start);
+                        RawMeasurementStore.RawRow? raw = null;
+                        for (int col = 0; col < schemaItems.Length; col++)
+                        {
+                            if (!measurements.PresentAt(col)) continue;
+                            double value = cachedRow[col];
+                            if (double.IsFinite(value)) schemaItems[col].Values.SetRow(row, value);
+                            else
+                            {
+                                raw ??= measurements.ReadRow(ref rowBuffer);
+                                if (!raw.RawTextSpan(col).SequenceEqual(StdfParser.NotApplicableValue))
+                                    schemaItems[col].Errors.AddRow(row, record);
+                            }
+                        }
+                        // HasNonblankMeasurements was established by the source parser.
+                        if (!record.IsBlank) devices[ChipKey(record)] = record;
+                        continue;
+                    }
+
                     var rawRow = measurements.ReadRow(ref rowBuffer);
                     if (disk?.NativeStdf == true)
                     {
                         disk.SetStdfRow(row, rawRow.StdfNumbers);
                         measurements.SetStdfRow(row);
                     }
-                    var schemaItems = lastSchemaItems!;
                     for (int col = 0; col < schemaItems.Length; col++)
                     {
                         if (!measurements.PresentAt(col)) continue;
@@ -300,6 +326,14 @@ public static partial class DatasetService
         AnalyzerConfig config, IReadOnlyDictionary<string, int[]>? selectedRows = null)
     {
         bool merge = existing != null || sources.Count > 1;
+        // Only fresh, whole CP files can postpone work. Appends, wafer overrides,
+        // projected rows and FT identities may need a materialized source first.
+        bool csvBatch = merge && existing == null && selectedRows == null && config.TestMode == TestAnalysisMode.CP &&
+            sources.All(s => s.ArchiveEntry == null && s.Path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) &&
+                s.WaferOverride == null && s.LotOverride == null && !s.ShowLotInWafer && s.StepTemperature.Length == 0);
+        bool deferColumns = csvBatch && !AnalysisOperation.Storage.Enabled;
+        var cachedSources = csvBatch && AnalysisOperation.Storage.Enabled
+            ? new Dictionary<RawMeasurementStore, (SsdColumns Columns, int Start)>() : null;
         // Weight batch reading by input bytes, rather than letting a tiny file count as much as a large one.
         double[] weights = sources.Select(s =>
         {
@@ -323,7 +357,10 @@ public static partial class DatasetService
                     i + 1 == sources.Count ? readEnd : readEnd * (consumed + weights[i]) / total, $"文件 {i + 1}/{sources.Count}");
                 CsvParseResult incoming;
                 using (ImportProgress.Stage(0, .96, "")) incoming = ParseSource(source, config, tarBatch,
-                    selectedRows?[source.RegistrationId!]);
+                    selectedRows?[source.RegistrationId!], deferColumns);
+                if (cachedSources != null && incoming.Records.Count > 0 &&
+                    incoming.Items.FirstOrDefault()?.Values.Storage is { NativeStdf: false } columns)
+                    cachedSources.Add(incoming.Records[0].Measurements.RawStore!, (columns, result?.Records.Count ?? 0));
                 if (selectedRows != null && !incoming.ProjectedRows)
                 {
                     // Use the original file positions before merge assigns new record IDs and display serials.
@@ -347,7 +384,7 @@ public static partial class DatasetService
         }
         if (!merge) return result!;
         using var mergeProgress = ImportProgress.Stage(.9, 1, "建立合并数据列与索引");
-        var merged = CompleteMerge(result!);
+        var merged = CompleteMerge(result!, cachedSources);
         if (config.TestMode == TestAnalysisMode.FT)
         {
             // Check ambiguity on the union of definitions. Keep each file's original UUID and sentinels.
@@ -445,6 +482,12 @@ public static partial class DatasetService
             if (factor == 1) return true;
             if (options.UseNewLimits && (source.LowLimit.HasValue && !double.IsFinite(source.LowLimit.Value * factor) ||
                 source.HighLimit.HasValue && !double.IsFinite(source.HighLimit.Value * factor))) return false;
+            // The overflow check must see the actual values even for deferred CSV rows.
+            if (incoming.ColumnsDeferred)
+            {
+                Build(incoming.Items, incoming.Records);
+                incoming.ColumnsDeferred = false;
+            }
             for (int i = 0; i < source.Values.Count; i++)
             {
                 if ((i & 4095) == 0) AnalysisOperation.CheckCancellation();
@@ -561,7 +604,7 @@ public static partial class DatasetService
                 fallbackSchema ??= new MeasurementSchema(incoming.Items.Select(i => itemMap[i.Id]), incoming.Items.Select(i => factors[i.Id]).ToArray());
                 fallbackValues ??= new string?[incoming.Items.Count];
                 for (int i = 0; i < incoming.Items.Count; i++) fallbackValues[i] = raw.TryGetValue(incoming.Items[i].Id, out string? text) ? text : null;
-                return fallbackStore.Append(fallbackSchema, fallbackValues);
+                return fallbackStore.Append(fallbackSchema, new MeasurementText(fallbackValues));
             }
             if (!schemas.TryGetValue(schema, out var mapped))
                 schemas[schema] = mapped = new MeasurementSchema(schema.Keys.Select(key => itemMap[key]),
@@ -595,9 +638,10 @@ public static partial class DatasetService
         return result;
     }
 
-    private static CsvParseResult CompleteMerge(CsvParseResult definitions)
+    private static CsvParseResult CompleteMerge(CsvParseResult definitions,
+        Dictionary<RawMeasurementStore, (SsdColumns Columns, int Start)>? cachedSources = null)
     {
-        var merged = Build(definitions.Items, definitions.Records);
+        var merged = Build(definitions.Items, definitions.Records, null, cachedSources);
         merged.ImportWarning = definitions.ImportWarning;
         merged.StdfWaferOrigins = definitions.StdfWaferOrigins;
         MeasurementDisplay.Configure(merged.Items);
@@ -618,7 +662,7 @@ public static partial class DatasetService
         return merged;
     }
 
-    private static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch, int[]? positions)
+    private static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch, int[]? positions, bool deferColumns)
     {
         var layout = source.ConfigText.Length > 0 ? ConfigLoader.Parse(source.ConfigText) : config;
         if (source.ConfigText.Length > 0)
@@ -630,7 +674,7 @@ public static partial class DatasetService
                 RetestIdentityService.IncludeProductTokens(layout, config);
             else { layout.MissingTokens = config.MissingTokens; layout.NotApplicableTokens = config.NotApplicableTokens; }
         }
-        var data = DataFileService.ParseSource(source, layout, tarBatch, positions);
+        var data = DataFileService.ParseSource(source, layout, tarBatch, positions, deferColumns);
         if (source.StepTemperature.Length != 0)
             foreach (var item in data.Items) item.StepTemperature = source.StepTemperature;
         if (source.RegistrationId != null && config.TestMode == TestAnalysisMode.FT)

@@ -404,7 +404,7 @@ public partial class MainWindow : Window
     private void UpdateWindowTitle()
     {
         string configName = string.IsNullOrWhiteSpace(_config.ConfigFileName) ? "未加载配置" : _config.ConfigFileName;
-        Title = $"CSV Analyzer · V2.1.17 | 当前数据：{_currentDataName} | 配置：{configName}";
+        Title = $"CSV Analyzer · V2.1.18 | 当前数据：{_currentDataName} | 配置：{configName}";
     }
 
     private void UpdateConfigInfo()
@@ -590,11 +590,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private AnalyzerExportSelection CaptureExportSelection() => new(ActiveStepData, HasColumnFilters()
-        ? _summaries.Where(summary => summary.Data.StepIndex == (_currentItem?.StepIndex ?? 0) && MatchesColumnFilters(summary))
+    private AnalyzerExportSelection CaptureExportSelection()
+    {
+        var matches = BuildColumnFilter();
+        int step = _currentItem?.StepIndex ?? 0;
+        return new(ActiveStepData, matches == null ? null : _summaries
+            .Where(summary => summary.Data.StepIndex == step && matches(summary))
             .Select(summary => new ExportTestScope(summary.Data.Id,
-            summary.SiteFilter, summary.IsWaferCombined ? null : summary.Wafer)).ToArray()
-        : null);
+                summary.SiteFilter, summary.IsWaferCombined ? null : summary.Wafer)).ToArray());
+    }
 
     private async void BtnExportData_Click(object sender, RoutedEventArgs e)
     {
@@ -960,15 +964,15 @@ public partial class MainWindow : Window
         CloseValueFilter();
         string title = column.Header is Panel panel ? panel.Children.OfType<TextBlock>().FirstOrDefault()?.Text ?? key : key;
         _columnValueFilters.TryGetValue(key, out var selected);
-        bool restricted = HasColumnFilters(key);
-        var candidates = restricted ? _summaries.Where(s => MatchesColumnFilters(s, key)) : _summaries;
+        var matches = BuildColumnFilter(key);
+        var candidates = matches == null ? _summaries : _summaries.Where(matches);
         var popup = new ColumnValueFilterPopup(title, candidates.Select(s => ColumnText(s, key)), selected, values =>
         {
             if (values == null) _columnValueFilters.Remove(key);
             else _columnValueFilters[key] = values;
             UpdateValueFilterHeaders();
             ScheduleFilter();
-        }, filterHint: "候选值已按其他列筛选；应用后接管此列搜索", restrictedCandidates: restricted) { PlacementTarget = target };
+        }, filterHint: "候选值已按其他列筛选；应用后接管此列搜索", restrictedCandidates: matches != null) { PlacementTarget = target };
         popup.Closed += (_, _) => { if (ReferenceEquals(_valueFilterPopup, popup)) _valueFilterPopup = null; };
         _valueFilterPopup = popup;
         popup.IsOpen = true;
@@ -996,7 +1000,8 @@ public partial class MainWindow : Window
         var view = _summaryView;
         if (view != null)
         {
-            view.Filter = HasColumnFilters() ? o => o is TestItemSummary s && MatchesColumnFilters(s) : null;
+            var matches = BuildColumnFilter();
+            view.Filter = matches == null ? null : o => o is TestItemSummary s && matches(s);
         }
 
         int filterCount = _columnValueFilters.Count + _columnFilters.Values.Count(c => c.IsSearchActive);
@@ -1044,18 +1049,23 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool HasColumnFilters(string? exceptColumn = null) =>
-        _columnValueFilters.Keys.Any(key => key != exceptColumn) ||
-        _columnFilters.Any(column => column.Key != exceptColumn && column.Value.IsSearchActive);
-
-    private bool MatchesColumnFilters(TestItemSummary s, string? exceptColumn = null)
+    // Snapshot the active rules once per refresh, checklist or export. Run/Focus
+    // values remain live; numeric comparisons use the unrounded value directly.
+    private Func<TestItemSummary, bool>? BuildColumnFilter(string? exceptColumn = null)
     {
-        foreach (var kv in _columnValueFilters)
-            if (kv.Key != exceptColumn && !kv.Value.Contains(ColumnText(s, kv.Key))) return false;
-        foreach (var kv in _columnFilters)
-            if (kv.Key != exceptColumn && kv.Value.IsSearchActive && !kv.Value.Matches(ColumnText(s, kv.Key), ColumnNumber(s, kv.Key))) return false;
+        var choices = _columnValueFilters.Where(pair => pair.Key != exceptColumn).ToArray();
+        var searches = _columnFilters.Where(pair => pair.Key != exceptColumn && pair.Value.IsSearchActive)
+            .Select(pair => (pair.Key, pair.Value.Rule)).ToArray();
+        if (choices.Length == 0 && searches.Length == 0) return null;
 
-        return true;
+        return summary =>
+        {
+            foreach (var (key, values) in choices)
+                if (!values.Contains(ColumnText(summary, key))) return false;
+            foreach (var (key, rule) in searches)
+                if (!rule.Matches(rule.NeedsText ? ColumnText(summary, key) : "", ColumnNumber(summary, key))) return false;
+            return true;
+        };
     }
 
     private static string ColumnText(TestItemSummary s, string key) => key switch

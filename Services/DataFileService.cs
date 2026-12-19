@@ -39,9 +39,9 @@ public static class DataFileService
         return ParseContainer(path, config, progress, cancellationToken, stdfMode, false, archiveEntry, worksheet);
     }
 
-    internal static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch, int[]? positions) =>
+    internal static CsvParseResult ParseSource(CsvImportSource source, AnalyzerConfig config, TarImportBatch tarBatch, int[]? positions, bool deferCsvColumns) =>
         ParseContainer(source.Path, config, null, AnalysisOperation.Token, source.StdfMode, false,
-            source.ArchiveEntry, source.Worksheet, () => tarBatch.PreparedPath(source), positions, source.WaferOverride is { Length: > 0 });
+            source.ArchiveEntry, source.Worksheet, () => tarBatch.PreparedPath(source), positions, source.WaferOverride is { Length: > 0 }, deferCsvColumns: deferCsvColumns);
 
     internal static CsvParseResult ReadForYield(string path, AnalyzerConfig config, CancellationToken cancellationToken,
         StdfImportMode stdfMode = StdfImportMode.Standard, string? archiveEntry = null, string? worksheet = null,
@@ -55,7 +55,7 @@ public static class DataFileService
     private static CsvParseResult ParseContainer(string path, AnalyzerConfig config, Action<string>? progress,
         CancellationToken cancellationToken, StdfImportMode mode, bool yieldOnly, string? archiveEntry, string? worksheet,
         Func<string?>? prepareMember = null, int[]? positions = null, bool overrideWafer = false,
-        Action<CsvRecord>? yieldRow = null)
+        Action<CsvRecord>? yieldRow = null, bool deferCsvColumns = false)
     {
         if (!cancellationToken.CanBeCanceled) cancellationToken = AnalysisOperation.Token;
         using var overall = ImportProgress.Stage(0, 1, ImportContainerService.DisplayName(new(path, ArchiveEntry: archiveEntry, Worksheet: worksheet)));
@@ -104,7 +104,7 @@ public static class DataFileService
                             $"{converted.UncachedFormulas} 个公式没有保存的计算结果，已按缺失数据导入；可在 Excel 中重算并保存后再导入。";
                 }
             }
-            else data = ParseCore(inputPath, config, progress, cancellationToken, mode, yieldOnly, yieldRow);
+            else data = ParseCore(inputPath, config, progress, cancellationToken, mode, yieldOnly, yieldRow, deferCsvColumns);
             if (archiveEntry != null) data.SourceDescription = $"{(ImportContainerService.IsTar(path) ? "TAR" : "ZIP")}：{Path.GetFileName(path)} ▸ {archiveEntry}" +
                 (data.SourceDescription.Length > 0 ? " | " + data.SourceDescription : "");
             if (source != null)
@@ -119,7 +119,7 @@ public static class DataFileService
     }
 
     private static CsvParseResult ParseCore(string path, AnalyzerConfig config, Action<string>? progress,
-        CancellationToken cancellationToken, StdfImportMode stdfMode, bool yieldOnly, Action<CsvRecord>? yieldRow)
+        CancellationToken cancellationToken, StdfImportMode stdfMode, bool yieldOnly, Action<CsvRecord>? yieldRow, bool deferCsvColumns = false)
     {
         using var fileProgress = ImportProgress.Stage(0, 1, Path.GetFileName(path));
         if (!cancellationToken.CanBeCanceled) cancellationToken = AnalysisOperation.Token;
@@ -129,7 +129,7 @@ public static class DataFileService
         CsvParseResult result;
         using (ImportProgress.Stage(0, .96, ""))
             result = stdf ? StdfParser.ParseCore(path, config, progress, cancellationToken, stdfMode, yieldOnly, yieldRow)
-                : CsvParser.ParseCore(path, config, progress, cancellationToken, yieldOnly, yieldRow);
+                : CsvParser.ParseCore(path, config, progress, cancellationToken, yieldOnly, yieldRow, deferCsvColumns);
         using (ImportProgress.Stage(.96, 1, "匹配芯片身份"))
         {
             if (SerialNumberService.Normalize(result, !stdf && !integrated && config.SerialNumberColumn <= 0))

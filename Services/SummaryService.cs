@@ -25,8 +25,7 @@ public static class SummaryService
             MaxDegreeOfParallelism = onDisk ? AnalysisOperation.Storage.Workers(items.Max(item => item.Values.Count)) : -1
         };
         int completedItems = 0;
-        var dense = items.FirstOrDefault(i => i.Values.DenseRows != null)?.Values;
-        var sharedRows = dense?.DenseRows;
+        var sharedRows = items.FirstOrDefault(i => i.Values.GroupRows != null)?.Values.GroupRows;
 
         if (combineSites && combineWafers)
         {
@@ -59,7 +58,7 @@ public static class SummaryService
             {
                 var item = items[i];
                 combinedResults[i] = Create(item, null, null, item.Values, item.Errors.Count, config,
-                    item.Values.DenseRows == sharedRows ? siteIndex : null);
+                    item.Values.GroupRows == sharedRows ? siteIndex : null);
                 if (reportProgress) ImportProgress.Report((double)Interlocked.Increment(ref completedItems) / itemCount);
             });
             return new List<TestItemSummary>(combinedResults);
@@ -72,15 +71,15 @@ public static class SummaryService
 
         var expandedResults = new TestItemSummary?[checked(itemCount * groupsPerItem)];
 
-        var sharedGroups = dense == null ? null : IndexGroups(dense);
+        var sharedGroups = sharedRows == null ? null : IndexGroups(sharedRows.Count, i => sharedRows[i]);
 
-        Dictionary<(string? Wafer, string? Site), List<int>> IndexGroups(TestValueColumn values)
+        Dictionary<(string? Wafer, string? Site), List<int>> IndexGroups(int count, Func<int, CsvRecord> recordAt)
         {
             var groups = new Dictionary<(string? Wafer, string? Site), List<int>>();
-            for (int i = 0; i < values.Count; i++)
+            for (int i = 0; i < count; i++)
             {
                 if ((i & 1023) == 0) AnalysisOperation.CheckCancellation();
-                var record = values.GetRecordAt(i);
+                var record = recordAt(i);
                 var key = (combineWafers ? null : record.WaferId, combineSites ? null : record.SiteKey);
                 if (!groups.TryGetValue(key, out var indices)) groups[key] = indices = new();
                 indices.Add(i);
@@ -93,7 +92,10 @@ public static class SummaryService
             AnalysisOperation.CheckCancellation();
             var item = items[itemIndex];
             var values = item.Values;
-            var groups = sharedGroups != null && values.DenseRows == sharedRows ? sharedGroups : IndexGroups(values);
+            bool shared = sharedGroups != null && values.GroupRows == sharedRows;
+            var groups = shared ? sharedGroups! : IndexGroups(values.Count, values.GetRecordAt);
+            var mask = shared ? values.Validity : null;
+            List<int>? valid = mask == null ? null : new();
             var errors = new Dictionary<(string? Wafer, string? Site), int>();
             foreach (var error in item.Errors)
             {
@@ -104,7 +106,7 @@ public static class SummaryService
             // Site and wafer rows may be interleaved. Read each SSD column once, then
             // gather each group's samples in the original order from a worker-local buffer.
             using var scan = new SsdColumns.Scan(values.OnSsd);
-            double[]? column = values.OnSsd && values.Count != 0 ? ArrayPool<double>.Shared.Rent(values.Count) : null;
+            double[]? column = (values.OnSsd || mask != null) && values.Count != 0 ? ArrayPool<double>.Shared.Rent(values.Count) : null;
             try
             {
                 if (column != null) values.CopyValuesTo(column);
@@ -113,7 +115,18 @@ public static class SummaryService
                     foreach (string? site in siteGroups)
                     {
                         var key = (wafer, site);
-                        if (groups.TryGetValue(key, out var indices) || errors.ContainsKey(key))
+                        groups.TryGetValue(key, out var indices);
+                        if (indices != null && mask != null)
+                        {
+                            valid!.Clear();
+                            foreach (int row in indices)
+                            {
+                                int index = mask.Ordinal(row);
+                                if (index >= 0) valid.Add(index);
+                            }
+                            indices = valid.Count == 0 ? null : valid;
+                        }
+                        if (indices != null || errors.ContainsKey(key))
                             expandedResults[offset] = Create(item, site, wafer,
                                 indices == null ? Array.Empty<TestValue>() : new IndexedTestValues(values, indices),
                                 errors.GetValueOrDefault(key), config, column: column);

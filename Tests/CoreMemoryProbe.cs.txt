@@ -70,6 +70,94 @@ static class Probe
             Enumerable.Range(0, snapshot.Count).All(chip => Enumerable.Range(0, view.Items.Count).All(item =>
                 snapshot.Value(chip, item).Equals(expected.Value(chip, item)))), name + " simulation mapping");
     }
+    static void CsvBatches()
+    {
+        using var operation = new AnalysisOperation();
+        var cfg = Config();
+        string header = "SN,X,Y,Site,SBIN,HBIN,Wafer,UUID,Value\nLSL,,,,,,,0,0\nUSL,,,,,,,100000,2\nUnit,,,,,,,V,A\nTest Num,,,,,,,101,102\n";
+        string first = WriteCsv("batch-1.csv",
+            "A,0,0,1,1,1,W, 0001 ,1.0000000000000002\nB,1,0,2,1,1,W,2,\"bad,\"\"value\"\"\nnext\"\n" +
+            header + "C,2,0,3,1,1,W,3\nD,3,0,1,1,1,W,4,\n");
+        string second = P("batch-2.csv");
+        using (var writer = new StreamWriter(second))
+        {
+            // Reverse the physical columns; force a partial final SSD page.
+            writer.Write("SN,X,Y,Site,SBIN,HBIN,Wafer,Value,UUID\nLSL,,,,,,,0,0\nUSL,,,,,,,2,100000\nUnit,,,,,,,A,V\nTest Num,,,,,,,102,101\n");
+            for (int i = 0; i < 16387; i++)
+                writer.WriteLine($"s{i},{i},1,{i % 4 + 1},1,1,W2,{(i % 71 == 0 ? "bad" : i % 9 == 0 ? "3" : "-0")},{i}");
+        }
+        string third = WriteCsv("batch-3.csv", "Z,1,1,2,1,1,W3,11,17\n");
+        var options = new ImportOptions(false, "", true, false);
+        CsvImportSource[] files = [new(first), new(second, options), new(third, options)];
+        var merged = DatasetService.LoadSources(files, cfg);
+        var warm = DatasetService.LoadSources(files, cfg);
+        var reference = DatasetService.AppendSources(DataFileService.Parse(first, cfg), files[1..], cfg);
+        Check(merged.Records.Count == 16392 && merged.Items.Count == 2 &&
+            merged.Records[0].Measurements[merged.Items[0].Id] == " 0001 " &&
+            merged.Records[1].Measurements[merged.Items[1].Id] == "bad,\"value\"\nnext" &&
+            merged.Records[2].Measurements[merged.Items[1].Id] == "" &&
+            merged.Records[3].Measurements[merged.Items[1].Id] == "" &&
+            merged.Items[1].Values[0].Value == Math.BitIncrement(1d), "batch handles repeated headers, short rows, quotes, exact text and precision");
+        byte[] Export(CsvParseResult data)
+        {
+            for (int i = 0; i < data.Records.Count; i++) data.Records[i].Id = $"id{i}";
+            var path = P("batch-roundtrip.csv");
+            IntegratedCsvService.Save(path, data);
+            return File.ReadAllBytes(path);
+        }
+        var expected = Export(reference);
+        foreach (var data in new[] { merged, warm })
+        {
+            Check(Export(data).SequenceEqual(expected) && data.DeviceCount == reference.DeviceCount,
+                "full and reopened CSV batches match ordinary append byte for byte");
+            foreach (var (actual, original) in data.Items.Zip(reference.Items))
+            {
+                Check(actual.Values.Select(v => (v.RecordId, BitConverter.DoubleToInt64Bits(v.Value)))
+                    .SequenceEqual(original.Values.Select(v => (v.RecordId, BitConverter.DoubleToInt64Bits(v.Value)))) &&
+                    actual.Errors.Select(r => r.Id).SequenceEqual(original.Errors.Select(r => r.Id)),
+                    "reordered batch values and errors match normalized rows " + original.Name);
+            }
+        }
+        var sparse = merged.Items[1].Values;
+        Check(sparse.Validity != null && !sparse.TryGetContiguousValues(out _), "gaps cannot enter dense statistical fast path");
+        var filtered = SampleFilterService.Apply(merged, [new(merged.Items[0].Id, 0, 15000)], RetestMode.All);
+        var nested = SampleFilterService.Apply(filtered, [new(filtered.Items[0].Id, 0, 256)], RetestMode.All);
+        SameView(nested, "nested gapped batch");
+        foreach (var view in new[] { merged, filtered, nested })
+        foreach (bool combineSites in new[] { true, false })
+        foreach (bool combineWafers in new[] { true, false })
+        {
+            string[] sites = ["1", "2", "3", "4"];
+            var summaries = SummaryService.Build(view.Items, sites, view.Wafers, combineSites, combineWafers, cfg);
+            foreach (var item in view.Items)
+            {
+                var rows = item.Values.ToArray();
+                foreach (var summary in summaries.Where(s => s.Data == item))
+                {
+                    bool InGroup(CsvRecord row) => (combineSites || row.Site == summary.Site) &&
+                        (combineWafers || row.WaferId == summary.Wafer);
+                    var samples = rows.Where(v => InGroup(v.Record)).ToArray();
+                    var metrics = StatisticsService.CalculateSummaryMetrics(samples, item.LowLimit, item.HighLimit,
+                        cfg.RemoveOutliers, cfg.OutlierSigma, combineSites);
+                    if (summary.Count != samples.Length || summary.Eorr != item.Errors.Count(InGroup) ||
+                        summary.Median != metrics.Median * item.DisplayFactor || summary.SiteSigma != metrics.SiteSigma ||
+                        summary.Fails != samples.Length - metrics.Stats.InSpec || !summary.Mean.Equals(metrics.Stats.Mean * item.DisplayFactor))
+                        throw new Exception($"Masked summary mismatch {item.Name}/{summary.Wafer}/{summary.Site}");
+                }
+            }
+        }
+        Check(true, "all wafer and Site groups match independent scans for source and nested masks");
+
+        var milli = WriteCsv("milli.csv", "q,1,1,1,1,1,W,10,0\n");
+        File.WriteAllText(milli, File.ReadAllText(milli).Replace("V,A", "mV,A"));
+        var converted = DatasetService.LoadSources([new(milli), new(third, options)], cfg);
+        Check(converted.Items.Count == 2 && converted.Items[0].Values[1].Value == 11000, "batch unit conversion is applied once");
+        var huge = WriteCsv("overflow.csv", "t,2,1,1,1,1,W,1e308,0\n");
+        var split = DatasetService.LoadSources([new(milli), new(huge, options)], cfg);
+        Check(split.Items.Count == 3 && split.Items.Any(i => i.Values.Any(v => v.Value == 1e308)),
+            "deferred columns still reject overflowing conversions and preserve the extra item");
+    }
+
     static void Views()
     {
         using var operation = new AnalysisOperation();
@@ -86,7 +174,9 @@ static class Probe
                 else omitted.Unmark(row);
             }
             if (included.Finish() != reference.Count || omitted.Finish() != reference.Count ||
-                reference.Where((row, rank) => included.Row(rank) != row || omitted.Row(rank) != row).Any())
+                reference.Where((row, rank) => included.Row(rank) != row || omitted.Row(rank) != row ||
+                    included.Ordinal(row) != rank || omitted.Ordinal(row) != rank).Any() ||
+                Enumerable.Range(0, rows).Any(row => !included.Contains(row) && included.Ordinal(row) != -1))
                 throw new Exception($"Mask position error {rows}/{percent}");
         }
         Check(true, "77 sparse and dense masks match all selected row ordinals across word and page boundaries");
@@ -944,7 +1034,7 @@ static class Probe
             folder = Path.GetFullPath(args[0]); Directory.CreateDirectory(folder);
             typeof(AppSettings).GetField("_userDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, folder);
             new SsdStorage(args.Contains("--ssd"), 256).Save();
-            ExactQuantiles(); HistogramLookup(); ScatterReferenceConfig(); Views(); SelectionMatrix(); FtIdentityViews(); ChipCounts(); RetestRanges();
+            ExactQuantiles(); HistogramLookup(); ScatterReferenceConfig(); Views(); CsvBatches(); SelectionMatrix(); FtIdentityViews(); ChipCounts(); RetestRanges();
             Projections(); ProductYield(); YieldRowSources(); ScatterMarking(); DescendingStacks(); CompactFailExport();
             Console.WriteLine($"ALL {checks} CORE MEMORY CHECKS PASSED"); return 0;
         }

@@ -335,8 +335,9 @@ public static class IntegratedCsvService
                     else if (row[identityCount + i].Length != 0) throw new InvalidDataException("未测试项包含测量值，整合 CSV 数据不一致。");
                     else measurements[i] = null;
                 }
-                if (projection != null) projection.Capture(record, measurements);
-                else record.Measurements = rawStore!.Append(schema, measurements);
+                var text = new MeasurementText(measurements);
+                if (projection != null) projection.Capture(record, text);
+                else record.Measurements = rawStore!.Append(schema, text);
                 if (yieldRow == null) records.Add(record);
             }
             stamp.Validate(file);

@@ -7,6 +7,36 @@ using SemiconductorCsvAnalyzer.Services;
 
 namespace SemiconductorCsvAnalyzer.Models;
 
+// A transient view over a delimited line or already decoded cells. Short CSV rows
+// supply empty strings; only a null entry in an integrated/manual row means absent.
+internal readonly ref struct MeasurementText
+{
+    private readonly ReadOnlySpan<string?> _decoded;
+    private readonly ReadOnlySpan<char> _line;
+    private readonly ReadOnlySpan<Range> _fields;
+    private readonly ReadOnlySpan<int> _columns;
+
+    internal MeasurementText(ReadOnlySpan<string?> decoded) => _decoded = decoded;
+    internal MeasurementText(ReadOnlySpan<char> line, ReadOnlySpan<Range> fields, ReadOnlySpan<int> columns)
+    {
+        _line = line;
+        _fields = fields;
+        _columns = columns;
+    }
+
+    internal int Count => _columns.IsEmpty ? _decoded.Length : _columns.Length;
+    internal bool Present(int i) => !_columns.IsEmpty || _decoded[i] != null;
+    internal ReadOnlySpan<char> this[int i]
+    {
+        get
+        {
+            if (_columns.IsEmpty) return _decoded[i].AsSpan();
+            int col = _columns[i];
+            return col < _fields.Length ? _line[_fields[col]] : default;
+        }
+    }
+}
+
 /// <summary>Exact CSV text or native STDF R4 with a separate stream for invalid result descriptions.</summary>
 internal sealed class RawMeasurementStore : IDisposable
 {
@@ -70,7 +100,7 @@ internal sealed class RawMeasurementStore : IDisposable
         _operationOwned = AnalysisOperation.Track(this);
     }
 
-    public MeasurementCollection Append(MeasurementSchema schema, IReadOnlyList<string?> values)
+    internal MeasurementCollection Append(MeasurementSchema schema, MeasurementText values)
     {
         if (_sealed) throw new InvalidOperationException("原文快照已完成写入。");
         if (schema.Keys.Length != values.Count) throw new ArgumentException("测量值数量与测试项定义不一致。");
@@ -79,8 +109,7 @@ internal sealed class RawMeasurementStore : IDisposable
         bool hasNull = false;
         for (int i = 0; i < values.Count; i++)
         {
-            string? value = values[i];
-            if (value != null) length = checked(length + value.Length * sizeof(char));
+            if (values.Present(i)) length = checked(length + values[i].Length * sizeof(char));
             else hasNull = true;
         }
         byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, length));
@@ -90,15 +119,16 @@ internal sealed class RawMeasurementStore : IDisposable
         {
             for (int i = 0; i < values.Count; i++)
             {
-                string? value = values[i];
-                if (value != null)
+                bool present = !hasNull || values.Present(i);
+                if (present)
                 {
-                    MemoryMarshal.AsBytes(value.AsSpan()).CopyTo(buffer.AsSpan(headerBytes + end * sizeof(char)));
+                    var value = values[i];
+                    MemoryMarshal.AsBytes(value).CopyTo(buffer.AsSpan(headerBytes + end * sizeof(char)));
                     end += value.Length; count++;
                     if (presence != null) presence[i >> 3] |= (byte)(1 << (i & 7));
                 }
                 BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(i * sizeof(int)),
-                    value == null ? -checked(end + 1) : checked(end + 1));
+                    present ? checked(end + 1) : -checked(end + 1));
             }
             long offset = _file.Position;
             _file.Write(buffer.AsSpan(0, length));

@@ -23,15 +23,28 @@ public static class StatisticsService
         {
             if (siteIndex.Count == 1) return 0;
             var counts = new (int Count, int InSpec)[siteIndex.Count];
+            // Sparse measurements can omit a Site or change first-occurrence order.
+            // Preserve that order so the floating-point reduction matches the dictionary path.
+            var mask = (values as TestValueColumn)?.Validity;
+            int[]? positions = mask == null ? null : new int[counts.Length];
+            int used = 0, row = 0;
             for (int i = 0; i < n; i++)
             {
-                ref var entry = ref counts[siteIndex.Rows[i]];
+                if (mask != null)
+                    while (!mask.Contains(row)) row++;
+                int code = siteIndex.Rows[row++];
+                if (positions != null)
+                {
+                    if (positions[code] == 0) positions[code] = ++used;
+                    code = positions[code] - 1;
+                }
+                ref var entry = ref counts[code];
                 entry.Count++;
                 double v = ordered[i];
                 if (!(lowLimit.HasValue && v < lowLimit.Value || highLimit.HasValue && v > highLimit.Value))
                     entry.InSpec++;
             }
-            return SiteSigma(counts);
+            return positions == null ? SiteSigma(counts) : SiteSigma(new ArraySegment<(int, int)>(counts, 0, used));
         }
         var sites = new Dictionary<string, (int Count, int InSpec)>(StringComparer.Ordinal);
         for (int i = 0; i < n; i++)

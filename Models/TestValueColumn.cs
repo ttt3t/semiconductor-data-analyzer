@@ -19,6 +19,9 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
     internal bool OnSsd => _disk != null || _source?.OnSsd == true;
     internal SsdColumns? Storage => _disk;
     internal IReadOnlyList<CsvRecord>? DenseRows => _completed && _count == _records.Count ? _records : null;
+    // Groups can share physical row positions. Scatter order still requires identical dense ordinals.
+    internal IReadOnlyList<CsvRecord>? GroupRows => _valid != null && _count >= _records.Count / 2 ? _records : DenseRows;
+    internal SsdValidity? Validity => _valid;
     internal bool SharesRows(IReadOnlyList<CsvRecord> records) => _completed && ReferenceEquals(_records, records);
     internal void Prefetch(CancellationToken token)
     {
@@ -75,7 +78,7 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
 
     internal bool TryGetContiguousValues(out ReadOnlySpan<double> values)
     {
-        if (_disk == null && _source == null && _singleNumbers == null && (_validRows == null || _compact))
+        if (_disk == null && _source == null && _singleNumbers == null && _valid == null && (_validRows == null || _compact))
         {
             values = _numbers.AsSpan(0, _count);
             return true;
@@ -98,21 +101,19 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
             values.CopyTo(destination);
             return;
         }
-        if (_source != null)
+        if (_valid != null && _count >= _records.Count / 2)
         {
-            if (_valid != null && _count >= _records.Count / 2)
-            {
-                int output = 0;
-                for (int row = 0; row < _records.Count; row++)
-                    if (_valid.Contains(row)) destination[output++] = _source.SourceNumber(_sourceRows![row]);
-            }
-            else for (int i = 0; i < _count; i++) destination[i] = GetValueAt(i);
+            int output = 0;
+            for (int row = 0; row < _records.Count; row++)
+                if (_valid.Contains(row)) destination[output++] = SourceNumber(row);
             return;
         }
-        var rows = _validRows;
-        bool consecutive = rows == null || _compact;
-        for (int i = 0; i < _count; i++)
-            destination[i] = Number(consecutive ? i : rows![i]);
+        if (_source != null)
+        {
+            for (int i = 0; i < _count; i++) destination[i] = GetValueAt(i);
+            return;
+        }
+        for (int i = 0; i < _count; i++) destination[i] = Number(i);
     }
 
     internal void Initialize(IReadOnlyList<CsvRecord> records, string testId, bool preferSingle = false)
@@ -155,19 +156,20 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
         _records = records;
         _testId = testId;
         _completed = true;
-        // A dense source can only lose cells on rows masked by a partial retest.
-        // Keep a bit mask only for affected tests, without duplicating all valid indexes.
-        if (source.DenseRows != null)
+        // Project an existing mask without re-reading values. A partial retest can
+        // also hide a present reading, but cannot restore a gap from an earlier view.
+        if (source.DenseRows != null || source._valid != null)
         {
-            _count = records.Count;
-            if (changedRows == null) return;
-            foreach (int row in changedRows)
-            {
-                if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
-                if (records[row].Measurements.ContainsKey(testId)) continue;
-                (_valid ??= new SsdValidity(records.Count, records.Count)).Unmark(row);
-            }
-            if (_valid != null) _count = _valid.Finish();
+            _valid = source._valid?.SelectRows(sourceRows);
+            if (changedRows != null)
+                foreach (int row in changedRows)
+                {
+                    if ((row & 1023) == 0) AnalysisOperation.CheckCancellation();
+                    if (records[row].Measurements.ContainsKey(testId)) continue;
+                    (_valid ??= new SsdValidity(records.Count, records.Count)).Unmark(row);
+                }
+            _count = _valid?.Finish() ?? records.Count;
+            if (_count == records.Count) _valid = null;
             return;
         }
         List<int>? valid = null;
@@ -181,16 +183,6 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
                 nextChange++;
                 present = records[row].Measurements.ContainsKey(testId);
             }
-            if (_source.OnSsd)
-            {
-                if (present && (_source._valid?.Contains(sourceRows[row]) ?? true))
-                {
-                    _valid?.Mark(row);
-                    _count++;
-                }
-                else _valid ??= new SsdValidity(records.Count, row);
-                continue;
-            }
             if (present && double.IsFinite(_source.GetSourceRowValue(sourceRows[row])))
             {
                 _count++;
@@ -202,7 +194,6 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
                 for (int previous = 0; previous < row; previous++) valid.Add(previous);
             }
         }
-        _valid?.Finish();
         _validRows = valid?.ToArray();
     }
     internal void SetRow(int row, double number)
@@ -247,11 +238,20 @@ public sealed class TestValueColumn : IList<TestValue>, IReadOnlyList<TestValue>
             _valid.Finish();
             return;
         }
+        // Mostly filled columns retain their row layout. A few gaps should not
+        // allocate one int per reading on the source and on each derived view.
+        if ((long)_count * 5 >= (long)sourceCount * 3)
+        {
+            _valid = new SsdValidity(sourceCount, sourceCount);
+            for (int row = 0; row < sourceCount; row++)
+                if (!double.IsFinite(Number(row))) _valid.Unmark(row);
+            _valid.Finish();
+            return;
+        }
+        _compact = true;
         _validRows = new int[_count];
-        // Strictly below 60%: keep doubles when needed, but discard empty slots.
-        _compact = (long)_count * 5 < (long)sourceCount * 3;
-        var compactDoubles = _compact && _singleNumbers == null ? new double[_count] : null;
-        var compactSingles = _compact && _singleNumbers != null ? new float[_count] : null;
+        var compactDoubles = _singleNumbers == null ? new double[_count] : null;
+        var compactSingles = _singleNumbers != null ? new float[_count] : null;
         int next = 0;
         for (int row = 0; row < sourceCount; row++)
         {

@@ -1,6 +1,6 @@
 # CSV Analyzer 使用手册
 
-**V2.1.17 · GYF**
+**V2.1.18 · GYF**
 
 散点图选「值降序」并开启「堆叠」时，后续测项按第一层测项的芯片顺序对齐。取消堆叠后，当前测项恢复独立降序。复测对比仍以第一层测项的 re0 为准。
 
@@ -529,7 +529,7 @@ Lot=批次A
 
 ### Git Bash 命令行
 
-V2.1.17 的两个 Windows x64 ZIP 均附带命令行 EXE。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 与两个 EXE 放在同一目录，安装 Skill 时请一起复制这三个文件。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需要 .NET 8 Runtime x64。命令行支持批量登记、产品维护、产品良率计算和测项统计，也可按 SBIN、批次／晶圆和测项范围筛选并导出整合 CSV 或 Fail 芯片／复测良品 XLSX。命令行修改产品目录后，可在已打开的数据管理窗口点「刷新目录」。完整参数和示例见源码仓库的 `Docs/CommandLine.md`。
+V2.1.18 的两个 Windows x64 ZIP 均附带命令行 EXE。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 与两个 EXE 放在同一目录，安装 Skill 时请一起复制这三个文件。自带运行时包的 CLI 可直接运行，依赖框架包的 CLI 需要 .NET 8 Runtime x64。命令行支持批量登记、产品维护、产品良率计算和测项统计，也可按 SBIN、批次／晶圆和测项范围筛选并导出整合 CSV 或 Fail 芯片／复测良品 XLSX。命令行修改产品目录后，可在已打开的数据管理窗口点「刷新目录」。完整参数和示例见源码仓库的 `Docs/CommandLine.md`。
 
 ## 11 · 常见情况
 
