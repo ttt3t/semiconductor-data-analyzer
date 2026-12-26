@@ -11,8 +11,16 @@
 
 双击「数据分析」或「数据管理」打开对应界面。命令行程序与桌面程序在同一目录。
 
-请在 [版本 V2.1.23 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.23) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
+请在 [版本 V2.1.24 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.24) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
 
 - [使用手册](Docs/UserGuide.md)
 - [命令行说明](Docs/CommandLine.md)
 - [CSV 格式说明](Docs/CSVFormats.md)
+
+## V2.1.24 更新
+
+- STDF 工具栏显示普通、93k / TSR 或混合模式。切换后在新窗口重新读取，保留原窗口与文件登记。重复登记有冲突时可单独更新读取模式。
+- 新登记时用橙色标出沿用的批次和系统补填时间。自动 Run 对有坐标的 CP 使用晶圆与 XY，FT 和无坐标数据使用序列号。
+- 直方图默认使用线性纵轴。散点图可快捷切换连线，Ctrl + 滚轮仅缩放纵轴，直接滚轮仍同时缩放两轴。锁定纵轴时显示范围外点数。
+- 图表可直接切换二维和三维堆叠，三维视角可连续旋转。显示习惯可保存在本机。
+- XLSX 报告可选全部测项或列筛选命中的测项，保留样品、批次、Site、晶圆及当前分析步骤的限制。
