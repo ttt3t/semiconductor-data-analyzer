@@ -11,11 +11,17 @@
 
 双击「数据分析」或「数据管理」打开对应界面。命令行程序与桌面程序在同一目录。
 
-请在 [版本 V2.1.24 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.24) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
+请在 [版本 V2.1.25 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.25) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
 
 - [使用手册](Docs/UserGuide.md)
 - [命令行说明](Docs/CommandLine.md)
 - [CSV 格式说明](Docs/CSVFormats.md)
+
+## V2.1.25 更新
+
+- 数据管理的 CP / FT 综合良率卡片按内容调整高度，计数较长时自动换行。管理工具栏和统计口径按钮增加淡蓝底色与边框。
+- 数据分析、数据管理、INI 预览和 CLI 统一使用 Sylvan.Data.Excel 读取工作簿。支持 XLS、XLSX、XLSM、XLSB、XLT、XLTX、XLTM，也可从 ZIP 和 TAR 系列压缩包中选择工作表。
+- Excel 数据直接进入分析流程，省去临时 CSV。保留原有 CSV 解析和报告导出方式。
 
 ## V2.1.24 更新
 
