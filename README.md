@@ -11,11 +11,18 @@
 
 双击「数据分析」或「数据管理」打开对应界面。命令行程序与桌面程序在同一目录。
 
-请在 [版本 V2.1.26 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.26) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
+请在 [版本 V2.1.27 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.27) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
 
 - [使用手册](Docs/UserGuide.md)
 - [命令行说明](Docs/CommandLine.md)
 - [CSV 格式说明](Docs/CSVFormats.md)
+
+## V2.1.27 更新
+
+- 数据管理按测试时间区分同一芯片的首测和复测。STDF 支持逐片时间，CSV 和 Excel 使用登记时识别或填写的测试时间。系统补填时间不参与排序。
+- 在「产品与测试流程 → 复测顺序」新增按芯片数判断的选项，默认关闭。时间缺失时，开启后优先把去重芯片数较多的文件作为首测。同批次、同一步骤按片比较，FT 未区分片号时按批次比较。
+- 良率、跨温匹配、逐颗导出和从管理器打开的分析数据使用相同的顺序规则。时间相同或无法区分时沿用登记顺序。「良品优先」继续保留最新的良品记录。
+- 升级后首次使用会清理旧版 SSD 缓存。已有产品请点击「重新计算」刷新统计，无需重新登记。
 
 ## V2.1.26 更新
 

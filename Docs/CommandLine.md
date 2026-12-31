@@ -1,10 +1,10 @@
 # Git Bash 命令行
 
-从 GitHub Releases 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.26 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.26) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 GitHub Releases 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.27 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.27) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 CLI 和桌面版均支持Excel 工作簿（.xls、.xlsx、.xlsm、.xlsb）及模板（.xlt、.xltx、.xltm）。用 `inspect --file` 查看可用工作表，用 `--sheet` 选择目标表。CSV 仍使用原有解析器。
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.26 CLI，可通过 `--help` 查看命令。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.27 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -30,6 +30,8 @@ CLI 启动时会读取当前用户在桌面端保存的模式、目录和工作�
 普通解析 INI 会建立一个常温测试步骤。此时可用 `--kind FT` 指定 FT。测试或自动化需要单独的产品目录时，相关命令均可传入 `--catalog 'D:/自动化/catalog.json'`。
 
 ## 登记原始文件并查看良率
+
+同一步骤内的复测优先按测试时间判断。产品 INI 的 [ManagedProduct] 中，Settings 的 RetestByChipCount 默认为 false。设为 true 后，缺少测试时间时优先将去重芯片数较多的文件作为首测。
 
 ```bash
 "$CLI" register --product '产品 A' --step '常温' \
