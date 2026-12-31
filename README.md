@@ -11,11 +11,18 @@
 
 双击「数据分析」或「数据管理」打开对应界面。命令行程序与桌面程序在同一目录。
 
-请在 [版本 V2.1.25 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.25) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
+请在 [版本 V2.1.26 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.26) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
 
 - [使用手册](Docs/UserGuide.md)
 - [命令行说明](Docs/CommandLine.md)
 - [CSV 格式说明](Docs/CSVFormats.md)
+
+## V2.1.26 更新
+
+- 数据管理按文件登记，按晶圆统计。CSV、Excel 和 STDF 优先读取文件内片号，缺失时使用登记片号。可手动指定单片。良率明细仅打开所选晶圆的复测记录。
+- 新增「FT 按片号区分」，默认关闭。开启后在同批同片内按 UUID 或原始 SN 匹配复测和跨温数据。
+- 加速 GZIP 和 ZIP 解压，新增 RAR、RAR5 和 7z 导入，改善 ZIP 中文路径识别。请使用未加密、未分卷的压缩包。
+- 升版后首次运行自动清理旧 SSD 缓存，保留源文件和产品登记。请点击「重新计算」重新读取已登记文件并刷新统计，无需重新登记。
 
 ## V2.1.25 更新
 

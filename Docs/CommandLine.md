@@ -1,10 +1,10 @@
 # Git Bash 命令行
 
-从 GitHub Releases 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.25 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.25) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 GitHub Releases 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.26 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.26) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 CLI 和桌面版均支持Excel 工作簿（.xls、.xlsx、.xlsm、.xlsb）及模板（.xlt、.xltx、.xltm）。用 `inspect --file` 查看可用工作表，用 `--sheet` 选择目标表。CSV 仍使用原有解析器。
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.25 CLI，可通过 `--help` 查看命令。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.26 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -41,12 +41,12 @@ CLI 启动时会读取当前用户在桌面端保存的模式、目录和工作�
 "$CLI" yield --product '产品 A' --recalculate
 ```
 
-- 使用多个 `--file` 时，文件按输入顺序登记到同一个测试步骤。STDF 默认读取文件内的批次、晶圆和测试时间。CSV 与 Excel 用 `--lot` 指定批次。需要手动覆盖时使用 `--lot`、`--wafer` 和 `--test-time '2026-12-04 08:30:00'`。CSV 和 Excel 沿用产品解析 INI，单次登记可用 `--ini` 指定布局。
+- 使用多个 `--file` 时，文件按输入顺序登记到同一个测试步骤。STDF 默认读取文件内的批次、晶圆和测试时间。CSV 与 Excel 用 `--lot` 指定批次。管理统计优先读取文件中的片号，包括 CSV / Excel 的 `WaferColumn` 和 STDF 的 WIR / WRR。文件名提取的登记片号只在缺失时使用。`register --wafer` 与 `edit-registration --wafer` 表示手动指定单片。多片文件应省略该参数。`yield --recalculate` 会重读原始文件，并刷新按片统计。CSV 和 Excel 沿用产品解析 INI，单次登记可用 `--ini` 指定布局。
 - `register` 成功时写入产品目录和新统计。重复登记返回原 ID，`added` 为 `false`。本批选中的文件有解析失败时整批退出，保留上次目录。产品中其他已登记文件的失败数量可在 `failedFiles` 查看。
 - 已运行的数据管理窗口可点击左侧「刷新目录」查看更新。
 - `yield` 返回已保存的良率，`current` 表示结果与当前配置和源文件状态是否一致。使用 `--recalculate` 按当前源文件重新计算并保存。有文件读取失败时 `current=false`。如果 `usingPreviousResult=true`，`yields` 和 `calculatedUtc` 来自上次完整计算，`fileStatuses` 说明最近一次失败。处理失败文件后重新计算，确认 `current=true` 且 `failedFiles=0`。
 
-用 `inspect --file` 查看 STDF 基本信息、ZIP / TAR 内部路径或 Excel 工作表名称。指定压缩包成员时填写 `--member '目录/文件名.stdf'`。选同一包的多个成员可重复 `--member`。TAR 默认读取可导入的成员，多成员 ZIP 需要选定成员。单个 Excel 可用 `--sheet 'Measurements'` 选工作表。
+用 `inspect --file` 查看 STDF 基本信息、ZIP / RAR / 7z / TAR 内部路径或 Excel 工作表名称。请按 `inspect` 返回的路径原样填写 `--member`，保留目录分隔符。例如 `--member '目录/文件名.stdf'`。选同一包的多个成员可重复 `--member`。TAR 默认读取可导入的成员，有多个可导入成员的 ZIP、RAR 和 7z 需要选定成员。单个 Excel 可用 `--sheet 'Measurements'` 选工作表。
 
 ## 分析测项
 
@@ -77,7 +77,7 @@ CLI 启动时会读取当前用户在桌面端保存的模式、目录和工作�
 
 ## 跨温芯片导出
 
-产品需配置至少两个 CP 或两个 FT 测试步骤。按 `--kind CP` 或 `--kind FT` 分开扫描。批次 `--lot` 和 CP 晶圆 `--wafer` 都可省略，提供时按完整名称匹配。各次调用使用相同的产品、目录和范围。
+产品需配置至少两个 CP 或两个 FT 测试步骤。按 `--kind CP` 或 `--kind FT` 分开扫描。批次 `--lot` 和晶圆 `--wafer` 都可省略，提供时按完整名称匹配。FT 只有启用「FT 按片号区分」后才接受跨温 `--wafer`。各次调用使用相同的产品、目录和范围。
 
 ```bash
 scope=(--product '产品 A' --kind CP --lot LOT-A --wafer W01)
@@ -96,7 +96,7 @@ pick=("${scope[@]}" --pattern PFF --pattern PPF)
 
 - `chips` 按组合分表，列出身份及各步骤的 SN、Site、HBIN、SBIN 和判定。`all` 另按组合和实测步骤分表，保留测试编号、单位、限值和所有测试项。
 - `step` 先跨温匹配，再提取目标步骤实际参与管理判定的整条记录。步骤可用名称或 ID。XLSX 按组合分表，整合 CSV 合并所选组，适合在分析器中重读。FT 重读时沿用相同的产品 INI。
-- CP 按批次、晶圆、XY 匹配。FT 按批次和 UUID 匹配，未配置 UUID 才按批次和原始 SN 匹配。沿用产品的 HBIN、PartialPass、首末测和良品优先设置。缺少身份的记录排除并计数，指定良率不产生虚构芯片。读文件失败会终止操作。
+- CP 按批次、晶圆、XY 匹配。FT 默认按批次和 UUID 匹配，未配置 UUID 时按批次和原始 SN 匹配。产品 INI 的 `[ManagedProduct]` 中，`Settings` 包含 `SplitFtByWafer`，设为 `true` 时额外按片号区分。沿用产品的 HBIN、PartialPass、首末测和良品优先设置。缺少身份的记录排除并计数，指定良率不产生虚构芯片。读文件失败会终止操作。
 - 返回 `chips` 为实际导出颗数，`records` 为清单行数或测量记录数，`skippedUnmeasured` 为目标温度缺测而跳过的颗数。`sheets` 为工作表名。指定组合不存在或所选温度全部未测时不写文件。已有目标需 `--overwrite`，不允许覆盖登记源文件。
 
 ## 更新产品和登记
