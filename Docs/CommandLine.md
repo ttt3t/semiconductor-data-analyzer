@@ -1,10 +1,10 @@
 # Git Bash 命令行
 
-从 GitHub Releases 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.27 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.27) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
+从 GitHub Releases 下载任一 Windows x64 ZIP 并解压。`SemiconductorCsvAnalyzer.Cli.exe` 与桌面 EXE 位于同一文件夹。「数据分析」和「数据管理」快捷方式用于桌面应用。`SKILL.md`、`cli-workflows.md` 和 `ini-layout.md` 在解压后的程序根目录。若客户端按文件夹安装 Agent Skill，可把这三个文件一起复制到名为 `csv-analyzer` 的文件夹，并在客户端指定 CLI 路径。自带运行时包的 CLI 解压即可使用。依赖框架包的 CLI 需 .NET 8 Runtime x64，Desktop Runtime 已包含它。 [V2.1.28 Release](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.28) · [.NET 8 下载](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 CLI 和桌面版均支持Excel 工作簿（.xls、.xlsx、.xlsm、.xlsb）及模板（.xlt、.xltx、.xltm）。用 `inspect --file` 查看可用工作表，用 `--sheet` 选择目标表。CSV 仍使用原有解析器。
 
-在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.27 CLI，可通过 `--help` 查看命令。
+在 Windows 的 Git Bash 中运行 `SemiconductorCsvAnalyzer.Cli.exe`。用引号包住含空格或中文的路径，文件参数可写成 `D:/测试数据/首测.stdf`。本页示例适用于 V2.1.28 CLI，可通过 `--help` 查看命令。
 
 ```bash
 CLI='/c/Tools/SemiconductorCsvAnalyzer.Cli.exe'
@@ -52,7 +52,7 @@ CLI 启动时会读取当前用户在桌面端保存的模式、目录和工作�
 
 ## 分析测项
 
-首次处理普通 CSV／Excel 时，先核对有效 INI 的文件格式、测项行列和芯片身份列。新布局可按 [INI 布局与身份列](../Skills/csv-analyzer/references/ini-layout.md)准备，再用只读分析核验一份代表文件。
+首次处理普通 CSV／Excel 时，先核对有效 INI 的文件格式、测项行列和芯片身份列。新布局可按安装包内的 `ini-layout.md` 准备，再用只读分析核验一份代表文件。
 
 直接分析文件时使用 `--file`。CSV / Excel 可用 `--ini`，未填写时使用桌面分析器上次保存的解析配置。STDF 沿用个人读取模式，未保存模式时使用 93k，也可用 `--stdf-mode standard` 或 `--stdf-mode 93k` 指定。
 
@@ -70,7 +70,9 @@ CLI 启动时会读取当前用户在桌面端保存的模式、目录和工作�
 
 ## 筛选并导出
 
-`analyze` 和 `export` 共用 `--filter`，可以按 SBIN、批次／晶圆与测项范围组合筛选。先用 `analyze` 核对样品数和测项，再用相同条件导出。使用 `--retest retests` 时，某一测项有任一次复测命中范围即满足该项条件，首测不参与匹配。样品筛选完成后，复测选择与 Fail 分类使用筛选范围内的完整芯片历史，`--site`、`--wafer` 和 `--test` 只限制最终输出。`.csv` 是可重新打开的整合 CSV，`.xlsx` 是 Fail 芯片与复测良品工作簿。 [筛选 JSON 和导出参数](../Skills/csv-analyzer/references/cli-workflows.md#筛选和导出)
+`analyze` 和 `export` 共用 `--filter`，可以按 SBIN、批次／晶圆与测项范围组合筛选。先用 `analyze` 核对样品数和测项，再用相同条件导出。使用 `--retest retests` 时，某一测项有任一次复测命中范围即满足该项条件，首测不参与匹配。样品筛选完成后，复测选择与 Fail 分类使用筛选范围内的完整芯片历史，`--site`、`--wafer` 和 `--test` 只限制最终输出。`.csv` 是可重新打开的整合 CSV，`.xlsx` 是 Fail 芯片与复测良品工作簿。筛选 JSON 和导出参数见安装包内 `cli-workflows.md` 的「筛选和导出」。
+
+使用 `export --product` 时，输出路径不能指向该产品的任何登记源文件，包括本次没有选择的登记。`--overwrite` 仍可替换已有的普通结果文件。
 
 ```bash
 "$CLI" analyze --file "$file" --ini "$ini" --filter "$filter_json" --test 101
@@ -103,7 +105,7 @@ pick=("${scope[@]}" --pattern PFF --pattern PPF)
 
 ## 更新产品和登记
 
-用 `export-product` 取出当前产品 INI，用 `update-product` 加载编辑后的 Testflow 或解析配置。`edit-registration` 可改登记信息及重新定位源文件。`remove-registration` 与 `delete-product` 带 `--confirm` 后修改目录，保留源文件。`set-yield` 录入或更新物理分 Bin 良率。跨来源各有布局、工作表、成员或步骤时，用 `register --sources` 批量指定。 [维护命令和来源清单](../Skills/csv-analyzer/references/cli-workflows.md#产品和登记维护)
+用 `export-product` 取出当前产品 INI，用 `update-product` 加载编辑后的 Testflow 或解析配置。`edit-registration` 可改登记信息及重新定位源文件。`remove-registration` 与 `delete-product` 带 `--confirm` 后修改目录，保留源文件。`set-yield` 录入或更新物理分 Bin 良率。跨来源各有布局、工作表、成员或步骤时，用 `register --sources` 批量指定。维护命令和来源清单见安装包内 `cli-workflows.md` 的「产品和登记维护」。
 
 ## 给本地 agent 调用
 

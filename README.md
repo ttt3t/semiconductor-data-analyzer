@@ -11,11 +11,21 @@
 
 双击「数据分析」或「数据管理」打开对应界面。命令行程序与桌面程序在同一目录。
 
-请在 [版本 V2.1.27 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.27) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
+请在 [版本 V2.1.28 的 Assets](https://github.com/ttt3t/semiconductor-data-analyzer/releases/tag/V2.1.28) 中下载程序 ZIP。GitHub 自动生成的 Source code 压缩包只包含本仓库的公开说明文件。
 
 - [使用手册](Docs/UserGuide.md)
 - [命令行说明](Docs/CommandLine.md)
 - [CSV 格式说明](Docs/CSVFormats.md)
+
+## V2.1.28 更新
+
+- 加快「合并 Site」和取消合并。分析器保留分站列表和合并结果，切换时复用当前统计。切换 Site 或晶圆时保留所选复测轮次，导出跟随该轮次。
+- 修正 FT 按片匹配、跨 Lot 追加及更改批次后重新登记的统计。多片文件不能强制为单片，数据区空行不再阻断同片合并。
+- 修正多级表头选列命名、首颗序列号与表头标签重名时的 CSV 自动识别，以及多段 STDF 的 MPR 引脚和测试时间归属。整合 CSV 保留 MPR 通道。
+- 修正 σ 边界值在筛选、稳健统计和导出中的舍入差异。保留单步骤产品独立登记的综合良率，修正同名步骤刷新趋势图时的异常。
+- CLI 按产品导出时保护该产品的全部登记源文件。损坏的 Excel 工作簿元数据会返回 JSON 错误。内存模式手动重算后，切回同一 SSD 目录可读取刷新后的结果。
+
+升级后首次使用会清理旧版 SSD 缓存。请在数据管理中点击「重新计算」刷新已登记产品的良率，无需重新登记。FT 整合 CSV 请搭配同一产品的 INI 重读，混合 CP/FT 流程请核对测试模式。旧整合 CSV 如果缺少 MPR 引脚信息，请从原始 STDF 重新导出。
 
 ## V2.1.27 更新
 
